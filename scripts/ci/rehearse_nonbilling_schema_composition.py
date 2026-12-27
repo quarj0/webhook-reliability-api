@@ -3,6 +3,7 @@ import hashlib
 import inspect
 import json
 import os
+import sys
 from datetime import date
 from io import StringIO
 from pathlib import Path
@@ -165,9 +166,11 @@ def old_rows(label):
 def run():
     require(os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.getenv("GITHUB_ACTIONS") == "true", "Disposable hosted fixture only")
+    protocol_proof = os.getenv("HOST_TESTING_PLAN_PROTOCOL_PROOF") == "1"
+    fixture_database = "hookstride" if protocol_proof else "hookstride_production_fixture"
     with connection.cursor() as cursor:
         cursor.execute("SELECT current_database(),session_user")
-        require(cursor.fetchone() == ("hookstride_production_fixture", "ci"),
+        require(cursor.fetchone() == (fixture_database, "ci"),
                 "Unexpected disposable fixture database")
         cursor.execute("""SELECT count(*) FROM pg_default_acl d
             CROSS JOIN LATERAL aclexplode(d.defaclacl) a
@@ -205,17 +208,42 @@ def run():
                                           for item in entries} == set(PINS),
             "Exact combined 21-node plan missing")
     manifest = validate({
-        "schema_version": 1, "old_revision": OLD, "candidate_revision": "b" * 40,
-        "database": "hookstride_production_fixture",
-        "compatibility_proof_sha256": hashlib.sha256(b"disposable integration only").hexdigest(),
+        "schema_version": 1, "old_revision": OLD,
+        "candidate_revision": ("69795aba4a685462885b9fd600a953e993ca7c23"
+                               if protocol_proof else "b" * 40),
+        "database": fixture_database,
+        "compatibility_proof_sha256": (
+            "47476c6b9625d8f9cf7709c07d93675b614ca6c0275f2d8011114478b672e08c"
+            if protocol_proof else hashlib.sha256(b"disposable integration only").hexdigest()
+        ),
         "migrations": entries,
     })
+    if protocol_proof:
+        sys.path.insert(0, str(Path.cwd() / "scripts/ops"))
+        from production_deploy_private import _expansion_report
+        from scripts.ops.production_forward_manifest import manifest_digest
+        require(manifest_digest(manifest)==
+                "a531dfd013d98058478441ecbc81dc2e86230dd9db128fc45b49a52cab5e63eb",
+                "Approved exact manifest differs")
+        def verify_host_report(report, applied, *, reviewed=manifest, accepted=True):
+            try:
+                verified = _expansion_report(
+                    canonical(report).encode(), fixture_database,
+                    applied=applied, reviewed_manifest=reviewed,
+                )
+            except ValueError:
+                require(not accepted, "Patched installed host refused exact candidate report")
+            else:
+                require(accepted and verified==report, "Host accepted unauthorized report")
+
     def execute(**kwargs):
         out = StringIO()
         call_command("production_expand_schema", expected_database=manifest["database"],
                      reviewed_forward_manifest=canonical(manifest), stdout=out, **kwargs)
         return json.loads(out.getvalue())
     without_backup = execute()
+    if protocol_proof:
+        verify_host_report(without_backup, False, accepted=False)
     with connection.cursor() as cursor:
         cursor.execute("CREATE ROLE hookstride_backup LOGIN NOINHERIT BYPASSRLS")
         cursor.execute("CREATE ROLE hookstride_ci_default_negative NOLOGIN")
@@ -280,10 +308,20 @@ def run():
     require(first["plan_sha256"] != without_backup["plan_sha256"],
             "Backup default authority omitted from plan fingerprint")
     require(len(first["migrations"]) == 21 and not first["applied"], "Not exact inspect plan")
+    if protocol_proof:
+        verify_host_report(first, False)
+        verify_host_report({**first, "plan_sha256": "0"*64}, False, accepted=False)
+        verify_host_report(first, False, reviewed={**manifest,"candidate_revision":"e"*40},
+                           accepted=False)
     applied = execute(apply_plan=first["plan_sha256"])
+    if protocol_proof:
+        verify_host_report(applied, True)
     require(applied["migrations"] == first["migrations"] and applied["applied"],
             "Combined exact forward plan not applied")
-    require(execute()["migrations"] == [], "Pending reviewed migrations remain")
+    final = execute()
+    require(final["migrations"] == [], "Pending reviewed migrations remain")
+    if protocol_proof:
+        verify_host_report(final, False)
 
     require(rls_profile() == expected, "Forward schema changed existing RLS flags")
     for obj in before:
@@ -365,6 +403,9 @@ def run():
     # Go proof uses exact schema-only profile on the same disposable database
     # after BOTH Django histories are applied; real restricted legacy role
     # readiness and old worker behavior proven, no new wrappers granted.
+    if protocol_proof:
+        print("PASS exact approved Testing plan host report inspection, apply and empty check; "
+              "false backup, arbitrary and other candidate refused")
     rehearse_go()
     print("DJANGO_FORWARD_ISOLATED_ORDER " + json.dumps(entries, sort_keys=True,
                                                        separators=(",", ":")))
