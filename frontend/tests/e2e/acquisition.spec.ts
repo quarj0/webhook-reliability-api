@@ -17,5 +17,6 @@ test("homepage provides the actual send request and resource links",async({page}
  await expect(page.getByRole("button",{name:"Copy code"})).toBeVisible();
  await expect(page.locator(".acq-code pre")).toContainText("/api/v1/events/");
  await expect(page.getByRole("img",{name:/example delivery flow/i}).locator(".preview-event")).toHaveCount(3);
- await expect(page.locator("footer").getByRole("link",{name:"Security model"})).toHaveAttribute("href","/security");
+ await expect(page.locator("footer").getByRole("link",{name:"Security model"})).toHaveCount(0);
+ await expect(page.getByRole("navigation",{name:"Main navigation"}).locator('a[href="/security"]')).toHaveCount(1);
 });
