@@ -5,7 +5,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.text import slugify
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, require_role
@@ -42,6 +42,11 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
             is_active=True,
             account__is_active=True,
         )
+        cli_workspace_id = getattr(request.auth, "cli_workspace_id", None)
+        if cli_workspace_id is not None:
+            if environment != Project.Environment.PRODUCTION:
+                raise PermissionDenied("This project environment is outside the CLI session.")
+            memberships = memberships.filter(account_id=cli_workspace_id)
         role_map = {str(item.account_id): item.role for item in memberships}
         projects = (
             Project.objects.select_related("account", "subscription")
@@ -64,6 +69,16 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         serializer = ProjectCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        cli_workspace_id = getattr(request.auth, "cli_workspace_id", None)
+        if cli_workspace_id is not None and (
+            data["account_id"] != cli_workspace_id
+            or data["environment"] != Project.Environment.PRODUCTION
+        ):
+            raise PermissionDenied(
+                "This workspace or project environment is outside the CLI session."
+            )
+        if cli_workspace_id is not None and request.headers.get("X-Hookstride-Initial-Key") == "1":
+            raise PermissionDenied("Issue delivery API keys separately in your dashboard.")
         membership = get_object_or_404(
             AccountMembership.objects.select_related("account"),
             account_id=data["account_id"],

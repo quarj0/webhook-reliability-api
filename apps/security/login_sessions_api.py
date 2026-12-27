@@ -1,6 +1,7 @@
 """Account-wide interactive login-session inventory and revocation."""
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -10,18 +11,24 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView, User
-from apps.controlplane.models import ControlToken
+from apps.controlplane.models import CLI_DEVICE_TOKEN_PURPOSE, CLIDeviceGrant, ControlToken
 
 
 def _require_dashboard_session(request):
-    if request.auth.name != "Dashboard session":
+    if request.auth.name != "Dashboard session" or request.auth.purpose:
         raise PermissionDenied("A signed-in dashboard session is required.")
 
 
 def _active_sessions(user, now):
-    return ControlToken.objects.filter(
-        user=user, name="Dashboard session", is_active=True,
-        revoked_at__isnull=True, expires_at__gt=now,
+    valid_device = CLIDeviceGrant.objects.filter(
+        token_id=OuterRef("pk"), consumed_at__isnull=False, denied_at__isnull=True,
+    )
+    return (
+        ControlToken.objects.filter(
+            user=user, is_active=True, revoked_at__isnull=True, expires_at__gt=now,
+        ).alias(valid_cli_device=Exists(valid_device))
+        .filter(Q(name="Dashboard session", purpose="")
+                | Q(purpose=CLI_DEVICE_TOKEN_PURPOSE, valid_cli_device=True))
     )
 
 
@@ -50,7 +57,8 @@ class LoginSessionListView(ControlPlaneAuthenticatedView):
             "sessions": [
                 {
                     "id": str(token.pk),
-                    "device": token.login_device,
+                    "device": ("Hookstride CLI" if token.purpose == CLI_DEVICE_TOKEN_PURPOSE
+                               else token.login_device),
                     "ip": token.login_ip,
                     "metadata_source": token.login_metadata_source,
                     "created_at": token.created_at,
@@ -81,7 +89,7 @@ class LoginSessionRevokeView(ControlPlaneAuthenticatedView):
         ).first()
         if user is None:
             raise PermissionDenied("Sign in again to manage your sessions.")
-        active = _active_sessions(user, timezone.now()).select_for_update()
+        active = _active_sessions(user, timezone.now()).select_for_update(of=("self",))
         if active.filter(pk=request.auth.pk).first() is None:
             raise PermissionDenied("Sign in again to manage your sessions.")
         if session_id == request.auth.pk:

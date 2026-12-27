@@ -9,6 +9,9 @@ from django.utils import timezone
 
 from apps.webhooks.models import Account, Project
 
+CLI_DEVICE_TOKEN_NAME = "CLI browser session"
+CLI_DEVICE_TOKEN_PURPOSE = "cli_device"
+
 
 def generate_control_token_material() -> tuple[str, str, str]:
     prefix = secrets.token_hex(8)
@@ -120,11 +123,17 @@ class ControlToken(models.Model):
     def issue(
         cls, *, user, name: str, expires_at, mfa_verified=False, dashboard_without_mfa=False,
         login_ip=None, login_device=None, login_metadata_source=None, login_method=None,
+        purpose="",
     ) -> tuple[ControlToken, str]:
+        if purpose not in ("", CLI_DEVICE_TOKEN_PURPOSE):
+            raise ValueError("Unsupported control credential purpose.")
+        if purpose and (name != CLI_DEVICE_TOKEN_NAME or not mfa_verified or dashboard_without_mfa):
+            raise ValueError("Device credential requires explicit verified issuance.")
         raw_token, prefix, digest = generate_control_token_material()
         token = cls.objects.create(
             user=user,
             name=name,
+            purpose=purpose,
             prefix=prefix,
             token_hash=digest,
             last_four=raw_token[-4:],
@@ -132,7 +141,7 @@ class ControlToken(models.Model):
             mfa_verified_at=timezone.now() if mfa_verified else None,
             dashboard_without_mfa=dashboard_without_mfa,
             login_method=(
-                login_method if name == "Dashboard session" and login_method in (
+                login_method if not purpose and name == "Dashboard session" and login_method in (
                     cls.LoginMethod.EMAIL_CODE, cls.LoginMethod.GOOGLE, cls.LoginMethod.PASSWORD,
                 ) else None
             ),
