@@ -24,6 +24,7 @@ from .control_api import _owner
 from .go_escrow_balances import outstanding_flex_credits
 from .models import BillingCheckoutIntent
 from .purchase_terms import (
+    EVENT_PLAN_INTENT_PREFIX,
     FLEX_MAX_BUNDLES_PER_CHECKOUT,
     PAYMENT_INTENT_PREFIX,
     flex_purchase_terms,
@@ -98,6 +99,7 @@ class CheckoutIntentReceipt(serializers.Serializer):
     currency = serializers.CharField(min_length=3, max_length=3)
     authorization_url = serializers.URLField(allow_null=True)
     created_at = serializers.DateTimeField()
+    purchase_id = serializers.UUIDField(required=False)
 
 
 def _digest(value):
@@ -205,7 +207,15 @@ def _receipt(intent, identity=None):
     record = intent.charge
     state = record.customer_status
     authorization_url = None
-    if record.plan_code == "custom" and state == BillingRecord.Status.SUCCEEDED:
+    purchase_id = None
+    if (
+        record.external_id.startswith(EVENT_PLAN_INTENT_PREFIX)
+        and state == BillingRecord.Status.SUCCEEDED
+    ):
+        from .event_plan_authority import event_plan_paid_receipt
+
+        state, purchase_id = event_plan_paid_receipt(record)
+    elif record.plan_code == "custom" and state == BillingRecord.Status.SUCCEEDED:
         from apps.billing.custom_periods import custom_paid_receipt_status
 
         state = custom_paid_receipt_status(record)
@@ -215,8 +225,16 @@ def _receipt(intent, identity=None):
         elif not identity or identity != intent.integration_identity:
             state = "unconfirmed"
         elif intent.state == BillingCheckoutIntent.State.READY:
-            if record.plan_code == "custom":
-                from apps.billing.custom_checkout import custom_intent_link_eligible
+            if record.external_id.startswith(EVENT_PLAN_INTENT_PREFIX):
+                from .event_plan_authority import event_plan_link_eligible
+
+                if event_plan_link_eligible(intent):
+                    state = "requires_payment"
+                    authorization_url = intent.authorization_url
+                else:
+                    state = "unconfirmed"
+            elif record.plan_code == "custom":
+                from .custom_checkout import custom_intent_link_eligible
 
                 if custom_intent_link_eligible(intent):
                     state = "requires_payment"
@@ -233,7 +251,7 @@ def _receipt(intent, identity=None):
             state = intent.state
         else:
             state = "unconfirmed"
-    return {
+    result = {
         "id": str(intent.pk),
         "reference": record.external_id,
         "status": state,
@@ -243,6 +261,9 @@ def _receipt(intent, identity=None):
         "authorization_url": authorization_url,
         "created_at": intent.created_at,
     }
+    if purchase_id is not None:
+        result["purchase_id"] = purchase_id
+    return result
 
 
 class PaymentIntentBase(ControlPlaneAuthenticatedView):

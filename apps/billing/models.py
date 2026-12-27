@@ -401,3 +401,151 @@ class CustomWorkspacePeriod(models.Model):
                 name="one_pending_custom_period",
             ),
         ]
+
+
+class EventPlanCheckoutPolicy(models.Model):
+    """Deployment-wide commercial approval; never an editable customer offer."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    plan_code = models.CharField(max_length=4, choices=[("flex", "Flex"), ("team", "Team")])
+    revision = models.PositiveIntegerField()
+    approval_reference = models.CharField(max_length=160)
+    approved_at = models.DateTimeField()
+    effective_from = models.DateTimeField()
+    effective_until = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True)
+    catalog_revision = models.CharField(max_length=64)
+    terms_version = models.CharField(max_length=64)
+    settlement_currency = models.CharField(max_length=3)
+    fx_source = models.CharField(max_length=64)
+    tax_mode = models.CharField(max_length=32)
+    integration_identity = models.CharField(max_length=64)
+    runtime_manifest_digest = models.CharField(max_length=64)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["plan_code", "revision"], name="unique_event_plan_policy_revision",
+            ),
+            models.UniqueConstraint(
+                fields=["plan_code", "effective_from"], name="unique_event_plan_policy_start",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(plan_code__in=["flex", "team"], revision__gt=0,
+                             settlement_currency="GHS", tax_mode="included_as_quoted")
+                    & models.Q(approved_at__lte=models.F("effective_from"))
+                    & models.Q(effective_from__lt=models.F("effective_until"))
+                    & ~models.Q(approval_reference="")
+                    & ~models.Q(terms_version="")
+                ),
+                name="event_plan_policy_window",
+            ),
+        ]
+
+
+class EventPlanCheckoutQuote(models.Model):
+    """Immutable exact USD configuration and approved GHS settlement amount."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    project = models.ForeignKey("webhooks.Project", on_delete=models.CASCADE)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    policy = models.ForeignKey(EventPlanCheckoutPolicy, on_delete=models.PROTECT)
+    preview_digest = models.CharField(max_length=64, unique=True)
+    owner_identity = models.CharField(max_length=128, editable=False)
+    selection = models.JSONField()
+    amount_usd_cents = models.PositiveIntegerField()
+    amount_minor = models.PositiveIntegerField()
+    currency = models.CharField(max_length=3)
+    fx_ghs_per_usd = models.DecimalField(max_digits=16, decimal_places=12)
+    fx_observed_at = models.DateTimeField()
+    terms_digest = models.CharField(max_length=64)
+    issued_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+    intent = models.OneToOneField(BillingCheckoutIntent, null=True, on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(amount_usd_cents__gte=500, amount_minor__gte=100, currency="GHS")
+                    & models.Q(fx_ghs_per_usd__gt=0)
+                    & models.Q(fx_observed_at__lte=models.F("issued_at"))
+                    & models.Q(issued_at__lt=models.F("expires_at"))
+                ),
+                name="event_plan_quote_bounds",
+            ),
+        ]
+
+
+class EventPlanPurchase(models.Model):
+    """Verified funding, separate from event-v1 grants; activation is independent."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.CASCADE)
+    quote = models.OneToOneField(EventPlanCheckoutQuote, on_delete=models.CASCADE)
+    record = models.OneToOneField("controlplane.BillingRecord", on_delete=models.CASCADE)
+    plan_code = models.CharField(max_length=4, choices=[("flex", "Flex"), ("team", "Team")])
+    credit_units = models.PositiveBigIntegerField()
+    project_limit = models.PositiveSmallIntegerField()
+    retention_days = models.PositiveSmallIntegerField()
+    payload_policy = models.CharField(max_length=32)
+    provider_paid_at = models.DateTimeField()
+    verified_at = models.DateTimeField()
+    activation_deadline = models.DateTimeField()
+    activated_at = models.DateTimeField(null=True)
+    period_starts_at = models.DateTimeField(null=True)
+    period_ends_at = models.DateTimeField(null=True)
+    activation_digest = models.CharField(max_length=64, blank=True)
+    activation_review_at = models.DateTimeField(null=True)
+    revoked_at = models.DateTimeField(null=True)
+    seal_requested_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    (
+                        models.Q(plan_code="flex",
+                                 credit_units__in=[25000, 100000, 250000, 1000000],
+                                 project_limit=3, retention_days=30)
+                        | models.Q(plan_code="team", credit_units__gte=250000,
+                                   credit_units__lte=10000000, project_limit=10, retention_days=90)
+                    )
+                    & models.Q(payload_policy="payload-64kib-v1")
+                    & models.Q(provider_paid_at__lte=models.F("verified_at"))
+                    & models.Q(verified_at__lt=models.F("activation_deadline"))
+                    & (
+                        models.Q(revoked_at__isnull=True)
+                        | models.Q(seal_requested_at__isnull=False,
+                                   seal_requested_at__lte=models.F("revoked_at"))
+                    )
+                    & (
+                        models.Q(activated_at__isnull=True, period_starts_at__isnull=True,
+                                 period_ends_at__isnull=True, activation_digest="")
+                        | (
+                            models.Q(activated_at__isnull=False,
+                                     activated_at__gte=models.F("verified_at"),
+                                     activated_at__lte=models.F("activation_deadline"))
+                            & ~models.Q(activation_digest="")
+                            & (
+                                models.Q(plan_code="flex", period_starts_at__isnull=True,
+                                         period_ends_at__isnull=True)
+                                | models.Q(plan_code="team",
+                                           period_starts_at=models.F("activated_at"),
+                                           period_starts_at__isnull=False,
+                                           period_ends_at__isnull=False,
+                                           period_ends_at__gt=models.F("period_starts_at"))
+                            )
+                        )
+                    )
+                ),
+                name="event_plan_purchase_bounds",
+            ),
+            models.UniqueConstraint(
+                fields=["workspace"],
+                condition=models.Q(activated_at__isnull=True, revoked_at__isnull=True),
+                name="one_pending_event_plan_purchase",
+            ),
+        ]

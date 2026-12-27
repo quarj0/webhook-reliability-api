@@ -15,7 +15,11 @@ from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
-from apps.billing.purchase_terms import PAYMENT_INTENT_PREFIX, snapshot_plan
+from apps.billing.purchase_terms import (
+    EVENT_PLAN_INTENT_PREFIX,
+    PAYMENT_INTENT_PREFIX,
+    snapshot_plan,
+)
 from apps.billing.team_periods import period_bounds
 from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
 from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
@@ -37,7 +41,7 @@ def checkout_integration_identity():
 
 def payment_intent_integration_matches(reference, charge_id, identity):
     """Only the reserved integration may reconcile a newly created payment intent."""
-    if not reference.startswith(PAYMENT_INTENT_PREFIX):
+    if not reference.startswith((PAYMENT_INTENT_PREFIX, EVENT_PLAN_INTENT_PREFIX)):
         return True
     if not identity or identity != checkout_integration_identity():
         return False
@@ -208,11 +212,15 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
         # or a different project in the same billing workspace.
         from apps.billing.commercial_offers import OFFER_REFERENCE_PREFIX
         from apps.billing.custom_periods import legacy_event_purchase_allowed
+        from apps.billing.event_plan_authority import event_plan_legacy_purchase_allowed
 
+        if not event_plan_legacy_purchase_allowed(project.account_id):
+            raise ValidationError("An existing versioned event plan requires reconciliation.")
         if plan_code != "custom" and not legacy_event_purchase_allowed(project.account_id):
             raise ValidationError("The existing Custom period requires reconciliation.")
         if unresolved_workspace_event_payments(project.account_id).filter(
             Q(external_id__startswith=PAYMENT_INTENT_PREFIX)
+            | Q(external_id__startswith=EVENT_PLAN_INTENT_PREFIX)
             | Q(external_id__startswith=OFFER_REFERENCE_PREFIX)
         ).exists():
             raise ValidationError("Resolve the existing workspace purchase before retrying.")
@@ -350,11 +358,15 @@ def reserve_renewal(subscription_id):
             return None
         from apps.billing.commercial_offers import OFFER_REFERENCE_PREFIX
         from apps.billing.custom_periods import legacy_event_purchase_allowed
+        from apps.billing.event_plan_authority import event_plan_legacy_purchase_allowed
 
+        if not event_plan_legacy_purchase_allowed(sub.project.account_id):
+            return None
         if not legacy_event_purchase_allowed(sub.project.account_id):
             return None
         if unresolved_workspace_event_payments(sub.project.account_id).filter(
             Q(external_id__startswith=PAYMENT_INTENT_PREFIX)
+            | Q(external_id__startswith=EVENT_PLAN_INTENT_PREFIX)
             | Q(external_id__startswith=OFFER_REFERENCE_PREFIX)
         ).exists():
             return None
