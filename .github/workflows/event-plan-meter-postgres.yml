@@ -6,6 +6,7 @@ on:
       - review/dev-billing-runtime-composition-20261227
       - review/dev-event-plan-source-activation-20261227
       - review/dev-event-plan-restricted-outbound-20261227
+      - review/dev-event-plan-restricted-replay-20261227
     paths:
       - 'apps/billing/**'
       - 'dataplane/event_plan_meter.sql'
@@ -153,6 +154,8 @@ jobs:
               "test_unexpired_cancelled_legacy_team_funding_remains_protected",
               "test_initial_target_cannot_debit_before_paid_commit",
               "test_initial_target_must_include_exact_full_production_roster",
+              "test_replay_schema_refuses_prior_draft_without_mutation",
+              "test_restricted_actual_https_manual_replay_scope_and_exact_debit",
               "test_restricted_outbound_actual_https_atomic_meter_and_idempotency",
               "test_restricted_outbound_actual_https_grandfathered_event_credit",
               "test_versioned_witness_rejects_committed_event_and_unconsumed_marker",

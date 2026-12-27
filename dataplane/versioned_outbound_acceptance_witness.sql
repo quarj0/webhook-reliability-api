@@ -1,3 +1,16 @@
+-- The previous review-only table was never deployed. Refuse a rehearsed
+-- older shape; any eventual upgrade needs its own reviewed migration.
+DO $prior_witness$
+BEGIN
+    IF to_regclass('hookstride_data.versioned_outbound_acceptance_witness') IS NOT NULL
+       AND (SELECT count(*) FROM pg_attribute
+            WHERE attrelid=to_regclass('hookstride_data.versioned_outbound_acceptance_witness')
+              AND attname IN('acceptance_kind','replayed_from') AND NOT attisdropped)<>2
+    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='prior outbound witness schema is installed';
+    END IF;
+END;
+$prior_witness$;
+
 -- Dormant shared transaction evidence. Never install through the ordinary
 -- schema initializer. Existing historical rows remain NULL, not backfilled.
 ALTER TABLE hookstride_data.events ADD COLUMN IF NOT EXISTS versioned_acceptance_xid xid8;
@@ -32,13 +45,18 @@ CREATE TABLE IF NOT EXISTS hookstride_data.versioned_outbound_acceptance_witness
     project_id uuid NOT NULL,
     destination_id uuid NOT NULL,
     target_id uuid NOT NULL,
+    acceptance_kind text NOT NULL DEFAULT 'outbound' CHECK(acceptance_kind IN('outbound','manual_replay')),
+    replayed_from uuid,
     receipt_scope text NOT NULL,
     receipt_key text NOT NULL CHECK(char_length(receipt_key) BETWEEN 1 AND 255),
     receipt_fingerprint bytea NOT NULL CHECK(octet_length(receipt_fingerprint)=32),
     raw_payload_bytes integer NOT NULL CHECK(raw_payload_bytes BETWEEN 1 AND 262144),
     transaction_id xid8 NOT NULL DEFAULT pg_current_xact_id(),
-    CHECK(receipt_scope IN('fanout','versioned-outbound') OR receipt_scope=destination_id::text),
-    CHECK(receipt_scope<>'versioned-outbound' OR receipt_key=event_id::text)
+    CHECK((acceptance_kind='outbound' AND replayed_from IS NULL
+           AND (receipt_scope IN('fanout','versioned-outbound') OR receipt_scope=destination_id::text))
+       OR (acceptance_kind='manual_replay' AND replayed_from IS NOT NULL
+           AND receipt_scope IN('versioned-replay','replay:'||replayed_from::text))),
+    CHECK(receipt_scope NOT IN('versioned-outbound','versioned-replay') OR receipt_key=event_id::text)
 );
 REVOKE ALL ON TABLE hookstride_data.versioned_outbound_acceptance_witness FROM PUBLIC;
 
@@ -63,13 +81,14 @@ BEGIN
                     AND attname='versioned_acceptance_xid' AND NOT attisdropped) THEN
             EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.event_plan_meter_receipts r
                      WHERE r.workspace_id=$1 AND r.project_id=$2 AND r.receipt_id=$3
-                       AND r.target_id=$4 AND r.payload_bytes=$5 AND r.kind=''outbound''
+                       AND r.target_id=$4 AND r.payload_bytes=$5 AND r.kind=$8
                        AND r.versioned_acceptance_xid=$6 AND r.fingerprint_sha256=$7)'
             INTO proved USING OLD.workspace_id,OLD.project_id,OLD.event_id,OLD.target_id,
                 OLD.raw_payload_bytes,OLD.transaction_id,
-                encode(sha256(OLD.receipt_fingerprint||convert_to(OLD.destination_id::text,'UTF8')),'hex');
+                encode(sha256(OLD.receipt_fingerprint||convert_to(OLD.destination_id::text,'UTF8')),'hex'),
+                OLD.acceptance_kind;
         END IF;
-        IF NOT proved AND EXISTS(SELECT FROM pg_attribute
+        IF NOT proved AND OLD.acceptance_kind='outbound' AND EXISTS(SELECT FROM pg_attribute
                   WHERE attrelid=to_regclass('hookstride_data.custom_funded_events')
                     AND attname='versioned_acceptance_xid' AND NOT attisdropped) THEN
             EXECUTE 'SELECT EXISTS(SELECT FROM hookstride_data.custom_funded_events e
@@ -101,6 +120,7 @@ BEGIN
            JOIN hookstride_data.workspace_intake_projects b ON b.project_id=e.project_id
            WHERE e.id=NEW.event_id AND e.project_id=NEW.project_id
              AND e.destination_id=NEW.destination_id AND e.status='pending'
+             AND e.replayed_from IS NOT DISTINCT FROM NEW.replayed_from
              AND b.workspace_id=NEW.workspace_id
              AND o.scope_project=e.project_id AND o.scope_destination=e.destination_id
              AND e.versioned_acceptance_xid=NEW.transaction_id
@@ -108,9 +128,10 @@ BEGIN
              AND r.versioned_acceptance_xid=NEW.transaction_id
              AND r.scope=NEW.receipt_scope AND r.idempotency_key=NEW.receipt_key
              AND r.fingerprint=NEW.receipt_fingerprint
-             AND ((r.scope='versioned-outbound' AND r.idempotency_key=e.id::text
-                    AND e.idempotency_key IS NULL)
-                  OR (r.scope<>'versioned-outbound' AND e.idempotency_key=r.idempotency_key))
+             AND ((r.scope IN('versioned-outbound','versioned-replay')
+                    AND r.idempotency_key=e.id::text AND e.idempotency_key IS NULL)
+                  OR (r.scope NOT IN('versioned-outbound','versioned-replay')
+                      AND e.idempotency_key=r.idempotency_key))
              AND jsonb_typeof(r.result)='array'
              AND (SELECT count(*) FROM jsonb_array_elements(r.result) item
                   WHERE item->>'id'=e.id::text AND item->>'endpoint'=e.destination_id::text

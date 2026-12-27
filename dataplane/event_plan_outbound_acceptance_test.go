@@ -70,7 +70,7 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 		digest := sha256.Sum256([]byte("whrk_synthetic_event_plan_write"))
 		canonical := fmt.Sprintf(`[{"endpoint":%q,"event_type":"fixture.mismatch","payload":1}]`, first)
 		mismatchedRaw := fmt.Sprintf(`{%q:"2"}`, first)
-		_, err = db.Exec(ctx, "SELECT * FROM hookstride_data.event_plan_accept_outbound($1,$2,$3,$4,$5::jsonb)",
+		_, err = db.Exec(ctx, "SELECT * FROM hookstride_data.event_plan_accept_outbound($1,$2,$3,$4,$5::jsonb,NULL::uuid)",
 			digest[:], first, "raw-mismatch", canonical, mismatchedRaw)
 		var mismatch *pgconn.PgError
 		if !errors.As(err, &mismatch) || mismatch.Code != "22023" {
@@ -130,6 +130,49 @@ func TestVersionedOutboundRestrictedHTTPS(t *testing.T) {
 
 	if mode == "drift" {
 		assertStatus(single, token, "role-drift", item(first, `null`), 503)
+		return
+	}
+	if mode == "replay-seed" {
+		source := receiptID(assertStatus(single, token, "replay-source", item(first, payload(65537)), 201))
+		assertStatus("/api/v2/events/"+source+"/replay/", "whrk_synthetic_event_plan_replay",
+			"pending-replay", "", 409)
+		return
+	}
+	if mode == "replay" {
+		source := os.Getenv("HOOKSTRIDE_VERSIONED_REPLAY_SOURCE")
+		if !uuidPattern.MatchString(source) {
+			t.Fatal("invalid replay fixture source")
+		}
+		path := "/api/v2/events/" + source + "/replay/"
+		assertStatus(path, token, "write-only-replay", "", 401)
+		foreignEvent := os.Getenv("HOOKSTRIDE_VERSIONED_REPLAY_FOREIGN_EVENT")
+		if !uuidPattern.MatchString(foreignEvent) {
+			t.Fatal("actual foreign retained event required")
+		}
+		foreignResult := assertStatus("/api/v2/events/"+foreignEvent+"/replay/",
+			"whrk_synthetic_event_plan_replay", "foreign-replay", "", 404)
+		if bytes.Contains(foreignResult, []byte("foreign-fixture")) || bytes.Contains(foreignResult, []byte(foreignEvent)) {
+			t.Fatal("foreign replay disclosed retained source event")
+		}
+		noRead := assertStatus(path, "whrk_synthetic_event_plan_replay", "replay-stable", "", 201)
+		var detail newEventRecord
+		if json.Unmarshal(noRead, &detail) != nil || detail.ReplayedFrom == nil ||
+			*detail.ReplayedFrom != source || (len(detail.Payload) != 0 && string(detail.Payload) != "null") {
+			t.Fatal("replay-only scope disclosed original payload or lost lineage")
+		}
+		original := receiptID(noRead)
+		if receiptID(assertStatus(path, "whrk_synthetic_event_plan_replay", "replay-stable", "", 200)) != original {
+			t.Fatal("replay duplicate created another event")
+		}
+		read := assertStatus(path, "whrk_synthetic_event_plan_replay_read", "replay-visible", "", 201)
+		var visible newEventRecord
+		var payloadValue map[string]int
+		if json.Unmarshal(read, &visible) != nil || visible.ReplayedFrom == nil ||
+			*visible.ReplayedFrom != source || json.Unmarshal(visible.Payload, &payloadValue) != nil ||
+			payloadValue["n"] != 1 {
+			t.Fatal("authorized replay lost payload or lineage")
+		}
+		receiptID(assertStatus(path, "whrk_synthetic_event_plan_replay", "", "", 201))
 		return
 	}
 	if mode == "legacy" {

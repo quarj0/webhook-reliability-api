@@ -20,46 +20,57 @@ type eventPlanOutboundStore struct {
 func (eventPlanOutboundStore) requiresVersionedRawEvidence() {}
 
 func (s eventPlanOutboundStore) accept(ctx context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
-	if _, bound := boundMTLSFromContext(ctx); bound || input.ReplayedFrom != "" ||
+	if _, bound := boundMTLSFromContext(ctx); bound ||
 		input.BulkReplay || input.DashboardReplay != nil || input.DestinationTest ||
 		input.SourceID != "" {
 		return nil, false, errors.New("versioned outbound scope unavailable")
 	}
-	if len(input.Deliveries) == 0 || len(input.Deliveries) > maxFanout ||
-		len(input.rawWirePayloads) != len(input.Deliveries) ||
-		len(input.rawPayloadSizes) != len(input.Deliveries) {
-		return nil, false, errors.New("versioned raw evidence unavailable")
-	}
-	for _, item := range input.Deliveries {
-		raw, found := input.rawWirePayloads[item.Endpoint]
-		measurement, measured := input.rawPayloadSizes[item.Endpoint]
-		_, eligible := measurement.proposedPayloadUnits()
-		if !found || !measured || measurement.origin != rawOutboundJSON ||
-			!eligible || measurement.bytes != len(raw) {
-			if found && len(raw) > maxPayload {
-				return nil, false, &pgconn.PgError{Code: "22023", Message: "invalid measured event payload"}
-			}
+	var canonical, raw, replay any
+	if input.ReplayedFrom != "" {
+		if len(input.Deliveries) != 0 || input.Scope != "replay:"+input.ReplayedFrom ||
+			!uuidPattern.MatchString(input.ReplayedFrom) {
+			return nil, false, errNotFound
+		}
+		replay = input.ReplayedFrom
+	} else {
+		if len(input.Deliveries) == 0 || len(input.Deliveries) > maxFanout ||
+			len(input.rawWirePayloads) != len(input.Deliveries) ||
+			len(input.rawPayloadSizes) != len(input.Deliveries) {
 			return nil, false, errors.New("versioned raw evidence unavailable")
 		}
-	}
-	canonical, err := json.Marshal(input.Deliveries)
-	if err != nil {
-		return nil, false, err
-	}
-	raw, err := json.Marshal(input.rawWirePayloads)
-	if err != nil {
-		return nil, false, err
+		for _, item := range input.Deliveries {
+			original, found := input.rawWirePayloads[item.Endpoint]
+			measurement, measured := input.rawPayloadSizes[item.Endpoint]
+			_, eligible := measurement.proposedPayloadUnits()
+			if !found || !measured || measurement.origin != rawOutboundJSON ||
+				!eligible || measurement.bytes != len(original) {
+				if found && len(original) > maxPayload {
+					return nil, false, &pgconn.PgError{Code: "22023", Message: "invalid measured event payload"}
+				}
+				return nil, false, errors.New("versioned raw evidence unavailable")
+			}
+		}
+		normalized, err := json.Marshal(input.Deliveries)
+		if err != nil {
+			return nil, false, err
+		}
+		wire, err := json.Marshal(input.rawWirePayloads)
+		if err != nil {
+			return nil, false, err
+		}
+		canonical, raw = string(normalized), wire
 	}
 	var result []byte
 	var duplicate bool
+	var replayBody []byte
 	var acceptedAt time.Time
 	// Exactly one restricted server statement; an uncertain transport failure
 	// is not retried. The existing stable receipt reconciles subsequent sends.
-	err = s.db.QueryRow(ctx, `
-		SELECT result,duplicate,accepted_at FROM hookstride_data.event_plan_accept_outbound(
-		    $1::bytea,$2::text,$3::text,$4::text,$5::jsonb)`,
-		key[:], input.Scope, input.Key, string(canonical), raw,
-	).Scan(&result, &duplicate, &acceptedAt)
+	err := s.db.QueryRow(ctx, `
+		SELECT result,duplicate,accepted_at,replay_payload FROM hookstride_data.event_plan_accept_outbound(
+		    $1::bytea,$2::text,$3::text,$4::text,$5::jsonb,$6::uuid)`,
+		key[:], input.Scope, input.Key, canonical, raw, replay,
+	).Scan(&result, &duplicate, &acceptedAt, &replayBody)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) {
@@ -70,6 +81,10 @@ func (s eventPlanOutboundStore) accept(ctx context.Context, key [32]byte, input 
 				return nil, false, errDestination
 			case "HS409":
 				return nil, false, errConflict
+			case "HS404":
+				return nil, false, errNotFound
+			case "HSR09":
+				return nil, false, errNotReplayable
 			case "HS429":
 				return nil, false, errQuota
 			}
@@ -80,12 +95,22 @@ func (s eventPlanOutboundStore) accept(ctx context.Context, key [32]byte, input 
 	if err := json.Unmarshal(result, &accepted); err != nil {
 		return nil, false, err
 	}
-	if len(accepted) != len(input.Deliveries) {
+	expected := len(input.Deliveries)
+	if replay != nil {
+		expected = 1
+	}
+	if len(accepted) != expected {
 		return nil, false, errors.New("unexpected versioned receipt count")
 	}
 	for i := range accepted {
-		if !uuidPattern.MatchString(accepted[i].ID) ||
-			accepted[i].Endpoint != input.Deliveries[i].Endpoint ||
+		if !uuidPattern.MatchString(accepted[i].ID) || !uuidPattern.MatchString(accepted[i].Endpoint) {
+			return nil, false, errors.New("invalid versioned acceptance receipt")
+		}
+		if replay != nil {
+			if accepted[i].ReplayedFrom == nil || *accepted[i].ReplayedFrom != input.ReplayedFrom {
+				return nil, false, errors.New("invalid replay lineage")
+			}
+		} else if accepted[i].Endpoint != input.Deliveries[i].Endpoint ||
 			accepted[i].Type != input.Deliveries[i].Type {
 			return nil, false, errors.New("invalid versioned acceptance receipt")
 		}
@@ -94,7 +119,11 @@ func (s eventPlanOutboundStore) accept(ctx context.Context, key [32]byte, input 
 				return nil, false, errors.New("invalid fresh versioned receipt")
 			}
 			accepted[i].createdAt = acceptedAt
-			accepted[i].payload = input.Deliveries[i].Payload
+			if replay != nil {
+				accepted[i].payload = json.RawMessage(replayBody)
+			} else {
+				accepted[i].payload = input.Deliveries[i].Payload
+			}
 		} else if accepted[i].Status == heldCreditStatus &&
 			accepted[i].CreditHoldExpiresAt != nil &&
 			!accepted[i].CreditHoldExpiresAt.After(acceptedAt) {

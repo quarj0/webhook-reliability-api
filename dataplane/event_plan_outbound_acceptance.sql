@@ -1,3 +1,13 @@
+-- No prior review-only overload may remain callable beside this exact role
+-- profile. Fail before changing any object; use a fresh disposable rehearsal.
+DO $prior_wrapper$
+BEGIN
+    IF to_regprocedure('hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb)') IS NOT NULL
+    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='prior outbound wrapper is installed';
+    END IF;
+END;
+$prior_wrapper$;
+
 -- Review-only restricted outbound adapter for the same-DB versioned meter.
 -- Not embedded in initializeSchema; there is no installed role, pin, or GRANT.
 CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_outbound_runtime (
@@ -39,6 +49,7 @@ BEGIN
         JOIN hookstride_data.acceptance_receipts r ON r.project_id=e.project_id
         WHERE e.id=witness.event_id AND e.project_id=witness.project_id
           AND e.destination_id=witness.destination_id AND e.status='pending'
+          AND e.replayed_from IS NOT DISTINCT FROM witness.replayed_from
           AND o.scope_project=e.project_id AND o.scope_destination=e.destination_id
           AND e.versioned_acceptance_xid=witness.transaction_id
           AND o.versioned_acceptance_xid=witness.transaction_id
@@ -53,14 +64,14 @@ BEGIN
     SELECT m.charged_units,m.duplicate INTO charged,repeated
     FROM hookstride_data.event_plan_meter_debit(
         witness.workspace_id,witness.target_id,witness.project_id,witness.event_id,
-        'outbound',witness.raw_payload_bytes,
+        witness.acceptance_kind,witness.raw_payload_bytes,
         encode(sha256(witness.receipt_fingerprint||convert_to(witness.destination_id::text,'UTF8')),'hex')
     ) m;
     IF NOT FOUND OR repeated OR NOT EXISTS(
         SELECT FROM hookstride_data.event_plan_meter_receipts r
         WHERE r.workspace_id=witness.workspace_id AND r.project_id=witness.project_id
           AND r.receipt_id=witness.event_id AND r.target_id=witness.target_id
-          AND r.payload_bytes=witness.raw_payload_bytes AND r.kind='outbound'
+          AND r.payload_bytes=witness.raw_payload_bytes AND r.kind=witness.acceptance_kind
           AND r.versioned_acceptance_xid=witness.transaction_id
     ) THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='current meter receipt unavailable';
     END IF;
@@ -72,8 +83,8 @@ REVOKE ALL ON FUNCTION hookstride_data.event_plan_debit_outbound(uuid,uuid,text,
 
 CREATE OR REPLACE FUNCTION hookstride_data.event_plan_accept_outbound(
     key_digest bytea, request_scope text, request_key text,
-    canonical_json text, raw_payloads jsonb
-) RETURNS TABLE(result jsonb, duplicate boolean, accepted_at timestamptz)
+    canonical_json text, raw_payloads jsonb, requested_replay uuid
+) RETURNS TABLE(result jsonb, duplicate boolean, accepted_at timestamptz, replay_payload jsonb)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $outbound$
 DECLARE
     role_pin hookstride_data.event_plan_outbound_runtime%ROWTYPE;
@@ -90,6 +101,11 @@ DECLARE
     new_event uuid;
     transport text;
     locked_item jsonb;
+    can_read boolean;
+    replay_body jsonb;
+    replay_type text;
+    replay_status text;
+    acceptance_kind text := 'outbound';
     expected_count integer;
     internal_scope text;
     internal_key text;
@@ -112,7 +128,7 @@ BEGIN
        OR has_schema_privilege(caller,'hookstride_data','CREATE,USAGE WITH GRANT OPTION')
        OR has_schema_privilege(caller,'public','CREATE,USAGE WITH GRANT OPTION')
        OR has_function_privilege(caller,
-           'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb)'::regprocedure::oid,
+           'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid)'::regprocedure::oid,
            'EXECUTE WITH GRANT OPTION')
        OR EXISTS(
            SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -130,7 +146,7 @@ BEGIN
        OR EXISTS(
            SELECT FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
            WHERE n.nspname IN('hookstride_data','public')
-             AND p.oid<>'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb)'::regprocedure::oid
+             AND p.oid<>'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid)'::regprocedure::oid
              AND ((p.prosecdef AND has_function_privilege(caller,p.oid,'EXECUTE'))
                   OR EXISTS(SELECT FROM aclexplode(p.proacl) a WHERE a.grantee=caller))
        )
@@ -152,7 +168,8 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HS401',MESSAGE='invalid event scope';
     END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||workspace::text,0));
-    PERFORM 1 FROM hookstride_data.api_keys k
+    SELECT hookstride_data.key_scope_allowed(k.scopes,'events:read') INTO can_read
+    FROM hookstride_data.api_keys k
     JOIN hookstride_data.projects p ON p.id=k.project_id
     JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
     JOIN public.webhooks_project s ON s.id=p.id
@@ -160,7 +177,8 @@ BEGIN
     WHERE k.digest=key_digest AND k.project_id=tenant AND b.workspace_id=workspace
       AND s.account_id=workspace AND p.environment='production' AND s.environment='production'
       AND p.active AND s.is_active AND a.is_active AND k.revoked_at IS NULL
-      AND hookstride_data.key_scope_allowed(k.scopes,'events:write')
+      AND hookstride_data.key_scope_allowed(k.scopes,
+          CASE WHEN requested_replay IS NULL THEN 'events:write' ELSE 'events:replay' END)
       AND p.config_expires_at>clock_timestamp()
       AND (k.expires_at IS NULL OR k.expires_at>clock_timestamp())
     FOR SHARE OF k,p,b,s,a NOWAIT;
@@ -169,47 +187,57 @@ BEGIN
     IF role_pin.authority_until<=clock_timestamp() THEN
         RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned runtime unavailable';
     END IF;
-    IF canonical_json IS NULL OR octet_length(canonical_json)>25*(262144+1024)
-       OR jsonb_typeof(raw_payloads) IS DISTINCT FROM 'object'
-       OR request_scope IS NULL OR request_key IS NULL OR char_length(request_key)>255
-       OR request_key<>btrim(request_key)
-    THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid event request';
-    END IF;
-    input:=canonical_json::jsonb;
-    IF jsonb_typeof(input) IS DISTINCT FROM 'array' THEN
-        RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid event request';
-    END IF;
-    expected_count:=jsonb_array_length(input);
-    IF expected_count NOT BETWEEN 1 AND 25
-       OR (request_scope='fanout' AND (expected_count<2 OR request_key=''))
-       OR (request_scope<>'fanout' AND (
-           expected_count<>1 OR request_scope IS DISTINCT FROM input->0->>'endpoint'))
-       OR (SELECT count(*) FROM jsonb_object_keys(raw_payloads))<>expected_count
-       OR (SELECT count(DISTINCT value->>'endpoint') FROM jsonb_array_elements(input))
-          <>expected_count
-    THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid event destination set';
-    END IF;
-    -- The canonical digest is precisely the existing Go receipt fingerprint.
-    -- Original UTF-8 body strings are transient: compute bytes in PostgreSQL,
-    -- reject mismatches, and retain only canonical payload + numeric evidence.
-    FOR item IN SELECT value FROM jsonb_array_elements(input) ORDER BY value->>'endpoint' LOOP
-        IF jsonb_typeof(item) IS DISTINCT FROM 'object'
-           OR item->>'endpoint' IS NULL
-           OR item->>'endpoint' !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
-           OR jsonb_typeof(item->'event_type') IS DISTINCT FROM 'string'
-           OR (item->>'event_type') COLLATE "C" !~ '^[ -~]{1,160}$'
-           OR (SELECT count(*) FROM jsonb_object_keys(item))<>3
-           OR NOT item ? 'payload'
-           OR jsonb_typeof(raw_payloads->(item->>'endpoint')) IS DISTINCT FROM 'string'
+    IF requested_replay IS NOT NULL THEN
+        IF canonical_json IS NOT NULL OR raw_payloads IS NOT NULL
+           OR request_scope IS DISTINCT FROM 'replay:'||requested_replay::text
+           OR request_key IS NULL OR char_length(request_key)>255 OR request_key<>btrim(request_key)
+        THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid replay request';
+        END IF;
+        acceptance_kind:='manual_replay';
+        fingerprint:=sha256(convert_to(request_scope,'UTF8'));
+    ELSE
+        IF canonical_json IS NULL OR octet_length(canonical_json)>25*(262144+1024)
+           OR jsonb_typeof(raw_payloads) IS DISTINCT FROM 'object'
+           OR request_scope IS NULL OR request_key IS NULL OR char_length(request_key)>255
+           OR request_key<>btrim(request_key)
         THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid event request';
         END IF;
-        original:=raw_payloads->>(item->>'endpoint');
-        IF octet_length(original) NOT BETWEEN 1 AND 262144
-           OR original::jsonb IS DISTINCT FROM item->'payload'
-        THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid measured event payload';
+        input:=canonical_json::jsonb;
+        IF jsonb_typeof(input) IS DISTINCT FROM 'array' THEN
+            RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid event request';
         END IF;
-    END LOOP;
-    fingerprint:=sha256(convert_to(canonical_json,'UTF8'));
+        expected_count:=jsonb_array_length(input);
+        IF expected_count NOT BETWEEN 1 AND 25
+           OR (request_scope='fanout' AND (expected_count<2 OR request_key=''))
+           OR (request_scope<>'fanout' AND (
+               expected_count<>1 OR request_scope IS DISTINCT FROM input->0->>'endpoint'))
+           OR (SELECT count(*) FROM jsonb_object_keys(raw_payloads))<>expected_count
+           OR (SELECT count(DISTINCT value->>'endpoint') FROM jsonb_array_elements(input))
+              <>expected_count
+        THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid event destination set';
+        END IF;
+        -- The canonical digest is precisely the existing Go receipt fingerprint.
+        -- Original UTF-8 body strings are transient: compute bytes in PostgreSQL,
+        -- reject mismatches, and retain only canonical payload + numeric evidence.
+        FOR item IN SELECT value FROM jsonb_array_elements(input) ORDER BY value->>'endpoint' LOOP
+            IF jsonb_typeof(item) IS DISTINCT FROM 'object'
+               OR item->>'endpoint' IS NULL
+               OR item->>'endpoint' !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+               OR jsonb_typeof(item->'event_type') IS DISTINCT FROM 'string'
+               OR (item->>'event_type') COLLATE "C" !~ '^[ -~]{1,160}$'
+               OR (SELECT count(*) FROM jsonb_object_keys(item))<>3
+               OR NOT item ? 'payload'
+               OR jsonb_typeof(raw_payloads->(item->>'endpoint')) IS DISTINCT FROM 'string'
+            THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid event request';
+            END IF;
+            original:=raw_payloads->>(item->>'endpoint');
+            IF octet_length(original) NOT BETWEEN 1 AND 262144
+               OR original::jsonb IS DISTINCT FROM item->'payload'
+            THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid measured event payload';
+            END IF;
+        END LOOP;
+        fingerprint:=sha256(convert_to(canonical_json,'UTF8'));
+    END IF;
     -- Return an existing exact receipt before any new meter or destination
     -- action. Legacy-funded historical receipts are never charged again.
     IF request_key<>'' THEN
@@ -227,9 +255,31 @@ BEGIN
             IF jsonb_typeof(output) IS DISTINCT FROM 'array' OR jsonb_array_length(output)=0 THEN
                 RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='receipt unavailable';
             END IF;
-            RETURN QUERY SELECT output,true,clock_timestamp();
+            RETURN QUERY SELECT output,true,clock_timestamp(),NULL::jsonb;
             RETURN;
         END IF;
+    END IF;
+    IF requested_replay IS NOT NULL THEN
+        -- Existing manual replay contract: exact original project/HTTP
+        -- destination and terminal status. A replay-only key receives no
+        -- original payload; SQL works from the retained canonical event.
+        SELECT e.payload,e.destination_id,e.event_type,e.status,d.transport
+        INTO replay_body,endpoint,replay_type,replay_status,transport
+        FROM hookstride_data.events e JOIN hookstride_data.destinations d
+          ON d.project_id=e.project_id AND d.id=e.destination_id
+        WHERE e.project_id=tenant AND e.id=requested_replay
+        FOR SHARE OF e,d NOWAIT;
+        IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HS404',MESSAGE='event unavailable';
+        END IF;
+        IF transport<>'http' OR replay_status NOT IN('delivered','failed') THEN
+            RAISE EXCEPTION USING ERRCODE='HSR09',MESSAGE='event not replayable';
+        END IF;
+        IF octet_length(replay_body::text)>262144 THEN
+            RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='stored replay payload exceeds limit';
+        END IF;
+        input:=jsonb_build_array(jsonb_build_object(
+            'endpoint',endpoint,'event_type',replay_type,'payload',replay_body));
+        raw_payloads:=jsonb_build_object(endpoint::text,replay_body::text);
     END IF;
     IF NOT EXISTS(SELECT FROM hookstride_data.event_plan_meter_lots l
                   WHERE l.workspace_id=workspace AND l.target_id=target AND l.sealed_at IS NULL)
@@ -256,13 +306,14 @@ BEGIN
         endpoint:=(item->>'endpoint')::uuid;
         new_event:=gen_random_uuid();
         INSERT INTO hookstride_data.events
-            (id,project_id,destination_id,event_type,payload,idempotency_key,created_at)
+            (id,project_id,destination_id,event_type,payload,idempotency_key,created_at,replayed_from)
         VALUES(new_event,tenant,endpoint,item->>'event_type',item->'payload',
-               nullif(request_key,''),accepted_at);
+               nullif(request_key,''),accepted_at,requested_replay);
         INSERT INTO hookstride_data.delivery_outbox(event_id,scope_project,scope_destination)
         VALUES(new_event,tenant,endpoint);
         output:=output||jsonb_build_array(jsonb_build_object(
-            'id',new_event,'endpoint',endpoint,'event_type',item->>'event_type','status','pending'
+            'id',new_event,'endpoint',endpoint,'event_type',item->>'event_type','status','pending',
+            'replayed_from',requested_replay
         ));
     END LOOP;
     IF request_key<>'' THEN
@@ -276,7 +327,8 @@ BEGIN
         -- server-generated event. This scope is never accepted from HTTP.
         INSERT INTO hookstride_data.acceptance_receipts
             (project_id,scope,idempotency_key,fingerprint,result)
-        VALUES (tenant,'versioned-outbound',new_event::text,fingerprint,output);
+        VALUES (tenant,CASE WHEN requested_replay IS NULL THEN 'versioned-outbound'
+                            ELSE 'versioned-replay' END,new_event::text,fingerprint,output);
     END IF;
     FOR locked_item IN SELECT value FROM jsonb_array_elements(output) LOOP
         endpoint:=(locked_item->>'endpoint')::uuid;
@@ -285,13 +337,15 @@ BEGIN
         IF role_pin.authority_until<=clock_timestamp() THEN
             RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned runtime unavailable';
         END IF;
-        internal_scope:=CASE WHEN request_key='' THEN 'versioned-outbound' ELSE request_scope END;
+        internal_scope:=CASE WHEN request_key<>'' THEN request_scope
+                             WHEN requested_replay IS NULL THEN 'versioned-outbound'
+                             ELSE 'versioned-replay' END;
         internal_key:=CASE WHEN request_key='' THEN new_event::text ELSE request_key END;
         INSERT INTO hookstride_data.versioned_outbound_acceptance_witness
             (event_id,workspace_id,project_id,destination_id,target_id,receipt_scope,
-             receipt_key,receipt_fingerprint,raw_payload_bytes)
+             receipt_key,receipt_fingerprint,raw_payload_bytes,acceptance_kind,replayed_from)
         VALUES(new_event,workspace,tenant,endpoint,target,internal_scope,internal_key,
-               fingerprint,octet_length(original));
+               fingerprint,octet_length(original),acceptance_kind,requested_replay);
         PERFORM hookstride_data.event_plan_debit_outbound(
             tenant,new_event,internal_scope,internal_key,fingerprint,octet_length(original)
         );
@@ -307,12 +361,13 @@ BEGIN
                      WHERE p.id=tenant AND p.active AND p.config_expires_at>clock_timestamp())
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned authority expired';
     END IF;
-    RETURN QUERY SELECT output,false,accepted_at;
+    RETURN QUERY SELECT output,false,accepted_at,
+        CASE WHEN requested_replay IS NOT NULL AND can_read THEN replay_body ELSE NULL::jsonb END;
 EXCEPTION WHEN lock_not_available THEN
     RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned scope busy; retry';
 END;
 $outbound$;
-REVOKE ALL ON FUNCTION hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb)
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid)
     FROM PUBLIC;
 
 -- Fail installation on a permissive default ACL or exposed pin table. Exact
@@ -347,12 +402,12 @@ BEGIN
         END IF;
     END LOOP;
     FOREACH object_id IN ARRAY ARRAY[
-        'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb)'::regprocedure::oid,
+        'hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid)'::regprocedure::oid,
         'hookstride_data.event_plan_debit_outbound(uuid,uuid,text,text,bytea,integer)'::regprocedure::oid
     ] LOOP
     IF (SELECT proowner FROM pg_proc WHERE oid=object_id)<>owner_id
        OR (SELECT prosecdef FROM pg_proc WHERE oid=object_id) IS DISTINCT FROM
-          (object_id='hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb)'::regprocedure::oid)
+          (object_id='hookstride_data.event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid)'::regprocedure::oid)
        OR EXISTS(SELECT FROM pg_proc p
                  CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
                  WHERE p.oid=object_id AND a.grantee<>owner_id)
