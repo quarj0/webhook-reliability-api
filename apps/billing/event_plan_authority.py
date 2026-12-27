@@ -155,16 +155,14 @@ def event_plan_eligible(project, plan, now, *, pending_purchase_id=None):
         return False
     # Never replace a funded Team period, even if auto-renewal was cancelled.
     # Flex lots remain independent; runtime must prove each policy separately.
-    if plan == "team" and (
+    return not (plan == "team" and (
         active_paid_subscriptions(workspace_id, now=now).filter(plan_code="team").exists()
         or subscriptions.filter(plan_code="team", current_period_end__gt=now).exists()
         or EventPlanPurchase.objects.filter(
             workspace_id=workspace_id, plan_code="team", revoked_at__isnull=True,
             period_ends_at__gt=now,
         ).exists()
-    ):
-        return False
-    return True
+    ))
 
 
 def event_plan_payable(project, policy, selection, now):
@@ -329,12 +327,28 @@ def event_plan_purchase_state(purchase, *, now=None):
     return "paid_pending_activation"
 
 
-def event_plan_paid_receipt_status(record):
+def event_plan_paid_receipt(record):
     row = EventPlanPurchase.objects.filter(record=record).values_list("pk", flat=True).first()
     if row is None:
-        return "review_required"
+        return "review_required", None
     purchase = verified_event_plan_purchase(record.subscription.project.account_id, row)
-    return event_plan_purchase_state(purchase) if purchase else "review_required"
+    if purchase is None:
+        return "review_required", None
+    return event_plan_purchase_state(purchase), str(purchase.pk)
+
+
+def event_plan_erasure_blocked(accounts):
+    """Paid funding must survive erasure until exact runtime/financial reconciliation."""
+    scopes = list(EventPlanPurchase.objects.filter(
+        workspace_id__in=accounts,
+    ).values_list("workspace_id", flat=True).distinct())
+    if not scopes:
+        return False
+    try:
+        from .event_plan_runtime import erasure_allowed
+    except ImportError:
+        return True
+    return any(erasure_allowed(workspace_id) is not True for workspace_id in scopes)
 
 
 def settle_event_plan_payment(record, payment):

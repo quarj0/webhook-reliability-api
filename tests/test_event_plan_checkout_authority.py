@@ -31,6 +31,7 @@ from apps.billing.renewal import checkout_integration_identity
 from apps.billing.usd_fx import FX_NAME
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
+from apps.controlplane.account_erasure import unsettled_go_escrow
 from apps.controlplane.models import BillingRecord, BillingRefund
 from apps.controlplane.passwordless import verified_user
 from tests.project_fixtures import create_test_project
@@ -207,6 +208,8 @@ class EventPlanCheckoutAuthorityTests(EventPlanFixture, TestCase):
             self.prefix + f"payment-intents/{first.data['id']}/", secure=True,
         )
         self.assertEqual(read.data["status"], "paid_pending_activation")
+        self.assertEqual(read.data["purchase_id"], str(purchase.pk))
+        self.assertTrue(unsettled_go_escrow([self.project.account_id], allow_bound_go=True))
         receipt = self.client.get(
             self.prefix + f"event-plans/purchases/{purchase.pk}/", secure=True,
         )

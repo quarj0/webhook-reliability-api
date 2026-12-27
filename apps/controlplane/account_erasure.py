@@ -73,6 +73,10 @@ def workspace_scope(user):
 
 
 def unsettled_go_escrow(accounts, *, allow_bound_go=False):
+    from apps.billing.event_plan_authority import event_plan_erasure_blocked
+
+    if event_plan_erasure_blocked(accounts):
+        return True
     allocations = WorkspaceGoAllocation.objects.filter(
         workspace_id__in=accounts, consumed__isnull=True,
     )

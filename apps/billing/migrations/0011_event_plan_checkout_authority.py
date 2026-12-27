@@ -143,7 +143,8 @@ class Migration(migrations.Migration):
                         fields=["plan_code", "revision"], name="unique_event_plan_policy_revision",
                     ),
                     models.UniqueConstraint(
-                        fields=["plan_code", "effective_from"], name="unique_event_plan_policy_start",
+                        fields=["plan_code", "effective_from"],
+                        name="unique_event_plan_policy_start",
                     ),
                     models.CheckConstraint(
                         condition=(

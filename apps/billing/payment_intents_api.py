@@ -99,6 +99,7 @@ class CheckoutIntentReceipt(serializers.Serializer):
     currency = serializers.CharField(min_length=3, max_length=3)
     authorization_url = serializers.URLField(allow_null=True)
     created_at = serializers.DateTimeField()
+    purchase_id = serializers.UUIDField(required=False)
 
 
 def _digest(value):
@@ -206,13 +207,14 @@ def _receipt(intent, identity=None):
     record = intent.charge
     state = record.customer_status
     authorization_url = None
+    purchase_id = None
     if (
         record.external_id.startswith(EVENT_PLAN_INTENT_PREFIX)
         and state == BillingRecord.Status.SUCCEEDED
     ):
-        from .event_plan_authority import event_plan_paid_receipt_status
+        from .event_plan_authority import event_plan_paid_receipt
 
-        state = event_plan_paid_receipt_status(record)
+        state, purchase_id = event_plan_paid_receipt(record)
     elif record.plan_code == "custom" and state == BillingRecord.Status.SUCCEEDED:
         from apps.billing.custom_periods import custom_paid_receipt_status
 
@@ -249,7 +251,7 @@ def _receipt(intent, identity=None):
             state = intent.state
         else:
             state = "unconfirmed"
-    return {
+    result = {
         "id": str(intent.pk),
         "reference": record.external_id,
         "status": state,
@@ -259,6 +261,9 @@ def _receipt(intent, identity=None):
         "authorization_url": authorization_url,
         "created_at": intent.created_at,
     }
+    if purchase_id is not None:
+        result["purchase_id"] = purchase_id
+    return result
 
 
 class PaymentIntentBase(ControlPlaneAuthenticatedView):
