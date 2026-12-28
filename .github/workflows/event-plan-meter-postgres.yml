@@ -53,6 +53,8 @@ on:
       - 'dataplane/schema.sql'
       - 'dataplane/workspace_budget.sql'
       - 'tests/test_event_plan_meter_foundation.py'
+      - 'tests/test_versioned_billing_complete_install.py'
+      - 'dataplane/versioned_full_body_provider_roster_test.go'
       - 'apps/controlplane/**'
       - 'apps/security/**'
       - 'apps/ingress/**'

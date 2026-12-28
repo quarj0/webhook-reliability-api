@@ -1323,7 +1323,8 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             if provider in {"standard_webhooks","resend"} else secret
         )
         event_pattern=(
-            f"{provider}.event" if provider in {"shopify","gitbucket","github"} else "fixture.fanout"
+            f"{provider}.event" if provider in {"shopify","gitbucket","github"}
+            else "fixture.fanout"
         )
         foreign_owner=verified_user(
             email=f"versioned-inbound-foreign-{uuid4()}@example.invalid",
@@ -4129,7 +4130,9 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     "%s,%s::jsonb,%s,%s)", (provider, original, raw_digest, signed_header),
                 )
                 self.assertEqual(cursor.fetchone(), expected, provider)
-            for provider in ("braintree","hubspot","gocardless","okta","twilio","mailgun","unknown"):
+            for provider in (
+                "braintree","hubspot","gocardless","okta","twilio","mailgun","unknown",
+            ):
                 cursor.execute(
                     "SELECT hookstride_data.versioned_full_body_inbound_provider(%s)", (provider,),
                 )
