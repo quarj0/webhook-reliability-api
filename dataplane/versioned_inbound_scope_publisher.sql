@@ -43,7 +43,7 @@ BEGIN
  JOIN hookstride_data.managed_inbound_authority own ON own.project_id=p.id AND own.prepared_allocation_id IS NULL
  JOIN hookstride_data.inbound_source_configs c ON c.id=r.id AND c.project_id=r.project_id
  WHERE r.id=requested_source AND r.project_id=requested_project AND r.is_active
-   AND r.provider IN('custom','shopify','checkout','sumsub','standard_webhooks','gitbucket')
+   AND hookstride_data.versioned_full_body_inbound_provider(r.provider)
    AND (r.provider='shopify' OR r.go_managed)
    AND r.routing='rules' AND r.reference_path='' AND c.control_revision=r.updated_at
    AND octet_length(c.config)>0 AND c.expires_at>clock_timestamp()

@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - review/dev-versioned-billing-schema-composition-20261228
+      - review/dev-versioned-single-body-provider-parity-20261228
       - review/dev-versioned-normal-hold-runtime-20261228
       - review/dev-versioned-billing-live-dev-parity-20261228
       - review/dev-versioned-free-calendar-lifecycle-20261227
@@ -286,6 +287,13 @@ jobs:
               "test_restricted_inbound_held_fanout_and_zero_release_expiry",
               "test_restricted_custom_inbound_actual_https_grandfathered_event_credit",
               "test_restricted_inbound_late_source_authority_expiry_rolls_back",
+              "test_versioned_github_provider_actual_signed_https",
+              "test_versioned_paystack_provider_actual_signed_https",
+              "test_versioned_stripe_provider_actual_signed_https",
+              "test_versioned_monnify_provider_actual_signed_https",
+              "test_versioned_lemon_squeezy_provider_actual_signed_https",
+              "test_versioned_resend_provider_actual_signed_https",
+              "test_versioned_full_body_provider_identity_exact_roster",
           }
           assert required <= {row.attrib["name"] for row in rows}
           assert not any(row.findall("skipped") for row in rows)
