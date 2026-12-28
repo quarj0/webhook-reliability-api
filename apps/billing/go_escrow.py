@@ -35,6 +35,16 @@ def require_direct_billing_scope(workspace_id):
         raise GoEscrowConflict("External billing requires a separate metering handoff.")
 
 
+def require_legacy_intake_authority(workspace_id):
+    from .custom_runtime import legacy_intake_allowed
+    from .event_plan_runtime import legacy_intake_allowed as event_plan_legacy_intake_allowed
+
+    if not legacy_intake_allowed(workspace_id):
+        raise GoEscrowConflict("Custom paid-period authority requires exact reconciliation.")
+    if not event_plan_legacy_intake_allowed(workspace_id):
+        raise GoEscrowConflict("Event plan authority requires exact reconciliation.")
+
+
 def _next_month(now):
     if now.month == 12:
         return now.date().replace(year=now.year + 1, month=1, day=1)
@@ -80,6 +90,7 @@ def _reserve(*, allocation_id, workspace_id, subscription_id, units, expires_at)
     if type(units) is not int or not 0 < units < 2**63 or timezone.is_naive(expires_at):
         raise GoEscrowConflict("Expected positive finite units and an aware expiration.")
     lock_workspace(workspace_id)
+    require_legacy_intake_authority(workspace_id)
     allocations = WorkspaceGoAllocation.objects.filter(workspace_id=workspace_id)
     previous = allocations.filter(pk=allocation_id).first()
     if previous:
@@ -143,6 +154,7 @@ def reserve_remaining_paid(*, workspace_id, target_id):
     if not target_id.int:
         raise GoEscrowConflict("A pinned Go target is required.")
     lock_workspace(workspace_id, require_active=True)
+    require_legacy_intake_authority(workspace_id)
     now = timezone.now().astimezone(UTC)
     month = now.date().replace(day=1)
     allocation_id = uuid5(FLEET_ALLOCATION_NAMESPACE, f"{workspace_id}:{month}")
@@ -207,6 +219,7 @@ def reserve_remaining_free(*, workspace_id, target_id):
     if not target_id.int:
         raise GoEscrowConflict("A pinned Go target is required.")
     lock_workspace(workspace_id, require_active=True)
+    require_legacy_intake_authority(workspace_id)
     now = timezone.now().astimezone(UTC)
     month = now.date().replace(day=1)
     available = _free_balance(workspace_id, now)
@@ -241,6 +254,10 @@ def reserve_remaining_free(*, workspace_id, target_id):
 
 def allocation_plan_current(allocation, now):
     """Recheck the plan before exposing any previously reserved grant."""
+    try:
+        require_legacy_intake_authority(allocation.workspace_id)
+    except GoEscrowConflict:
+        return False
     if allocation.source == WorkspaceGoAllocation.Source.FREE:
         try:
             return _free_balance(allocation.workspace_id, now) >= allocation.units
@@ -320,6 +337,7 @@ def _bind_target(workspace_id, allocation_id, target_id, *, provisioning=False):
     lock_workspace(workspace_id)
     allocation = _read_allocation(workspace_id, allocation_id)
     if provisioning:
+        require_legacy_intake_authority(workspace_id)
         if allocation.refund_seal_requested_at is not None:
             raise GoEscrowConflict("The allocation is awaiting a refund seal.")
         if allocation.consumed is not None:
@@ -701,6 +719,11 @@ def _record_project_usage(allocation, usage):
 @transaction.atomic(durable=True)
 def _settle(workspace_id, allocation_id, consumed, usage, *, observed_at=None):
     lock_workspace(workspace_id)
+    return _settle_locked(workspace_id, allocation_id, consumed, usage, observed_at=observed_at)
+
+
+def _settle_locked(workspace_id, allocation_id, consumed, usage, *, observed_at):
+    """Internal only: caller owns exact workspace lock and durable transaction."""
     allocation = _read_allocation(workspace_id, allocation_id)
     if allocation.consumed is not None:
         if (allocation.consumed, allocation.project_usage) != (consumed, usage):

@@ -23,7 +23,11 @@ from apps.destinations.mtls_credentials import (
     require_https_receiver,
     validate_client_identity,
 )
-from apps.destinations.mtls_entitlement import PaidMTLSAuthority, mtls_contract
+from apps.destinations.mtls_entitlement import (
+    PaidMTLSAuthority,
+    VersionedPaidMTLSAuthority,
+    mtls_contract,
+)
 from apps.webhooks.models import Endpoint, Project
 
 MAX_INNER_BYTES = 64 * 1024
@@ -55,7 +59,7 @@ def seal_mtls_projection(
         or current != entitlement
         or current.valid_until != entitlement.valid_until
         or (
-            not isinstance(entitlement, PaidMTLSAuthority)
+            not isinstance(entitlement, (PaidMTLSAuthority, VersionedPaidMTLSAuthority))
             and (
                 entitlement.status != entitlement.Status.APPROVED
                 or entitlement.approved_at > now
