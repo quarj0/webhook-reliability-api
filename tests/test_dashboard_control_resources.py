@@ -188,6 +188,33 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(response.data["resource_limits"], catalog)
         self.assertIs(response.data["plan_quote_verification"], True)
 
+    @override_settings(CONTROL_DEFAULT_EVENT_QUOTA=50_000)
+    def test_standard_free_offer_is_independent_of_current_workspace_plan(self):
+        billing_url = f"/control/v2/projects/{self.production.pk}/billing/"
+        public = self.client.get("/control/v2/billing/catalog/")
+        self.assertEqual(public.status_code, 200, public.content)
+        offer = public.json()["free"]["monthly_event_quota"]
+        self.assertEqual(offer, 50_000)
+        subscription = self.production.subscription
+        for plan, quota in (("free", 1_234), ("flex", 1_234), ("team", 250_000)):
+            with self.subTest(plan=plan):
+                self.production.monthly_event_quota = quota
+                self.production.save(update_fields=["monthly_event_quota"])
+                subscription.plan_code = plan
+                subscription.metadata = {"flex_credits": 120} if plan == "flex" else {}
+                subscription.save(update_fields=["plan_code", "metadata"])
+                response = self.client.get(billing_url)
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(response.data["commercial_plan"], plan)
+                self.assertEqual(response.data["free_monthly_event_quota"], offer)
+                self.assertNotEqual(response.data["free_monthly_event_quota"], quota)
+        # The old dashboard must not invent a standard offer when configuration
+        # is absent, even though current paid access is still known.
+        with override_settings(CONTROL_DEFAULT_EVENT_QUOTA=None):
+            response = self.client.get(billing_url)
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertIsNone(response.data["free_monthly_event_quota"])
+
     @override_settings(
         HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=True,
         HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=7,
