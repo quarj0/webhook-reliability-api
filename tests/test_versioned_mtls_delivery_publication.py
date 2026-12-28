@@ -835,7 +835,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 db, workspace_id=workspace, expected_target_id=target,
                 worker_login=worker, legacy_login=legacy, publisher_login=config_publisher,
                 delivery_key=b"d"*32, inbound_key=b"i"*32,
-            ), "draining")
+            ), "refreshed")
         publisher, reader, writer = INBOUND_ROLES
 
         def publish():
