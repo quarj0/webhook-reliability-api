@@ -155,7 +155,9 @@ func (a api) versionedPrivateControlRoutes(s privateControlStore) http.Handler {
         w.Header().Set(privateVersionedControlMarker,"1")
         keys,signatures:=r.Header.Values("X-Hookstride-Control-Key"),r.Header.Values("X-Hookstride-Control-Proof")
         if len(keys)!=1 || len(keys[0])!=64 || len(signatures)!=1 || len(signatures[0])!=86 ||
-            r.Header.Get("Authorization")!="" || r.URL.RawQuery!="" {
+            r.Host!="hookstride-go-dashboard:8092" || r.Header.Get("Content-Type")!="application/json" ||
+            r.Header.Get("Content-Encoding")!="" || r.Header.Get("Authorization")!="" ||
+            r.URL.RawQuery!="" || r.URL.ForceQuery {
             writeStoreError(w,errAuthorization);return
         }
         body,err:=io.ReadAll(http.MaxBytesReader(w,r.Body,6*maxPayload+4096))

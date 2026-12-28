@@ -6,7 +6,9 @@ import time
 from datetime import datetime
 from uuid import uuid4
 
+import anyio
 import httpx
+from asgiref.sync import async_to_sync
 from django.conf import settings
 from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
@@ -17,9 +19,10 @@ WIRE_CONTRACT = "hookstride.versioned-control-readiness.v1"
 WIRE_DOMAIN = b"hookstride:versioned-control-readiness:v1\x00"
 WIRE_ORIGIN = "http://hookstride-go-dashboard:8092"
 WIRE_PATH = "/internal/v2/dashboard-control/readiness/"
-_client = httpx.Client(
-    timeout=httpx.Timeout(8.0,connect=2.0),follow_redirects=False,trust_env=False,
-)
+def _client():
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(4.0,connect=2.0),follow_redirects=False,trust_env=False,
+    )
 
 
 def prepare_wire_challenge():
@@ -80,28 +83,36 @@ def confirm_wire_receipt(command,key_id,receipt):
         return False
 
 
+async def _exchange(body,key_id,proof):
+    with anyio.fail_after(10.0):
+        async with _client() as client:
+            async with client.stream(
+                "POST",WIRE_ORIGIN+WIRE_PATH,content=body,
+                headers={"Content-Type":"application/json","X-Hookstride-Control-Key":key_id,
+                         "X-Hookstride-Control-Proof":proof,"Accept-Encoding":"identity"},
+            ) as response:
+                if (
+                    response.status_code!=200
+                    or response.headers.get_list("X-Hookstride-Data-Plane")!=["go"]
+                    or response.headers.get_list("X-Hookstride-Versioned-Control-V1")!=["1"]
+                    or response.headers.get_list("Content-Encoding") not in ([],["identity"])
+                ):
+                    return None
+                data=bytearray()
+                async for chunk in response.aiter_raw():
+                    if len(data)+len(chunk)>8192:
+                        return None
+                    data.extend(chunk)
+                return json.loads(data)
+
+
 def refresh_private_control_wire():
     prepared=prepare_wire_challenge()
     if prepared is None:
         return False
     command,body,key_id,proof=prepared
     try:
-        with _client.stream(
-            "POST",WIRE_ORIGIN+WIRE_PATH,content=body,
-            headers={"Content-Type":"application/json","X-Hookstride-Control-Key":key_id,
-                     "X-Hookstride-Control-Proof":proof},
-        ) as response:
-            if (
-                response.status_code!=200 or response.headers.get("X-Hookstride-Data-Plane")!="go"
-                or response.headers.get("X-Hookstride-Versioned-Control-V1")!="1"
-            ):
-                return False
-            data=bytearray()
-            for chunk in response.iter_bytes():
-                if len(data)+len(chunk)>8192:
-                    return False
-                data.extend(chunk)
-            receipt=json.loads(data)
+        receipt=async_to_sync(_exchange)(body,key_id,proof)
         return confirm_wire_receipt(command,key_id,receipt)
-    except (httpx.HTTPError,httpx.InvalidURL,ValueError,TypeError):
+    except (httpx.HTTPError,httpx.InvalidURL,ValueError,TypeError,TimeoutError,RecursionError):
         return False

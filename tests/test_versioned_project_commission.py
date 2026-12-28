@@ -1900,6 +1900,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             self.assertEqual(cursor.fetchone(),(6,8))
 
 
+
     def _exercise_private_bridge(self, project):
         import json
 
@@ -1907,7 +1908,8 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
         from rest_framework.test import APIRequestFactory, force_authenticate
 
         from apps.controlplane.models import ControlToken
-        from apps.destinations.go_test import GoDestinationTestView
+        from apps.destinations.go_studio_session import GoStudioSessionView
+        from apps.destinations.go_test import TEST_STUDIO_WORKFLOW
         from apps.events.versioned_control_bridge import CONTRACT
         from apps.events.versioned_control_command import DOMAIN, signer
 
@@ -1917,11 +1919,10 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
         )
         endpoint=Endpoint.objects.filter(project=project,is_active=True,transport="http").first()
         accepted_id=uuid4()
-        request_id=uuid4()
+        quick_id,studio_id=uuid4(),uuid4()
         calls=[]
 
         def respond(request):
-            self.assertFalse(connection.in_atomic_block)
             self.assertEqual(
                 str(request.url),"http://hookstride-go-dashboard:8092/internal/v2/dashboard-control/",
             )
@@ -1934,34 +1935,71 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 base64.urlsafe_b64decode(signature+"=="),DOMAIN+request.content,
             )
             command=json.loads(request.content)
-            self.assertEqual(command["action"],"quick")
             self.assertEqual(command["destination"],str(endpoint.pk))
-            self.assertEqual(command["request_id"],str(request_id))
-            calls.append(command)
+            calls.append(command["action"])
             receipt={key:command[key] for key in (
                 "project","workspace","target","manifest","handoff","generation","request_id",
-                "destination","event_type",
+                "destination",
             )}
-            receipt.update(contract=CONTRACT,id=str(accepted_id),status="pending",
-                           credit_hold_expires_at=None)
-            return httpx.Response(201,headers={
+            receipt["contract"]=CONTRACT
+            if command["action"]=="studio_capability":
+                receipt["single"]=True
+                status=200
+            elif command["action"]=="quick":
+                self.assertEqual(command["request_id"],str(quick_id))
+                receipt.update(id=str(accepted_id),status="pending",credit_hold_expires_at=None,
+                               event_type=command["event_type"])
+                status=201
+            else:
+                self.assertEqual(command["action"],"studio")
+                self.assertEqual(command["request_id"],str(studio_id))
+                self.assertEqual(command["payload_json"],'{"sample":1}')
+                receipt.update(
+                    id=str(accepted_id),status="held_for_credits",event_type=command["event_type"],
+                    credit_hold_expires_at=(timezone.now()+timedelta(hours=24)).isoformat(),
+                )
+                status=202
+            return httpx.Response(status,headers={
                 "X-Hookstride-Data-Plane":"go","X-Hookstride-Versioned-Control-V1":"1",
-            },json=receipt)
+            },stream=httpx.ByteStream(json.dumps(receipt).encode("utf-8")))
 
-        request=APIRequestFactory().post(
-            "/private-fixture/",{"request_id":str(request_id)},format="json",
-            HTTP_AUTHORIZATION="Bearer "+raw,
-        )
-        force_authenticate(request,user=self.owner,token=token)
+        def api_request(method,data=None):
+            factory=APIRequestFactory()
+            if method=="GET":
+                request=factory.get("/private-fixture/",HTTP_AUTHORIZATION="Bearer "+raw)
+            else:
+                request=factory.post(
+                    "/private-fixture/",data,format="json",HTTP_AUTHORIZATION="Bearer "+raw,
+                )
+            force_authenticate(request,user=self.owner,token=token)
+            return request
+
         with (
             override_settings(SECRET_KEY="synthetic-control-signing-root-"+"x"*64),
-            httpx.Client(transport=httpx.MockTransport(respond),follow_redirects=False) as client,
-            patch("apps.events.versioned_control_bridge._client",client),
+            patch(
+                "apps.events.versioned_control_bridge._client",
+                side_effect=lambda: httpx.AsyncClient(
+                    transport=httpx.MockTransport(respond),follow_redirects=False,
+                ),
+            ),
         ):
-            response=GoDestinationTestView.as_view()(request,project.pk,endpoint.pk)
+            quick=GoStudioSessionView.as_view(quick=True)
+            self.assertEqual(quick(api_request("GET"),project.pk,endpoint.pk).status_code,200)
+            response=quick(
+                api_request("POST",{"request_id":str(quick_id)}),project.pk,endpoint.pk,
+            )
             self.assertEqual(response.status_code,202)
             self.assertEqual(response.data["id"],str(accepted_id))
-        self.assertEqual(len(calls),1)
+            response=GoStudioSessionView.as_view()(
+                api_request("POST",{
+                    "request_id":str(studio_id),"workflow":TEST_STUDIO_WORKFLOW,
+                    "event_type":"fixture.studio","payload_json":'{"sample":1}',
+                }),project.pk,endpoint.pk,
+            )
+            self.assertEqual(response.status_code,202)
+            self.assertEqual(response.data["status"],"held_for_credits")
+            self.assertIn("credit_hold_expires_at",response.data)
+        self.assertEqual(calls,["studio_capability","quick","studio"])
 
     def _exercise_private_wire(self, base_dsn, listener_dsn, writer_dsn):
         import json

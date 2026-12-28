@@ -54,6 +54,8 @@ func TestVersionedPrivateControlActualHTTPS(t *testing.T) {
         t.Helper()
         request,err:=http.NewRequestWithContext(ctx,"POST",private.URL+path,bytes.NewReader(body))
         if err!=nil {t.Fatal("fixture request unavailable")}
+        request.Host="hookstride-go-dashboard:8092"
+        request.Header.Set("Content-Type","application/json")
         request.Header.Set("X-Hookstride-Control-Key",os.Getenv("HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_KEYID"))
         request.Header.Set("X-Hookstride-Control-Proof",signature)
         response,err:=client.Do(request)
