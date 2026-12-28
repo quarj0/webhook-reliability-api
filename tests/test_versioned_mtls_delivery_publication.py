@@ -23,6 +23,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from django.db import DatabaseError, connection, transaction
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
+from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.custom_checkout import digest, terms_for
@@ -73,6 +74,7 @@ ROLES = (
     "versioned_mtls_base_fixture",
     "event_plan_outbound_fixture",
 )
+SOURCE_METADATA_ROLE = "versioned_mtls_source_metadata_fixture"
 INBOUND_ROLES = (
     "versioned_mtls_client_publisher_fixture",
     "versioned_mtls_client_listener_fixture",
@@ -112,7 +114,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
         self.assertEqual(os.environ.get("RUNNER_ENVIRONMENT"), "github-hosted")
         with connection.cursor() as cursor:
             cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
-            for role in (*ROLES, *INBOUND_ROLES):
+            for role in (*ROLES, *INBOUND_ROLES, SOURCE_METADATA_ROLE):
                 cursor.execute("SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=%s)", (role,))
                 if cursor.fetchone()[0]:
                     cursor.execute(f"DROP OWNED BY {role}")
@@ -876,6 +878,69 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 "SELECT * FROM hookstride_data.versioned_mtls_source_paid_authorities(%s,%s)",
                 (project.pk, workspace),
             )
+        # Ownership and transport are independent of the target owner. Test a
+        # distinct actual source login with only exact function EXECUTE in Go.
+        if plan == "team":
+            metadata_role = sql.Identifier(SOURCE_METADATA_ROLE)
+            source_owner = sql.Identifier(cfg["USER"])
+            source_tables = ("webhooks_project", "destinations_inboundmtlscredential")
+            with psycopg.connect(owner, autocommit=True) as admin:
+                admin.execute(sql.SQL(
+                    "CREATE ROLE {} LOGIN NOINHERIT PASSWORD 'synthetic-mtls-versioned'"
+                ).format(metadata_role))
+                admin.execute(sql.SQL("GRANT USAGE ON SCHEMA hookstride_data TO {}").format(
+                    metadata_role,
+                ))
+                admin.execute(sql.SQL(
+                    "GRANT EXECUTE ON FUNCTION "
+                    "hookstride_data.versioned_mtls_source_paid_authorities(uuid,uuid),"
+                    "hookstride_data.versioned_mtls_source_readiness_scope(uuid,uuid,uuid) TO {}"
+                ).format(metadata_role))
+                try:
+                    for table in source_tables:
+                        admin.execute(sql.SQL("ALTER TABLE public.{} OWNER TO {}").format(
+                            sql.Identifier(table), metadata_role,
+                        ))
+                    with psycopg.connect(tls(SOURCE_METADATA_ROLE), autocommit=True) as source:
+                        self.assertEqual(source.execute(
+                            "SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()"
+                        ).fetchone(), (True,))
+                        self.assertEqual(source.execute(
+                            "SELECT has_table_privilege(current_user,"
+                            "'hookstride_data.event_plan_meter_lots','SELECT')"
+                        ).fetchone(), (False,))
+                        self.assertEqual(source.execute(
+                            "SELECT * FROM hookstride_data.versioned_mtls_source_paid_authorities"
+                            "(%s,%s)", (project.pk, workspace),
+                        ).fetchall(), rows)
+                        self.assertEqual(source.execute(
+                            "SELECT * FROM hookstride_data.versioned_mtls_source_paid_authorities"
+                            "(%s,%s)", (project.pk, uuid4()),
+                        ).fetchall(), [])
+                        self.assertEqual(len(source.execute(
+                            "SELECT * FROM hookstride_data.versioned_mtls_source_readiness_scope"
+                            "(%s,%s,%s)", (project.pk, workspace, project.django_admission_epoch),
+                        ).fetchall()), 1)
+                        with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                            source.execute("SELECT * FROM hookstride_data.event_plan_meter_lots")
+                    # A distinct source role cannot get the same witness over
+                    # a non-TLS connection, even when credentials are valid.
+                    with psycopg.connect(
+                        make_conninfo(
+                            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+                            user=SOURCE_METADATA_ROLE,password="synthetic-mtls-versioned",
+                            sslmode="disable",
+                        ), autocommit=True,
+                    ) as source:
+                        self.assertEqual(source.execute(
+                            "SELECT * FROM hookstride_data.versioned_mtls_source_paid_authorities"
+                            "(%s,%s)", (project.pk, workspace),
+                        ).fetchall(), [])
+                finally:
+                    for table in source_tables:
+                        admin.execute(sql.SQL("ALTER TABLE public.{} OWNER TO {}").format(
+                            sql.Identifier(table), source_owner,
+                        ))
         scoped = readiness_scope(project)
         self.assertIsNotNone(scoped)
         self.assertIn("authority_sha256", scoped[0])

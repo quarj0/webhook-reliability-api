@@ -1,4 +1,21 @@
 -- Dormant non-event typed readiness. No grants or legacy allocation alias.
+CREATE FUNCTION hookstride_data.versioned_mtls_source_physical_pin_matches()
+RETURNS boolean LANGUAGE sql SET search_path=pg_catalog AS $physical$
+ SELECT hookstride_data.versioned_billing_connection_pins_private()
+   AND NOT pg_is_in_recovery()
+   AND EXISTS(SELECT FROM hookstride_data.versioned_billing_connection_pin pin
+      JOIN pg_database d ON d.datname=current_database() AND d.oid=pin.database_oid
+      JOIN hookstride_data.workspace_escrow_authority a ON a.singleton AND a.id=pin.target_id
+      CROSS JOIN pg_control_system() control
+      WHERE pin.singleton AND pin.commissioning_until>clock_timestamp()
+        AND pin.server_address=inet_server_addr() AND pin.server_port=inet_server_port()
+        AND pin.system_identifier_sha256=encode(
+          sha256(convert_to(control.system_identifier::text,'UTF8')),'hex')
+        AND (session_user::regrole::oid=(
+           SELECT nspowner FROM pg_namespace WHERE nspname='hookstride_data')
+             OR EXISTS(SELECT FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl)));
+$physical$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_mtls_source_physical_pin_matches() FROM PUBLIC;
 CREATE FUNCTION hookstride_data.versioned_mtls_ready_authority_hash(
  tenant uuid,workspace uuid,target uuid,manifest text,handoff uuid,generation bigint)
 RETURNS text LANGUAGE plpgsql SET search_path=pg_catalog AS $scope$
@@ -36,6 +53,7 @@ BEGIN
     OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.webhooks_project'::regclass)
     OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.destinations_inboundmtlscredential'::regclass)
     OR NOT hookstride_data.versioned_mtls_inbound_pins_private()
+    OR NOT hookstride_data.versioned_mtls_source_physical_pin_matches()
  THEN RETURN; END IF;
  SELECT * INTO pin FROM hookstride_data.versioned_billing_connection_pin c WHERE c.singleton
    AND c.commissioning_until>clock_timestamp() FOR SHARE NOWAIT;
@@ -184,6 +202,7 @@ BEGIN
     OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.webhooks_project'::regclass)
     OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.destinations_inboundmtlscredential'::regclass)
     OR NOT hookstride_data.versioned_mtls_inbound_pins_private()
+    OR NOT hookstride_data.versioned_mtls_source_physical_pin_matches()
  THEN RETURN; END IF;
  SELECT * INTO pin FROM hookstride_data.versioned_billing_connection_pin c WHERE c.singleton
    AND c.commissioning_until>clock_timestamp() FOR SHARE NOWAIT;
@@ -205,3 +224,22 @@ EXCEPTION WHEN lock_not_available OR SQLSTATE 'HSB02' THEN RETURN;
 END;
 $scope$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_mtls_source_paid_authorities(uuid,uuid) FROM PUBLIC;
+
+-- Fresh dormant install must begin with exact owner-only metadata functions.
+DO $source_metadata_acl$
+DECLARE owner_oid oid; object_oid oid;
+BEGIN
+ SELECT nspowner INTO owner_oid FROM pg_namespace WHERE nspname='hookstride_data';
+ FOREACH object_oid IN ARRAY ARRAY[
+  'hookstride_data.versioned_mtls_source_physical_pin_matches()'::regprocedure::oid,
+  'hookstride_data.versioned_mtls_source_readiness_scope(uuid,uuid,uuid)'::regprocedure::oid,
+  'hookstride_data.versioned_mtls_source_paid_authorities(uuid,uuid)'::regprocedure::oid
+ ] LOOP
+  IF (SELECT proowner FROM pg_proc WHERE oid=object_oid) IS DISTINCT FROM owner_oid
+    OR EXISTS(SELECT FROM pg_proc p
+      CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+      WHERE p.oid=object_oid AND a.grantee<>owner_oid)
+  THEN RAISE insufficient_privilege USING MESSAGE='mTLS source metadata function ACL unavailable'; END IF;
+ END LOOP;
+END;
+$source_metadata_acl$;
