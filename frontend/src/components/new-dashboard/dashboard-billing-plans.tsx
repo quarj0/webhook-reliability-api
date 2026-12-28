@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { DisplayPrice } from "@/components/display-currency";
 import { formatMoney } from "@/lib/display-currency";
 import type { BillingResponse } from "@/lib/console-entities";
-import { validUnits } from "@/lib/dashboard-allowance";
+import { flexBalance, validUnits } from "@/lib/dashboard-allowance";
 import type { useSandboxCheckout } from "../usd-sandbox-checkout";
 
 const labels = { free: "Free", flex: "Flex", team: "Team" } as const;
@@ -144,9 +144,9 @@ export function DashboardBillingPlans({
           </div>
           <p className="text-zinc-400 mt-1">Select a preset pack or enter a supported credit amount. Unused Flex credits carry forward.</p>
         </div>
-        {validUnits(allowance?.flex_credits_remaining) && <div className="px-3 py-2 rounded-lg bg-[#09090b] border border-zinc-800 text-right">
+        {flexBalance(allowance) !== null && <div className="px-3 py-2 rounded-lg bg-[#09090b] border border-zinc-800 text-right">
           <span className="text-[10px] font-mono uppercase text-zinc-400 block">Current Flex Balance</span>
-          <span className="font-mono text-sm font-semibold text-emerald-400">{allowance.flex_credits_remaining.toLocaleString()} credits</span>
+          <span className="font-mono text-sm font-semibold text-emerald-400">{flexBalance(allowance)?.toLocaleString()} credits</span>
         </div>}
       </div>
       {priceTools}

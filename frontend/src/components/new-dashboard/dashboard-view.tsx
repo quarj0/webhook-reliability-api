@@ -91,6 +91,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     activeProject,
     canCreateLive,
     allowance,
+    allowanceStale,
     currentPlanId,
     flexPurchasedBalance,
     accountUsage,
@@ -389,6 +390,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         live={live || Boolean(testing)}
         inventoryPhase={testing ? (testing.status === "ready" ? "ready" : testing.status === "loading" ? "loading" : "unavailable") : liveInventory.status === "ready" ? "ready" : liveInventory.status === "loading" ? "loading" : "unavailable"}
         allowance={testing ? null : allowance}
+        allowanceStale={!testing && allowanceStale}
         allowancePhase={live && liveInventory.status === "loading" ? "loading" : testing || !activeProjectId ? "unavailable" : liveResources.usagePhase}
         activeNav={activeNav}
         onSelectNav={setActiveNav}
@@ -944,6 +946,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                       ])}
                       projectId={billingReturn?.project ?? activeProjectId}
                       project={liveInventory.projects.find(p => p.id === (billingReturn?.project ?? activeProjectId))}
+                      liveAllowance={(billingReturn?.project ?? activeProjectId) === activeProjectId ? allowance : undefined}
+                      allowanceStale={allowanceStale}
                       reference={billingReturn?.reference ?? undefined}
                       returnMode={Boolean(billingReturn)}
                       onDismissReturn={clearBillingReturn}

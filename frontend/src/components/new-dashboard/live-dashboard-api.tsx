@@ -2,6 +2,7 @@
 // @ts-nocheck
 "use client";
 import { DashboardDate } from "../dashboard-date";
+import { allowanceRemaining, flexBalance } from "@/lib/dashboard-allowance";
 import { creditHoldStatus, pollingStatus } from "@/lib/activity-read";
 import { accountProfileDisplay, publicAccountId } from "@/lib/account-profile";
 
@@ -179,6 +180,7 @@ export function LiveDashboardContent({
   account,
   memberships,
   onNavigate,
+  workspaceAllowance,
 }) {
   const [state, setState] = useState({ loading: true, data: null, error: "" });
   const [version, setVersion] = useState(0);
@@ -273,7 +275,7 @@ export function LiveDashboardContent({
     );
   const data = state.data;
   if (section === "overview" || section === "billing") {
-    const allowance = (section === "overview" ? data?.usage : data)?.allowance;
+    const allowance = workspaceAllowance !== undefined ? workspaceAllowance : (section === "overview" ? data?.usage : data)?.allowance;
     const metrics = data?.metrics;
     return (
       <div className="space-y-5">
@@ -310,12 +312,12 @@ export function LiveDashboardContent({
             <Metric label="Plan" value={text(allowance.effective_plan)} />
             <Metric
               label="Events remaining"
-              value={count(allowance.events_remaining)}
+              value={count(allowanceRemaining(allowance))}
             />
             <Metric label="Event quota" value={count(allowance.event_quota)} />
             <Metric
               label="Flex credits remaining"
-              value={count(allowance.flex_credits_remaining)}
+              value={count(flexBalance(allowance))}
             />
           </Grid>
         ) : (

@@ -30,12 +30,14 @@ function validSnapshot(input: unknown): input is BillingResponse {
 type ProductionProject = { id: string; name: string; role?: string };
 type Snapshot = { projectId: string; data: BillingResponse; allowance: BillingResponse["workspace_allowance"] } | null;
 
-export function ProductionBilling({ projectId, project, reference, returnMode, onDismissReturn }: {
+export function ProductionBilling({ projectId, project, reference, returnMode, onDismissReturn, liveAllowance, allowanceStale }: {
   projectId: string;
   project?: ProductionProject;
   reference?: string;
   returnMode: boolean;
   onDismissReturn: () => void;
+  liveAllowance?: BillingResponse["workspace_allowance"] | null;
+  allowanceStale?: boolean;
 }) {
   const [version, setVersion] = useState(0);
   const [snapshot, setSnapshot] = useState<Snapshot>(null);
@@ -78,6 +80,7 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
 
   const data = snapshot?.projectId === projectId ? snapshot.data : null;
   return <section className="min-w-0 space-y-4 text-xs" aria-label="Workspace payments">
+    {liveAllowance?.workspace_allowance_observation_version === 1 && allowanceStale && <p role="status">Usage is updating. The latest confirmed balance is shown.</p>}
     {returnMode && <div className="flex flex-wrap items-center gap-3">
       <p>Payment return{visibleProject ? " for " + project?.name : ""}.</p>
       <button type="button" className="text-indigo-300 underline" onClick={onDismissReturn}>Return to selected project</button>
@@ -85,12 +88,12 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
     {!visibleProject ? <p role="status">Billing is unavailable for this project in your workspace. No payment was verified.</p>
       : !owner ? <>
         <p role="status">Only workspace owners can view payment history, make purchases, or manage renewals.</p>
-        <LiveDashboardContent key={projectId} section="billing" projectId={projectId} account={null} memberships={[]} onNavigate={() => {}} />
+        <LiveDashboardContent key={projectId} section="billing" projectId={projectId} account={null} memberships={[]} onNavigate={() => {}} workspaceAllowance={liveAllowance} />
       </> : failedProject === projectId ? <p role="status">
         Payment history and offers are temporarily unavailable. <button type="button" className="text-indigo-300 underline" onClick={refresh}>Retry</button>
       </p> : !data ? <p role="status">Loading payment history and offers…</p>
       : <BillingManager key={projectId + ":" + (reference ?? "")} projectId={projectId}
-        initial={data} allowance={snapshot?.allowance} onRefresh={refresh}
+        initial={data} allowance={liveAllowance === null ? undefined : liveAllowance?.workspace_allowance_observation_version === 1 ? liveAllowance : snapshot?.allowance} onRefresh={refresh}
         usdCheckout={usdCheckout}
         reference={checkoutReference(reference) ?? undefined} />}
   </section>;

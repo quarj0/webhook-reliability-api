@@ -3,7 +3,8 @@
 "use client";
 
 import { historyRanges } from "@/lib/delivery-throughput";
-import { allowanceUsed } from "@/lib/dashboard-allowance";
+import { allowanceUsed, flexBalance } from "@/lib/dashboard-allowance";
+import { useWorkspaceAllowance } from "./use-workspace-allowance";
 import { publicAccountId } from "@/lib/account-profile";
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
@@ -331,16 +332,19 @@ function EnvironmentDashboard({
     ["owner", "admin"].includes(liveMembership?.role) &&
     liveMembership?.can_create_project !== false;
 
-  const allowance = liveResources.usage?.allowance;
+  const quotaScope = live && liveInventory.status === "ready" && liveResources.durableIdentity ? liveResources.scopeKey : "";
+  const quotaProject = liveInventory.projects.find(p => p.id === activeProjectId);
+  const { allowance, stale: allowanceStale } = useWorkspaceAllowance(
+    quotaScope, activeProjectId, quotaProject?.accountId ?? "",
+    liveResources.usage?.allowance, liveResources.revision,
+  );
   const currentPlanId = live
     ? allowance?.effective_plan || "unknown"
     : previewPlanId;
   const flexPurchasedBalance = live
-    ? typeof allowance?.flex_credits_remaining === "number"
-      ? allowance.flex_credits_remaining
-      : 0
+    ? flexBalance(allowance)
     : previewFlexBalance;
-  const accountUsage = live ? allowanceUsed(allowance) ?? 0 : previewAccountUsage;
+  const accountUsage = live ? allowanceUsed(allowance) : previewAccountUsage;
   const currentPlan = useMemo(
     () =>
       PLAN_TIERS.find((p) => p.id === currentPlanId) ||
@@ -393,7 +397,7 @@ function EnvironmentDashboard({
         : live
           ? typeof allowance?.event_quota === "number"
             ? allowance.event_quota
-            : 0
+            : null
           : currentPlan.quotaLimit,
     [
       currentPlanId,
@@ -966,6 +970,7 @@ function EnvironmentDashboard({
     activeProject,
     canCreateLive,
     allowance,
+    allowanceStale,
     currentPlanId,
     flexPurchasedBalance,
     accountUsage,

@@ -2,6 +2,8 @@
 import { CompactSelect } from '../new-dashboard/compact-select';
 import { NATIVE_SOURCE_GROUPS } from '../new-dashboard/native-source-catalog';
 import { DashboardDate } from "../dashboard-date";
+import { allowanceUsed, flexBalance, validUnits } from "@/lib/dashboard-allowance";
+import { useInitialWorkspaceAllowance, useWorkspaceAllowance } from "../new-dashboard/use-workspace-allowance";
 
 import dynamic from 'next/dynamic';
 import { DashboardHeader } from './dashboard-header';
@@ -10,7 +12,7 @@ import { accountPath, sessionDisplay, useLiveAccount } from '../new-dashboard/us
 import { liveRequest, useLiveInventory } from '../new-dashboard/live-dashboard-api';
 import { useLiveWorkspaceTeam } from '../new-dashboard/use-live-workspace-team';
 import { ProjectHardening } from '../new-dashboard/security-section';
-import { accountProfileDisplay } from '@/lib/account-profile';
+import { accountProfileDisplay, publicAccountId } from '@/lib/account-profile';
 import { WorkspaceLifecycle, OwnershipActions } from '../new-dashboard/workspace-team-section';
 import { WorkspaceSAMLSettings } from '../new-dashboard/workspace-saml-settings';
 import { ProvisioningStatus } from '../new-dashboard/projects-section';
@@ -617,6 +619,9 @@ export function DashboardSidebar({
   currentPlan,
   effectiveQuotaLimit,
   accountUsage,
+  liveAllowance,
+  liveAllowancePhase,
+  liveAllowanceStale,
   projects,
   activeProjectId,
   onSelectProject,
@@ -629,6 +634,14 @@ export function DashboardSidebar({
   mobileOpen,
   onCloseMobile,
 }) {
+  const live = activeEnvironment === "Production";
+  const liveUsed = allowanceUsed(liveAllowance);
+  const liveCap = validUnits(liveAllowance?.event_quota) ? liveAllowance.event_quota : null;
+  const liveFlex = liveAllowance?.effective_plan === "flex";
+  const liveBalance = flexBalance(liveAllowance);
+  const livePct = liveUsed !== null && liveCap !== null && liveCap > 0
+    ? Math.min(100,Math.round(liveUsed/liveCap*100)) : null;
+  const livePlanName = PLAN_TIERS.find(p=>p.id===liveAllowance?.effective_plan)?.name ?? "Event";
   const quotaCap = effectiveQuotaLimit;
   const isFlex = currentPlan.id === 'flex';
   const usagePct = quotaCap > 0 ? Math.min(100, Math.round(accountUsage / quotaCap * 100)) : (accountUsage > 0 ? 100 : 0);
@@ -790,7 +803,32 @@ export function DashboardSidebar({
           </div>
         </button>
 
-        <div className="space-y-1.5">
+        {live ? !liveAllowance ? (
+          <p className="text-[11px] text-zinc-500" role="status">
+            {liveAllowancePhase === "loading" ? "Loading usage allowance…" : "Usage data unavailable"}
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-medium text-zinc-300">{liveFlex ? "Flex credits remaining" : livePlanName + " Allowance"}</span>
+              <span className="font-mono text-zinc-400">{liveFlex ? liveBalance?.toLocaleString() ?? "—" : livePct === null ? "—" : livePct+"%"}</span>
+            </div>
+            {!liveFlex && <>
+              <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden" aria-hidden="true">
+                <div className="h-full bg-indigo-500 rounded-full" style={{width:(livePct??0)+"%"}} />
+              </div>
+              <div className="flex items-center justify-between text-[10px] font-mono text-zinc-500">
+                <span data-testid="account-usage">{liveUsed === null ? "Usage unavailable" : liveUsed.toLocaleString()+" used"}</span>
+                {liveCap!==null&&<span>{liveCap.toLocaleString()}</span>}
+              </div>
+            </>}
+            {liveAllowanceStale && <p className="text-[10px] text-zinc-400" role="status">
+              Usage updating{typeof liveAllowance.workspace_go_usage_observed_at==="string"
+                ? <> · Last checked: <DashboardDate value={liveAllowance.workspace_go_usage_observed_at}/></>
+                : " · Latest usage not confirmed"}
+            </p>}
+          </div>
+        ) : <div className="space-y-1.5">
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-medium text-zinc-300">{isFlex ? 'Flex credits remaining' : currentPlan.name + ' Allowance'}</span>
             <span className="font-mono text-zinc-400">{isFlex ? quotaCap.toLocaleString() : `${usagePct}%`}</span>
@@ -802,7 +840,7 @@ export function DashboardSidebar({
             <span data-testid="account-usage">{accountUsage.toLocaleString()} used</span>
             {!isFlex && <span>{quotaCap.toLocaleString()}</span>}
           </div>
-        </div>
+        </div>}
       </div>
     </aside>
   );
@@ -1775,6 +1813,16 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
   const liveWorkspaceProject = liveWorkspaceInventory.status === 'ready'
     ? liveWorkspaceInventory.projects.find((project) => project.id === productionProject) ?? liveWorkspaceInventory.projects[0] ?? null
     : null;
+  const quotaActor = publicAccountId(liveWorkspaceInventory.account);
+  const quotaScope = activeEnvironment==="Production" && profile && !liveAccount.identityDenied &&
+    liveWorkspaceProject?.accountId && quotaActor && publicAccountId(profile)===quotaActor
+    ? JSON.stringify([quotaActor,liveWorkspaceProject.accountId,liveWorkspaceProject.id,liveWorkspaceProject.role,"production"])
+    : "";
+  const quotaProjectId = liveWorkspaceProject?.id ?? "";
+  const quotaInitial = useInitialWorkspaceAllowance(quotaScope,quotaProjectId);
+  const {allowance:liveAllowance,stale:liveAllowanceStale} = useWorkspaceAllowance(
+    quotaScope,quotaProjectId,liveWorkspaceProject?.accountId??"",quotaInitial.allowance,0,
+  );
   const liveWorkspaceMembership = liveWorkspaceEnabled && liveWorkspaceInventory.status === 'ready'
     ? liveWorkspaceInventory.memberships.find((membership) => membership.account_id === liveWorkspaceProject?.accountId) ??
       (liveWorkspaceInventory.memberships.length === 1 ? liveWorkspaceInventory.memberships[0] : null)
@@ -2828,9 +2876,12 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
         currentPlan={currentPlan}
         effectiveQuotaLimit={effectiveQuotaLimit}
         accountUsage={accountUsage}
-        projects={liveWorkspaceEnabled ? liveWorkspaceInventory.projects : projectInventory}
-        activeProjectId={liveWorkspaceEnabled ? liveWorkspaceProject?.id ?? '' : activeProjectId}
-        onSelectProject={liveWorkspaceEnabled ? id => {
+        liveAllowance={liveAllowance}
+        liveAllowancePhase={liveWorkspaceInventory.status==="loading" ? "loading" : liveAllowance ? "ready" : quotaInitial.phase==="loading" && quotaScope ? "loading" : "unavailable"}
+        liveAllowanceStale={liveAllowanceStale}
+        projects={!isSandboxEnv ? liveWorkspaceInventory.projects : projectInventory}
+        activeProjectId={!isSandboxEnv ? liveWorkspaceProject?.id ?? '' : activeProjectId}
+        onSelectProject={!isSandboxEnv ? id => {
           setMemberToRemove(null);
           setInviteEmail('');
           setInviteRole('Developer');

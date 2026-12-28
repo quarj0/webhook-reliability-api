@@ -1,8 +1,9 @@
 "use client";
 
-import { allowanceUsed, validUnits, type SidebarAllowance } from "@/lib/dashboard-allowance";
+import { allowanceUsed, flexBalance, validUnits, type SidebarAllowance } from "@/lib/dashboard-allowance";
 
 import { LifeBuoy, X, type LucideIcon } from "lucide-react";
+import { DashboardDate } from "../dashboard-date";
 
 export interface NavItem {
   id: string;
@@ -29,8 +30,8 @@ export interface SidebarUserAccount {
 export interface DashboardSidebarProps {
   workspaceDisplayName: string;
   currentPlan: { id: string; name: string };
-  effectiveQuotaLimit: number;
-  accountUsage: number;
+  effectiveQuotaLimit: number | null;
+  accountUsage: number | null;
   projects: SidebarProject[];
   activeProjectId: string;
   onSelectProject: (id: string) => void;
@@ -46,6 +47,7 @@ export interface DashboardSidebarProps {
   inventoryPhase?: "loading" | "ready" | "unavailable";
   allowance?: SidebarAllowance | null;
   allowancePhase?: "loading" | "ready" | "unavailable";
+  allowanceStale?: boolean;
 }
 
 export function DashboardSidebar({
@@ -67,6 +69,7 @@ export function DashboardSidebar({
   inventoryPhase = "ready",
   allowance,
   allowancePhase,
+  allowanceStale = false,
 }: DashboardSidebarProps) {
   const workspaceInitials = workspaceDisplayName
     .split(/\s+/u)
@@ -78,7 +81,7 @@ export function DashboardSidebar({
   const isFlex = currentPlan.id === "flex";
   const used = live ? allowanceUsed(allowance) : accountUsage;
   const balance = live
-    ? validUnits(allowance?.flex_credits_remaining) ? allowance.flex_credits_remaining : null
+    ? flexBalance(allowance)
     : quotaCap;
   const cap = live ? validUnits(allowance?.event_quota) ? allowance.event_quota : null : quotaCap;
   const usagePct = used !== null && cap !== null && cap > 0
@@ -275,6 +278,11 @@ export function DashboardSidebar({
                 {cap !== null && <span>{cap.toLocaleString()}</span>}
               </div>
             </>}
+            {live && allowanceStale && <p className="text-[10px] text-zinc-400" role="status">
+              Usage updating{typeof allowance?.workspace_go_usage_observed_at === "string"
+                ? <> · Last checked: <DashboardDate value={allowance.workspace_go_usage_observed_at}/></>
+                : " · Latest usage not confirmed"}
+            </p>}
           </div>
         )}
       </div>

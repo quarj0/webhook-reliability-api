@@ -12,6 +12,7 @@ export default defineConfig({
     "delivery-stream.spec.ts",
     "delivery-payload-display.spec.ts",
     "dashboard-preflight-latency.spec.ts",
+    "workspace-allowance.spec.ts",
     "advanced-analytics.spec.ts",
     "account-deletion-retirement.spec.ts",
     "account-profile.spec.ts",
