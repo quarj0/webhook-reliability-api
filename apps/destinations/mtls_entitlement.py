@@ -78,7 +78,9 @@ def _versioned_mtls_authorities(project, now):
                 resolved = []
                 for kind, identity, binding in candidates:
                     if kind == "custom":
-                        current = contract_for_enterprise_feature(project.account_id, "mtls", now=now)
+                        current = contract_for_enterprise_feature(
+                            project.account_id, "mtls", now=now,
+                        )
                         if len(candidates) != 1 or not current or str(current.pk) != binding:
                             return ()
                         return (current,)
@@ -114,11 +116,14 @@ def _versioned_mtls_authorities(project, now):
                         if deadline is None:
                             return ()
                         resolved.append((2, PaidMTLSAuthority(
-                            project.account_id, legacy.pk, legacy.security_entitlement_epoch, deadline,
+                            project.account_id, legacy.pk,
+                            legacy.security_entitlement_epoch, deadline,
                         )))
                     else:
                         return ()
-                return tuple(authority for _, authority in sorted(resolved, key=lambda item: item[0]))
+                return tuple(
+                    authority for _, authority in sorted(resolved, key=lambda item: item[0])
+                )
             # Historical owner-only rehearsal path before this narrow function
             # is installed. Never let a normal source role fall back to target
             # table reads after the reviewed authority interface is absent.
