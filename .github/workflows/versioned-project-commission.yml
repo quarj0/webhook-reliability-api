@@ -1,7 +1,7 @@
 name: Dormant versioned project commissioning PostgreSQL and Go HTTPS
 on:
   push:
-    branches: ['review/dev-versioned-project-commission-20261227', 'review/dev-versioned-billing-complete-compose-20261227', 'review/dev-versioned-inbound-scope-publication-20261227', 'review/dev-versioned-pristine-free-bootstrap-20261227', 'review/dev-versioned-billing-current-dev-compose-20261227', 'review/dev-versioned-free-calendar-lifecycle-20261227', 'review/dev-versioned-billing-live-dev-parity-20261228']
+    branches: ['review/dev-versioned-project-commission-20261227', 'review/dev-versioned-billing-complete-compose-20261227', 'review/dev-versioned-inbound-scope-publication-20261227', 'review/dev-versioned-pristine-free-bootstrap-20261227', 'review/dev-versioned-billing-current-dev-compose-20261227', 'review/dev-versioned-free-calendar-lifecycle-20261227', 'review/dev-versioned-billing-live-dev-parity-20261228', 'review/dev-versioned-billing-schema-composition-20261228']
   pull_request:
     branches: ['review/dev-versioned-billing-normal-runtime-20261227', 'review/dev-versioned-billing-scope-scheduler-20261227', 'review/dev-versioned-inbound-scope-publication-20261227']
     paths:

@@ -99,6 +99,22 @@ def scope_publishers(target_id):
         "replay_publisher": "HOOKSTRIDE_VERSIONED_REPLAY_PUBLISHER_DSN",
         "inbound_scope": "HOOKSTRIDE_VERSIONED_INBOUND_SCOPE_DSN",
     }
+    # Distinct service audiences are discovered from installed reviewed SQL,
+    # never a per-workspace product flag. Full checkout readiness is separate.
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT to_regprocedure(
+                    'hookstride_data.publish_versioned_mtls_delivery(uuid,text,uuid,bigint)'
+                   ) IS NOT NULL,
+                   to_regprocedure(
+                    'hookstride_data.publish_versioned_mtls_inbound(uuid,text,uuid,bigint)'
+                   ) IS NOT NULL
+        """)
+        outbound_mtls,inbound_mtls=cursor.fetchone()
+    if outbound_mtls:
+        dsn_names["mtls_publisher"]="HOOKSTRIDE_VERSIONED_MTLS_PUBLISHER_DSN"
+    if inbound_mtls:
+        dsn_names["mtls_inbound_publisher"]="HOOKSTRIDE_VERSIONED_INBOUND_MTLS_PUBLISHER_DSN"
     dsns = {kind: os.environ.get(name, "") for kind, name in dsn_names.items()}
     parsed = {kind: _strict_url(dsn) for kind, dsn in dsns.items()}
     values = list(parsed.values())
@@ -260,6 +276,10 @@ def refresh_workspace_scope(workspace_id, target_id, scope):
 def refresh_versioned_workspace(target, workspace_id, target_id, delivery_key, scope):
     """After actual config commit, refresh financial scope then optional transports."""
     from apps.controlplane.go_versioned_inbound_refresh import publish_versioned_workspace_inbound
+    from apps.controlplane.go_versioned_mtls_refresh import (
+        publish_versioned_workspace_inbound_mtls,
+        publish_versioned_workspace_mtls,
+    )
     from apps.controlplane.go_versioned_polling_refresh import publish_versioned_workspace_polling
     from apps.controlplane.go_versioned_replay_refresh import publish_versioned_workspace_replay
 
@@ -279,6 +299,13 @@ def refresh_versioned_workspace(target, workspace_id, target_id, delivery_key, s
     inbound_ready = publish_versioned_workspace_inbound(
         publishers["inbound_scope"],workspace_id,target_id,manifest,
     )
+    for kind,operation in (
+        ("mtls_publisher",publish_versioned_workspace_mtls),
+        ("mtls_inbound_publisher",publish_versioned_workspace_inbound_mtls),
+    ):
+        if kind in publishers:
+            _assert_connection(publishers[kind],identity)
+            operation(target,publishers[kind],workspace_id,expected_target_id=target_id)
     if not ready or not inbound_ready:
         return False
     # Exact current committed source generation and all currently active
@@ -335,4 +362,64 @@ def refresh_versioned_workspace(target, workspace_id, target_id, delivery_key, s
                     (project,destination,target_id,manifest),
                 )
             after = endpoints[-1]
+    return _mtls_scope_current(workspace_id,target_id,manifest,publishers)
+
+
+def _mtls_scope_current(workspace_id,target_id,manifest,publishers):
+    """Exact owner readback after current committed publisher calls."""
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT to_regprocedure(
+                 'hookstride_data.versioned_mtls_delivery_current(uuid,uuid)') IS NOT NULL,
+                   to_regprocedure(
+                 'hookstride_data.versioned_mtls_current_binding(bytea,bytea,uuid,text)'
+                   ) IS NOT NULL
+        """)
+        outbound_mtls,inbound_mtls=cursor.fetchone()
+        if outbound_mtls:
+            if "mtls_publisher" not in publishers:
+                return False
+            cursor.execute("""
+                SELECT NOT EXISTS(
+                    SELECT FROM public.destinations_endpointmtlscredential c
+                    JOIN public.webhooks_endpoint e ON e.id=c.endpoint_id
+                    JOIN public.webhooks_project p ON p.id=e.project_id
+                    WHERE p.account_id=%s AND p.is_active AND p.environment='production'
+                      AND e.is_active AND c.required_at IS NOT NULL
+                      AND NOT hookstride_data.versioned_mtls_delivery_current(p.id,e.id)
+                )
+            """,(workspace_id,))
+            if cursor.fetchone()!=(True,):
+                return False
+        if inbound_mtls:
+            if "mtls_inbound_publisher" not in publishers:
+                return False
+            cursor.execute("""
+                SELECT hookstride_data.versioned_mtls_workspace_until(%s,%s,%s)
+            """,(workspace_id,target_id,manifest))
+            paid_mtls=cursor.fetchone()[0]
+            from apps.billing.workspace_entitlements import verified_versioned_resource_plan
+
+            plan=verified_versioned_resource_plan(workspace_id)
+            if plan is None or plan[0]=="unavailable":
+                return False
+            if (plan[0] in {"flex","team","custom"}) != (paid_mtls is not None):
+                return False
+            if paid_mtls is not None:
+                cursor.execute("""
+                    SELECT NOT EXISTS(
+                      SELECT FROM public.destinations_inboundmtlscredential c
+                      JOIN public.webhooks_project p ON p.id=c.project_id
+                        AND p.account_id=c.account_id
+                      WHERE p.account_id=%s AND p.is_active AND p.environment='production'
+                        AND c.environment='production' AND c.revoked_at IS NULL
+                        AND c.expires_at>clock_timestamp()
+                        AND c.certificate_expires_at>clock_timestamp()
+                        AND NOT EXISTS(SELECT FROM hookstride_data.versioned_mtls_current_binding(
+                           decode(c.external_digest,'hex'),decode(c.certificate_fingerprint,'hex'),
+                           %s,%s))
+                    )
+                """,(workspace_id,target_id,manifest))
+                if cursor.fetchone()!=(True,):
+                    return False
     return True

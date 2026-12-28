@@ -1,7 +1,7 @@
 name: Dormant versioned polling group downgrade PostgreSQL and Go TLS
 on:
   push:
-    branches: ['review/dev-versioned-polling-group-cap-20261227', 'review/dev-versioned-billing-complete-compose-20261227', 'review/dev-versioned-billing-current-dev-compose-20261227', 'review/dev-versioned-billing-live-dev-parity-20261228']
+    branches: ['review/dev-versioned-polling-group-cap-20261227', 'review/dev-versioned-billing-complete-compose-20261227', 'review/dev-versioned-billing-current-dev-compose-20261227', 'review/dev-versioned-billing-live-dev-parity-20261228', 'review/dev-versioned-billing-schema-composition-20261228']
   pull_request:
     branches: ['review/dev-versioned-polling-publication-20261227']
     paths:

@@ -1,0 +1,63 @@
+name: Isolated same-database billing QA topology
+on:
+  push:
+    branches: ['review/dev-billing-qa-topology-20261227', 'review/dev-versioned-billing-schema-composition-20261228']
+    paths:
+      - 'deploy/billing_qa/**'
+      - '.github/workflows/billing-qa-topology.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  topology:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      QA_PROJECT: billing-qa-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Validate no external attachment or public service
+        run: |
+          set -euo pipefail
+          docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml config --format json > "$RUNNER_TEMP/qa-compose.json"
+          python3 - "$RUNNER_TEMP/qa-compose.json" <<'PY'
+          import json,sys
+          cfg=json.load(open(sys.argv[1]))
+          assert set(cfg["services"])=={"postgres","django-schema","go-schema","identity-check"}
+          assert set(cfg["networks"])=={"billing-qa"} and cfg["networks"]["billing-qa"]["internal"] is True
+          assert not cfg.get("volumes") and not cfg.get("secrets") and not cfg.get("configs")
+          for service in cfg["services"].values():
+              assert set(service["networks"])=={"billing-qa"}
+              for key in ("ports","volumes","env_file","secrets","configs","container_name","network_mode","labels","external_links","privileged","devices"):
+                  assert not service.get(key),key
+          s=cfg["services"]
+          assert s["django-schema"]["environment"]["DATABASE_URL"]==s["go-schema"]["environment"]["HOOKSTRIDE_DATA_PLANE_DATABASE_URL"]
+          assert s["django-schema"]["environment"]["HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED"]=="1"
+          for key in ("PAYSTACK_SECRET_KEY","PAYSTACK_WEBHOOK_SECRET","PAYSTACK_RENEWAL_ENCRYPTION_KEY","RESEND_API_KEY","GOOGLE_OAUTH_CLIENT_ID","GOOGLE_OAUTH_CLIENT_SECRET"):
+              assert s["django-schema"]["environment"][key]==""
+          print("Isolated topology contract verified.")
+          PY
+      - name: Prove actual Django and Go images against one disposable database
+        run: |
+          set -euo pipefail
+          docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml up -d --build identity-check
+          if ! docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml wait identity-check; then
+            docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml logs --no-color identity-check
+            exit 1
+          fi
+          ID="$(docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml ps --all --quiet identity-check)"
+          [[ "$ID" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }} {{ index .Config.Labels "com.docker.compose.service" }} {{ .State.ExitCode }}' "$ID")" == "$QA_PROJECT identity-check 0" ]]
+          docker logs "$ID" | grep -Fx "One disposable PostgreSQL database contains both source and target; no billing runtime authority installed."
+      - name: Remove only disposable QA stack
+        if: always()
+        run: |
+          [[ "$QA_PROJECT" =~ ^billing-qa-[0-9]+-[0-9]+$ ]] || exit 1
+          docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml down --remove-orphans --volumes
