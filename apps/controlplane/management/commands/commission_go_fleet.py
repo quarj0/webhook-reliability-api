@@ -17,6 +17,10 @@ from apps.controlplane.go_delivery_sync import delivery_config_key
 from apps.controlplane.go_fleet_commission import _require_guards, commission_workspace
 from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict
+from apps.controlplane.go_replay_publisher_preflight import (
+    ReplayPublisherIdentityError,
+    replay_publisher_ready,
+)
 from apps.controlplane.go_staging_replay_refresh import publish_workspace_replay
 from apps.destinations.models import StudioVerifier
 from apps.events.django_admission import AdmissionFreezeConflict
@@ -181,23 +185,27 @@ class Command(BaseCommand):
                             psycopg.connect(publisher_dsn, autocommit=True, connect_timeout=5)
                         )
                     )
-                    with publisher.cursor() as publisher_cursor:
-                        publisher_cursor.execute(
-                            "SELECT hookstride_data.staging_replay_publisher_target()"
+                    if not replay_publisher_ready(publisher, options["expected_target_id"]):
+                        if publisher_dsn:
+                            raise CommandError(
+                                "Restricted replay publisher authority is missing or incomplete; "
+                                "verify the reviewed staging replay installation."
+                            )
+                        publisher = None
+                        self.stderr.write(
+                            "Restricted polling publisher lacks complete replay capability; "
+                            "ordinary delivery remains available."
                         )
-                        receipt = publisher_cursor.fetchone()
-                    if (
-                        publisher.info.user != "hookstride_go_fleet_publisher"
-                        or publisher.info.dbname != "hookstride_go_staging"
-                        or receipt is None
-                        or receipt[0] != options["expected_target_id"]
-                    ):
-                        raise CommandError("The replay publisher identity does not match staging.")
+                except ReplayPublisherIdentityError as exc:
+                    raise CommandError(str(exc)) from None
                 except psycopg.Error:
                     if publisher_dsn:
                         raise CommandError("Replay publisher preflight failed.") from None
                     publisher = None
-                    self.stderr.write("Restricted polling publisher lacks replay capability.")
+                    self.stderr.write(
+                        "Restricted polling publisher replay preflight unavailable; "
+                        "ordinary delivery remains available."
+                    )
             try:
                 if _target_identity(target) != options["expected_target_id"]:
                     raise GoEscrowConflict("Go target identity does not match.")
