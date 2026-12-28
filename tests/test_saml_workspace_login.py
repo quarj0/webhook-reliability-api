@@ -541,6 +541,49 @@ def test_paid_team_signed_session_preserves_renewal_but_never_revives_after_laps
     assert completed.status_code == 200, completed.content
     client.credentials(HTTP_AUTHORIZATION=f"Bearer {completed.data['token']}")
 
+    # Reuse this genuinely authenticated signed Team session. Nonrenewal
+    # removes only future charge authority, not the pinned SAML paid period.
+    from apps.billing.workspace_downgrade import lock_workspace
+
+    subscription.metadata = {"renewal_token": "fixture-only"}
+    subscription.save(update_fields=["metadata"])
+    original_end = subscription.current_period_end
+    data = {
+        "target_plan": "free", "expected_paid_until": original_end.isoformat(), "confirm": True,
+    }
+    downgrade_route = f"/control/v2/projects/{own.pk}/billing/workspace-downgrade/"
+    foreign_route = f"/control/v2/projects/{configured[3].pk}/billing/workspace-downgrade/"
+    assert client.post(foreign_route, data, format="json", secure=True).status_code == 403
+    result = client.post(downgrade_route, data, format="json", secure=True)
+    assert result.status_code == 200, result.content
+    assert result.data["workspace_downgrade"]["state"] == "nonrenewing"
+    subscription.refresh_from_db()
+    assert subscription.plan_code == "team" and subscription.current_period_end == original_end
+    assert subscription.metadata == {}
+    assert client.get("/control/v2/me/", secure=True).status_code == 200
+
+    # The original session was valid during authentication. Invalidate its
+    # precise binding at the request-to-write boundary; the locked recheck
+    # must refuse and roll back the fixture mutation and any cancellation.
+    subscription.metadata = {"renewal_token": "fixture-second"}
+    subscription.save(update_fields=["metadata"])
+
+    def revoke_binding_then_lock(*args, **kwargs):
+        WorkspaceSAMLBinding.objects.filter(membership_id=configured[4].pk).update(
+            invalidated_at=timezone.now(),
+        )
+        return lock_workspace(*args, **kwargs)
+
+    with monkeypatch.context() as revoke:
+        revoke.setattr(
+            "apps.billing.workspace_downgrade.lock_workspace", revoke_binding_then_lock,
+        )
+        denied = client.post(downgrade_route, data, format="json", secure=True)
+    assert denied.status_code in {401, 403}, denied.content
+    subscription.refresh_from_db()
+    assert subscription.metadata == {"renewal_token": "fixture-second"}
+    assert client.get("/control/v2/me/", secure=True).status_code == 200
+
     # An uninterrupted verified renewal does not reset the IdP or existing sessions.
     ProjectSubscription.objects.filter(pk=subscription.pk).update(
         current_period_end=timezone.now() + timedelta(days=60),

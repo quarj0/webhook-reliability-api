@@ -215,10 +215,17 @@ class CLIDeviceAuthorizationTests(DeviceFixture, TestCase):
             "/control/v2/auth/cli/device/inspect/",
             f"/control/v2/workspaces/{self.own.pk}/team/",
             f"/control/v2/projects/{self.project.pk}/billing/checkout/",
+            f"/control/v2/projects/{self.project.pk}/billing/workspace-downgrade/",
             f"/control/v2/projects/{self.project.pk}/api-keys/",
         ):
             with self.subTest(url=url):
                 self.assertEqual(cli.post(url, {}, format="json").status_code, 403)
+        self.assertEqual(
+            cli.delete(
+                f"/control/v2/projects/{self.project.pk}/billing/workspace-team-renewal/",
+            ).status_code,
+            403,
+        )
         self.assertEqual(
             cli.get(
                 "/control/v2/support/project-actions/",

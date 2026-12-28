@@ -1,5 +1,6 @@
 import hashlib
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -334,6 +335,69 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
         self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["used"], 1)
         with self.assertRaises(GoEscrowConflict):
             go_escrow.upgrade_free_to_team(self.target, scope=scope, **args)
+
+    def test_legacy_team_nonrenewal_preserves_paid_usage_and_reports_reconciliation(self):
+        from apps.billing.renewal import cancel_workspace_team_renewal
+        from apps.billing.workspace_downgrade import workspace_downgrade_state
+
+        now = timezone.now()
+        end = now + timedelta(seconds=10)
+        assert end.month == now.month, "mid-month fixture requires a current UTC calendar"
+        self.subscription.plan_code = "team"
+        self.subscription.current_period_end = end
+        self.subscription.metadata = {
+            "team_period_start": (end - timedelta(days=30)).isoformat(),
+            "team_period_used": 0, "renewal_token": "fixture-only",
+        }
+        self.subscription.save(update_fields=["plan_code", "current_period_end", "metadata"])
+        identity = go_escrow._target_identity(self.target)
+        grant = reserve_remaining_paid(workspace_id=self.owner.pk, target_id=identity)
+        args = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        provision(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.projects SET active=true WHERE id=ANY(%s)",
+                ([self.project.pk, self.sibling.pk],),
+            )
+        self.charge_go(self.project, 1)
+        self.assertEqual(workspace_downgrade_state(self.owner.pk)["state"], "available")
+        cancel_workspace_team_renewal(self.owner.pk)
+        self.assertEqual(workspace_downgrade_state(self.owner.pk)["state"], "nonrenewing")
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.current_period_end, end)
+        with self.target.transaction():
+            self.assertEqual(self.target.execute(
+                """SELECT allocated, consumed, expires_at, sealed_at
+                   FROM hookstride_data.workspace_intake_grants WHERE allocation_id=%s""",
+                (grant.pk,),
+            ).fetchone(), (grant.units, 1, end, None))
+
+        time.sleep(max(0, (end - timezone.now()).total_seconds()) + 0.2)
+        self.assertEqual(
+            workspace_downgrade_state(self.owner.pk)["state"], "reconciliation_pending",
+        )
+        settled = seal_and_reconcile(self.target, **args)
+        self.assertEqual((settled.source, settled.consumed, settled.subscription_id),
+                         ("team", 1, self.subscription.pk))
+        with self.assertRaisesMessage(GoEscrowConflict, "existing Free reservation"):
+            reserve_remaining_free(workspace_id=self.owner.pk, target_id=identity)
+        self.assertEqual(
+            workspace_downgrade_state(self.owner.pk)["state"], "reconciliation_pending",
+        )
+        with self.target.transaction():
+            self.assertEqual(self.target.execute(
+                """SELECT consumed, sealed_at IS NOT NULL
+                   FROM hookstride_data.workspace_intake_grants WHERE allocation_id=%s""",
+                (grant.pk,),
+            ).fetchone(), (1, True))
+            self.assertEqual(self.target.execute(
+                """SELECT count(*) FROM hookstride_data.events e
+                   JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
+                   WHERE e.project_id=%s""", (self.project.pk,),
+            ).fetchone()[0], 1)
+        self.assertEqual(UsageMonthly.objects.get(
+            project=self.project, period_start=grant.month,
+        ).go_events_ingested, 1)
 
     def test_flex_topup_preserves_consumption_and_retries_after_target_failure(self):
         with self.target.transaction():
