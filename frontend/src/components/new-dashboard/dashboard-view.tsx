@@ -582,7 +582,6 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 }
               >
                 {/* 1. OVERVIEW VIEW */}
-                {live && !showNoProjectEmptyState && activeNav === "overview" && <div className="text-right text-xs"><a className="text-indigo-400 hover:underline" href="/dashboard/analytics">Open live delivery analytics ↗</a></div>}
                 {!showNoProjectEmptyState && activeNav === "overview" && (
                   <DeliveryOverviewSection
                     dlqEvents={dlqEvents}

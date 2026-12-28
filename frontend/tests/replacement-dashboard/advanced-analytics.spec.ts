@@ -78,8 +78,10 @@ for (const colorScheme of ['dark','light'] as const) for (const viewport of [{wi
     const errors: string[]=[]; page.on('pageerror',e=>errors.push(e.message));
     const requests: string[]=[]; page.on('request',r=>{ if(r.url().includes('/api/dashboard/live?section=advanced-analytics')) requests.push(r.url()); });
     await page.goto('/dashboard?mode=production&section=overview');
+    await expect(page.getByText('Total Accepted (24h)', {exact:true}).first()).toBeVisible();
     expect(requests).toEqual([]);
-    await page.getByRole('link',{name:'Open live delivery analytics'}).click();
+    await expect(page.getByRole('link',{name:'Open live delivery analytics'})).toHaveCount(0);
+    await page.goto('/dashboard/analytics');
     await expect(page.getByRole('heading',{name:'Advanced delivery analytics'})).toBeVisible();
     const report=page.getByTestId('analytics-report'); await expect(report).toBeVisible();
     await expect(page.getByLabel('Project',{exact:true})).toHaveValue(analyticsProject);
