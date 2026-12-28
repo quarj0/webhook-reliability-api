@@ -42,6 +42,9 @@ type acceptance struct {
 	Key             string
 	Fingerprint     [32]byte
 	Deliveries      []delivery
+	// Internal measurements and transient original JSON are never decoded from a request.
+	rawPayloadSizes map[string]rawPayloadMeasurement
+	rawWirePayloads map[string]string
 	ReplayedFrom    string
 	BulkReplay      bool
 	DestinationTest bool
@@ -152,6 +155,7 @@ func (s postgresStore) acceptTransaction(ctx context.Context, key [32]byte, inpu
 			return nil, false, err
 		}
 		items = []delivery{source}
+		input.rawPayloadSizes = measureOutboundPayloads(items, rawGeneratedReplay)
 	}
 
 	endpoints := make([]string, len(items))

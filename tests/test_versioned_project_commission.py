@@ -1,0 +1,740 @@
+"""Actual disposable source and target project commissioning, no live writes."""
+
+import base64
+import os
+import subprocess
+from datetime import UTC, timedelta
+from pathlib import Path
+from time import sleep
+from unittest.mock import patch
+from urllib.parse import quote, urlencode
+from uuid import uuid4
+
+from django.db import DatabaseError, connection, transaction
+from django.test import override_settings
+from django.utils import timezone
+from psycopg import Error, connect
+from psycopg.conninfo import make_conninfo
+
+from apps.billing.event_plan_runtime import activate_paid_event_plan
+from apps.billing.go_escrow import GoEscrowConflict
+from apps.billing.models import EventPlanFreePeriod, WorkspaceGoAllocation
+from apps.controlplane.go_fleet_commission import commission_workspace
+from apps.controlplane.go_versioned_inbound_refresh import publish_versioned_workspace_inbound
+from apps.controlplane.passwordless import verified_user
+from apps.ingress.models import EventRoute, IncomingSource
+from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
+from tests.project_fixtures import create_test_project
+from tests.test_event_plan_meter_foundation import ROOT, EventPlanMeterFoundationTests
+
+
+class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
+    def test_actual_new_project_config_then_roster_and_mixed_https(self):
+        worker, legacy, publisher = (
+            "versioned_fleet_worker",
+            "versioned_fleet_legacy",
+            "versioned_fleet_publisher",
+        )
+        roles = (
+            worker,
+            legacy,
+            publisher,
+            "event_plan_router_fixture",
+            "event_plan_outbound_fixture",
+            "versioned_inbound_scope_fixture",
+            "versioned_inbound_base_fixture",
+            "event_plan_inbound_fixture",
+        )
+        with connection.cursor() as cursor:
+            for filename in (
+                "paid_pending_publisher_draft.sql",
+                "delivery_claim_authority_draft.sql",
+                "delivery_retention_authority.sql",
+                "versioned_outbound_acceptance_witness.sql",
+                "polling_control_authority.sql",
+                "polling_runtime_authority.sql",
+                "polling_role_readiness.sql",
+                "polling_lease_schema.sql",
+                "polling_leases.sql",
+                "polling_projection.sql",
+                "event_plan_polling.sql",
+                "event_plan_holds.sql",
+                "event_plan_outbound_acceptance.sql",
+                "event_plan_funded_retention.sql",
+                "event_plan_inbound_acceptance.sql",
+                "event_plan_inbound_holds.sql",
+                "versioned_billing_router.sql",
+                "versioned_billing_role_heartbeat.sql",
+                "versioned_delivery_project_commission.sql",
+            ):
+                cursor.execute((ROOT / "dataplane" / filename).read_text())
+            for login in roles:
+                cursor.execute(
+                    f"CREATE ROLE {login} LOGIN NOINHERIT PASSWORD 'synthetic-new-project'"
+                )
+                cursor.execute(f"GRANT USAGE ON SCHEMA hookstride_data TO {login}")
+            cursor.execute(
+                "GRANT EXECUTE ON FUNCTION hookstride_data.prune_commissioned_history(uuid) "
+                f"TO {worker}"
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.compatible_delivery_logins VALUES(%s::regrole::oid)",
+                (worker,),
+            )
+        try:
+            self._exercise_commission(worker, legacy, publisher)
+        finally:
+            with connection.cursor() as cursor:
+                for login in roles:
+                    cursor.execute(f"DROP OWNED BY {login}")
+                    cursor.execute(f"DROP ROLE {login}")
+
+    def _exercise_commission(self, worker, legacy, publisher):
+        # Existing legacy history is real and reconciled; never allocate a
+        # new legacy grant merely to express the versioned delivery handoff.
+        _, old = self.legacy_balance(settled=True)
+        original = self.project
+        original.refresh_from_db()
+        if original.django_admission_epoch is None:
+            original.django_admission_epoch = uuid4()
+            original.save(update_fields=["django_admission_epoch"])
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE hookstride_data.projects SET delivery_publisher_login=%s::regrole::oid "
+                "WHERE id=%s",
+                (publisher, original.pk),
+            )
+            cursor.execute(
+                "SELECT hookstride_data.commission_delivery_claim_login(%s,%s::name,%s::name)",
+                (original.pk, worker, legacy),
+            )
+            cursor.execute(
+                "UPDATE hookstride_data.projects SET delivery_authority_handoff_epoch=%s,"
+                "delivery_authority_allocation_id=%s,delivery_authority_grant_epoch=%s "
+                "WHERE id=%s",
+                (original.django_admission_epoch, old.pk, old.epoch, original.pk),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at) "
+                "VALUES(%s,clock_timestamp()+interval '5 minutes')",
+                (original.pk,),
+            )
+        purchase = self.make_purchase()
+        with patch(
+            "apps.billing.event_plan_runtime.activation_runtime_ready",
+            return_value=True,
+        ):
+            purchase = activate_paid_event_plan(
+                workspace_id=original.account_id,
+                purchase_id=purchase.pk,
+                target_id=self.target,
+            )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT lot_id FROM hookstride_data.event_plan_meter_lots WHERE purchase_id=%s",
+                (purchase.pk,),
+            )
+            lot = cursor.fetchone()[0]
+        new = Project.objects.create(
+            account_id=original.account_id,
+            name="Actual new paid project",
+            slug="actual-new-paid",
+        )
+        endpoint = Endpoint.objects.create(
+            project=new, name="Receiver", url="https://example.com/new-paid"
+        )
+        _, raw = APIKey.issue(project=new, name="Actual new project write")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO hookstride_data.projects(id,active,monthly_limit,config_expires_at) "
+                "VALUES(%s,false,0,TIMESTAMPTZ '1970-01-01 00:00:00+00')",
+                (new.pk,),
+            )
+        # Direct preparation without a reciprocal configured target cannot
+        # commit, including the otherwise irreversible source epoch.
+        with (
+            self.assertRaises(DatabaseError),
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            forced = uuid4()
+            Project.objects.filter(pk=new.pk).update(django_admission_epoch=forced)
+            cursor.execute(
+                "SELECT hookstride_data.prepare_versioned_delivery_project(%s,%s,%s,%s,"
+                "%s::name,%s::name,%s::name)",
+                (
+                    original.account_id,
+                    new.pk,
+                    self.target,
+                    forced,
+                    worker,
+                    legacy,
+                    publisher,
+                ),
+            )
+            self.assertEqual(cursor.fetchone(), (True,))
+            # Even an active shell with fresh generation cannot commit a
+            # source/config stamp without exact scoped resource projection.
+            cursor.execute("UPDATE hookstride_data.projects SET config_generation=1,"
+                           "config_expires_at=clock_timestamp()+interval '5 minutes' WHERE id=%s",
+                           (new.pk,))
+        new.refresh_from_db()
+        self.assertIsNone(new.django_admission_epoch)
+        cfg = connection.settings_dict
+
+        def dsn(login, password):
+            return make_conninfo(
+                host=cfg["HOST"],
+                port=cfg["PORT"],
+                dbname=cfg["NAME"],
+                user=login,
+                password=password,
+                sslmode="disable",
+            )
+
+        before = WorkspaceGoAllocation.objects.count()
+        with connect(dsn(cfg["USER"], cfg["PASSWORD"]), autocommit=True) as target:
+            args = dict(
+                workspace_id=original.account_id,
+                expected_target_id=self.target,
+                worker_login=worker,
+                legacy_login=legacy,
+                publisher_login=publisher,
+                delivery_key=b"d" * 32,
+                inbound_key=b"i" * 32,
+            )
+            with connection.cursor() as cursor:
+                cursor.execute(f"GRANT UPDATE ON hookstride_data.delivery_outbox TO {publisher}")
+            try:
+                with self.assertRaises(DatabaseError):
+                    commission_workspace(target, **args)
+            finally:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        f"REVOKE UPDATE ON hookstride_data.delivery_outbox FROM {publisher}",
+                    )
+            self.assertEqual(commission_workspace(target, **args), "draining")
+        new.refresh_from_db()
+        self.assertIsNotNone(new.django_admission_epoch)
+        self.assertEqual(WorkspaceGoAllocation.objects.count(), before)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT active,delivery_authority_handoff_epoch,delivery_authority_allocation_id,"
+                "delivery_authority_grant_epoch,versioned_delivery_target_id,"
+                "versioned_billing_target_id "
+                "FROM hookstride_data.projects WHERE id=%s",
+                (new.pk,),
+            )
+            self.assertEqual(
+                cursor.fetchone(),
+                (True, new.django_admission_epoch, None, None, self.target, None),
+            )
+            for signature in (
+                "versioned_billing_router_heartbeat(uuid,text)",
+                "versioned_billing_route_key(bytea)",
+                "versioned_billing_route_project(uuid)",
+                "versioned_billing_route_source(uuid,uuid)",
+            ):
+                cursor.execute(
+                    f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} "
+                    "TO event_plan_router_fixture"
+                )
+            cursor.execute(
+                "INSERT INTO hookstride_data.versioned_billing_router_runtime "
+                "VALUES(true,'event_plan_router_fixture'::regrole::oid,%s,%s,"
+                "clock_timestamp()+interval '1 hour',clock_timestamp()-interval '1 second')",
+                (self.target, "b" * 64),
+            )
+            cursor.execute(
+                "GRANT EXECUTE ON FUNCTION hookstride_data.event_plan_accept_outbound"
+                "(bytea,text,text,text,jsonb,uuid,boolean) TO event_plan_outbound_fixture"
+            )
+            cursor.execute(
+                "GRANT EXECUTE ON FUNCTION hookstride_data.versioned_billing_role_heartbeat"
+                "(text,uuid,text) TO event_plan_outbound_fixture"
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.versioned_billing_role_commission"
+                "(kind,login_oid,target_id,runtime_manifest_digest,commissioning_until) "
+                "VALUES('outbound','event_plan_outbound_fixture'::regrole::oid,%s,%s,"
+                "clock_timestamp()+interval '1 hour')",
+                (self.target, "b" * 64),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.event_plan_outbound_runtime "
+                "VALUES(true,'event_plan_outbound_fixture'::regrole::oid,%s,%s,"
+                "clock_timestamp()-interval '1 second')",
+                (self.target, "b" * 64),
+            )
+        router_dsn = dsn("event_plan_router_fixture", "synthetic-new-project")
+        outbound_dsn = dsn("event_plan_outbound_fixture", "synthetic-new-project")
+        with (
+            connect(router_dsn, autocommit=True) as router,
+            connect(outbound_dsn, autocommit=True) as outbound,
+        ):
+            router.execute(
+                "SELECT hookstride_data.versioned_billing_router_heartbeat(%s,%s)",
+                (self.target, "b" * 64),
+            )
+            outbound.execute(
+                "SELECT hookstride_data.versioned_billing_role_heartbeat('outbound',%s,%s)",
+                (self.target, "b" * 64),
+            )
+        binary = os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"]
+        self.assertTrue(Path(binary).is_file())
+
+        def run(mode):
+            result = subprocess.run(
+                [
+                    binary,
+                    "-test.run",
+                    "^TestVersionedNewProjectCommissionHTTPS$",
+                    "-test.v",
+                ],
+                env={
+                    "PATH": os.defpath,
+                    "RUNNER_ENVIRONMENT": "github-hosted",
+                    "HOOKSTRIDE_NEW_PROJECT_ROUTER_DSN": router_dsn,
+                    "HOOKSTRIDE_NEW_PROJECT_OUTBOUND_DSN": outbound_dsn,
+                    "HOOKSTRIDE_NEW_PROJECT_TOKEN": raw,
+                    "HOOKSTRIDE_NEW_PROJECT_DESTINATION": str(endpoint.pk),
+                    "HOOKSTRIDE_NEW_PROJECT_MODE": mode,
+                },
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout[-3000:])
+
+        run("blocked")
+        # The true saved source configuration changes after preparation;
+        # a stale owner receipt must not stamp a new current billing roster.
+        endpoint.name="Updated receiver before roster"
+        endpoint.save(update_fields=["name","updated_at"])
+        with self._scope_publisher() as scope:
+            with self.assertRaises(Error):
+                self._publish_scope(scope,lot)
+            with connect(dsn(cfg["USER"],cfg["PASSWORD"]),autocommit=True) as target:
+                self.assertEqual(commission_workspace(target,**args),"draining")
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT lot_id FROM hookstride_data.event_plan_meter_lots "
+                               "WHERE workspace_id=%s AND sealed_at IS NULL ORDER BY lot_id",
+                               (original.account_id,))
+                active_lots=[row[0] for row in cursor.fetchall()]
+            self.assertIn(lot,active_lots)
+            for current_lot in active_lots:
+                self.assertIsNotNone(self._publish_scope(scope,current_lot))
+        run("funded")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*),sum(units) FROM hookstride_data.event_plan_meter_receipts "
+                "WHERE project_id=%s",
+                (new.pk,),
+            )
+            self.assertEqual(cursor.fetchone(), (1, 1))
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.monthly_usage WHERE project_id=%s",
+                (new.pk,),
+            )
+            self.assertEqual(cursor.fetchone(), (0,))
+        with connect(dsn(cfg["USER"], cfg["PASSWORD"]), autocommit=True) as target:
+            self.assertEqual(commission_workspace(target, **args), "refreshed")
+        self.assertEqual(
+            Project.objects.get(pk=new.pk).django_admission_epoch,
+            new.django_admission_epoch,
+        )
+        self.assertEqual(WorkspaceGoAllocation.objects.count(), before)
+        self._exercise_inbound_source_publication(new,endpoint,args,dsn,binary)
+        self._exercise_pristine_free_bootstrap(args,dsn,binary)
+        self._exercise_legacy_free_calendar(args,dsn,binary,worker,legacy,publisher)
+
+
+    def _exercise_inbound_source_publication(self, project, endpoint, args, dsn, binary):
+        # Reuse the actual same-DB source and target configuration prepared
+        # above, not a synthetic hand-inserted source projection.
+        cfg=connection.settings_dict
+        key=b"b"*32
+        with override_settings(WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(key).decode()):
+            source=IncomingSource.objects.create(
+                project=project,name="Actual publisher source",provider="custom",
+                go_managed=True,signing_secret="synthetic-versioned-custom-source-secret",
+            )
+            EventRoute.objects.create(source=source,endpoint=endpoint,event_pattern="fixture.fanout")
+            with connect(dsn(cfg["USER"],cfg["PASSWORD"]),autocommit=True) as target:
+                self.assertIn(commission_workspace(target,**{**args,"inbound_key":key}),
+                              {"refreshed","draining"})
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT lot_id FROM hookstride_data.event_plan_meter_lots "
+                    "WHERE workspace_id=%s AND sealed_at IS NULL ORDER BY lot_id",
+                    (project.account_id,),
+                )
+                lots=[row[0] for row in cursor.fetchall()]
+            with self._scope_publisher(reuse=True) as scope:
+                for lot in lots:
+                    self.assertIsNotNone(self._publish_scope(scope,lot))
+            with connection.cursor() as cursor:
+                cursor.execute((ROOT/"dataplane/versioned_billing_connection_identity.sql").read_text())
+                cursor.execute((ROOT/"dataplane/versioned_inbound_scope_publisher.sql").read_text())
+                cursor.execute(
+                    """INSERT INTO hookstride_data.versioned_billing_connection_pin
+                       (singleton,base_login_oid,target_id,runtime_manifest_digest,database_oid,
+                        system_identifier_sha256,server_address,server_port,commissioning_until)
+                       SELECT true,'versioned_inbound_base_fixture'::regrole::oid,%s,%s,d.oid,
+                          encode(sha256(convert_to(c.system_identifier::text,'UTF8')),'hex'),
+                          inet_server_addr(),inet_server_port(),clock_timestamp()+interval '1 hour'
+                       FROM pg_database d CROSS JOIN pg_control_system() c
+                       WHERE d.datname=current_database()""",(self.target,"b"*64),
+                )
+                for role,signatures in (
+                    ("versioned_inbound_scope_fixture",(
+                        "publish_versioned_inbound_source(uuid,text,uuid,uuid)",
+                        "versioned_billing_connection_identity()",
+                    )),
+                    ("event_plan_inbound_fixture",(
+                        "event_plan_inbound_snapshot(uuid,uuid)",
+                        "event_plan_accept_inbound(uuid,uuid,uuid,bytea,text,text,text,text[])",
+                        "versioned_billing_role_heartbeat(text,uuid,text)",
+                        "versioned_billing_connection_identity()",
+                    )),
+                ):
+                    for signature in signatures:
+                        cursor.execute(f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} "
+                                       f"TO {role}")
+                cursor.execute(
+                    """INSERT INTO hookstride_data.versioned_billing_role_commission
+                       (kind,login_oid,target_id,runtime_manifest_digest,commissioning_until)
+                       VALUES('inbound_scope','versioned_inbound_scope_fixture'::regrole::oid,%s,%s,
+                              clock_timestamp()+interval '1 hour'),
+                             ('inbound','event_plan_inbound_fixture'::regrole::oid,%s,%s,
+                              clock_timestamp()+interval '1 hour')""",
+                    (self.target,"b"*64,self.target,"b"*64),
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.event_plan_inbound_runtime
+                       VALUES(true,'event_plan_inbound_fixture'::regrole::oid,%s,%s,
+                              clock_timestamp()-interval '1 second')""",(self.target,"b"*64),
+                )
+                cursor.execute("SELECT count(*) FROM "
+                               "hookstride_data.event_plan_inbound_source_projection")
+                self.assertEqual(cursor.fetchone(),(0,))
+            ca=os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"]
+            self.assertTrue(Path(ca).is_file())
+            def tls(login):
+                query=urlencode({"sslmode":"verify-full","sslrootcert":ca})
+                return (f"postgresql://{login}:synthetic-new-project@{cfg['HOST']}:{cfg['PORT']}/"
+                        f"{quote(cfg['NAME'],safe='')}?{query}")
+            with connect(tls("versioned_inbound_scope_fixture"),autocommit=True) as publisher:
+                self.assertTrue(publish_versioned_workspace_inbound(
+                    publisher,project.account_id,self.target,"b"*64,
+                ))
+                self.assertEqual(publisher.execute(
+                    "SELECT hookstride_data.publish_versioned_inbound_source(%s,%s,%s,%s)",
+                    (self.target,"b"*64,uuid4(),source.pk),
+                ).fetchone(),(False,))
+                with self.assertRaises(Error):
+                    publisher.execute("SELECT * FROM hookstride_data.inbound_source_configs")
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT x.project_id,x.workspace_id,x.target_id,x.source_revision,
+                                  x.snapshot_sha256=sha256(c.config),x.expires_at>clock_timestamp()
+                           FROM hookstride_data.event_plan_inbound_source_projection x
+                           JOIN hookstride_data.inbound_source_configs c ON c.id=x.source_id
+                           WHERE x.source_id=%s""",(source.pk,),
+                    )
+                    self.assertEqual(cursor.fetchone(),
+                                     (project.pk,project.account_id,self.target,source.updated_at,True,True))
+                with connect(tls("event_plan_inbound_fixture"),autocommit=True) as inbound:
+                    inbound.execute(
+                        "SELECT hookstride_data.versioned_billing_role_heartbeat('inbound',%s,%s)",
+                        (self.target,"b"*64),
+                    )
+                result=subprocess.run(
+                    [binary,"-test.run","^TestVersionedInboundRestrictedHTTPS$","-test.v"],
+                    timeout=45,check=False,capture_output=True,text=True,
+                    env={
+                        "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                        "HOOKSTRIDE_VERSIONED_INBOUND_TEST_DSN":tls("event_plan_inbound_fixture"),
+                        "HOOKSTRIDE_VERSIONED_INBOUND_MODE":"publisher-one",
+                        "HOOKSTRIDE_VERSIONED_INBOUND_SOURCE":str(source.pk),
+                        "HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_SOURCE":str(uuid4()),
+                        "HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_DESTINATION":str(uuid4()),
+                    },
+                )
+                self.assertEqual(result.returncode,0,result.stdout[-3000:])
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT policy,count(*),sum(units),min(payload_bytes),max(payload_bytes)
+                           FROM hookstride_data.event_plan_meter_receipts
+                           WHERE project_id=%s AND kind='inbound'
+                           GROUP BY policy ORDER BY policy""",
+                        (project.pk,),
+                    )
+                    self.assertEqual(cursor.fetchall(),[
+                        ("event-v1",4,4,65537,65537),("payload-64kib-v1",1,2,65537,65537),
+                    ])
+                source.name="Current source changed"
+                source.save(update_fields=["name","updated_at"])
+                self.assertFalse(publish_versioned_workspace_inbound(
+                    publisher,project.account_id,self.target,"b"*64,
+                ))
+
+
+    def _exercise_pristine_free_bootstrap(self, args, dsn, binary):
+        cfg=connection.settings_dict
+        owner=verified_user(
+            email=f"pristine-free-{uuid4()}@example.invalid",
+            workspace_name="Pristine versioned Free",
+        )
+        project=create_test_project(owner)
+        workspace=project.account_id
+        endpoint=Endpoint.objects.create(
+            project=project,name="Pristine receiver",url="https://example.com/new-free",
+        )
+        _,raw=APIKey.issue(project=project,name="Pristine versioned key")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO hookstride_data.projects(id,active,monthly_limit,config_expires_at) "
+                "VALUES(%s,false,0,TIMESTAMPTZ '1970-01-01 00:00:00+00')",(project.pk,),
+            )
+        bootstrap={**args,"workspace_id":workspace}
+        gate="apps.billing.event_plan_free.free_period_runtime_ready"
+        with connect(dsn(cfg["USER"],cfg["PASSWORD"]),autocommit=True) as target:
+            self.assertEqual(commission_workspace(target,**bootstrap),"draining")
+            with (
+                patch(gate,return_value=True),
+                patch("apps.billing.event_plan_free._activate_free_period_locked",
+                      side_effect=GoEscrowConflict("synthetic activation failure")),
+                self.assertRaises(GoEscrowConflict),
+            ):
+                commission_workspace(target,**bootstrap)
+            project.refresh_from_db()
+            self.assertIsNone(project.django_admission_epoch)
+            self.assertFalse(EventPlanFreePeriod.objects.filter(workspace_id=workspace).exists())
+            self.assertFalse(WorkspaceGoAllocation.objects.filter(workspace_id=workspace).exists())
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT active,versioned_delivery_target_id,versioned_billing_target_id
+                       FROM hookstride_data.projects WHERE id=%s""",(project.pk,),
+                )
+                self.assertEqual(cursor.fetchone(),(False,None,None))
+            with patch(gate,return_value=True):
+                self.assertEqual(commission_workspace(target,**bootstrap),"activated")
+        project.refresh_from_db()
+        self.assertIsNotNone(project.django_admission_epoch)
+        self.assertFalse(WorkspaceGoAllocation.objects.filter(workspace_id=workspace).exists())
+        period=EventPlanFreePeriod.objects.get(workspace_id=workspace)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT p.versioned_delivery_target_id,p.versioned_billing_target_id,
+                          l.allocated,l.consumed,l.policy
+                   FROM hookstride_data.projects p
+                   JOIN hookstride_data.event_plan_meter_current_projects roster
+                     ON roster.project_id=p.id
+                   JOIN hookstride_data.event_plan_meter_lots l ON l.lot_id=roster.lot_id
+                   WHERE p.id=%s AND l.free_period_id=%s""",(project.pk,period.pk),
+            )
+            self.assertEqual(cursor.fetchone(),(self.target,self.target,50000,0,"payload-64kib-v1"))
+            cursor.execute(
+                "GRANT EXECUTE ON FUNCTION hookstride_data.versioned_billing_connection_identity() "
+                "TO event_plan_router_fixture,event_plan_outbound_fixture",
+            )
+        ca=os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"]
+        def tls(login):
+            query=urlencode({"sslmode":"verify-full","sslrootcert":ca})
+            return (f"postgresql://{login}:synthetic-new-project@{cfg['HOST']}:{cfg['PORT']}/"
+                    f"{quote(cfg['NAME'],safe='')}?{query}")
+        with (
+            connect(tls("event_plan_router_fixture"),autocommit=True) as router,
+            connect(tls("event_plan_outbound_fixture"),autocommit=True) as outbound,
+        ):
+            router.execute("SELECT hookstride_data.versioned_billing_router_heartbeat(%s,%s)",
+                           (self.target,"b"*64))
+            outbound.execute(
+                "SELECT hookstride_data.versioned_billing_role_heartbeat('outbound',%s,%s)",
+                (self.target,"b"*64),
+            )
+        result=subprocess.run(
+            [binary,"-test.run","^TestVersionedNewProjectCommissionHTTPS$","-test.v"],
+            timeout=30,check=False,capture_output=True,text=True,
+            env={
+                "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                "HOOKSTRIDE_NEW_PROJECT_ROUTER_DSN":tls("event_plan_router_fixture"),
+                "HOOKSTRIDE_NEW_PROJECT_OUTBOUND_DSN":tls("event_plan_outbound_fixture"),
+                "HOOKSTRIDE_NEW_PROJECT_TOKEN":raw,
+                "HOOKSTRIDE_NEW_PROJECT_DESTINATION":str(endpoint.pk),
+                "HOOKSTRIDE_NEW_PROJECT_MODE":"funded",
+            },
+        )
+        self.assertEqual(result.returncode,0,result.stdout[-3000:])
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT allocated,consumed FROM hookstride_data.event_plan_meter_lots
+                   WHERE free_period_id=%s""",(period.pk,),
+            )
+            self.assertEqual(cursor.fetchone(),(50000,1))
+
+    def _exercise_legacy_free_calendar(self,args,dsn,binary,worker,legacy,publisher):
+        cfg=connection.settings_dict
+        owner=verified_user(
+            email=f"legacy-calendar-free-{uuid4()}@example.invalid",
+            workspace_name="Legacy Free calendar",
+        )
+        project=create_test_project(owner)
+        workspace=project.account_id
+        endpoint=Endpoint.objects.create(
+            project=project,name="Legacy calendar receiver",url="https://example.com/free-calendar",
+        )
+        _,raw=APIKey.issue(project=project,name="Original calendar key")
+        project.django_admission_epoch=uuid4()
+        project.save(update_fields=["django_admission_epoch"])
+        handoff=project.django_admission_epoch
+        current=timezone.now().astimezone(UTC).date().replace(day=1)
+        previous=(current-timedelta(days=1)).replace(day=1)
+        old=WorkspaceGoAllocation.objects.create(
+            workspace_id=workspace,target_id=self.target,source=WorkspaceGoAllocation.Source.FREE,
+            epoch=1,month=previous,expires_at=timezone.now()+timedelta(seconds=8),
+            units=50000,project_ids=[str(project.pk)],
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.projects(id,active,monthly_limit,config_expires_at,
+                   delivery_publisher_login) VALUES(%s,true,NULL,
+                   clock_timestamp()+interval '5 minutes',%s::regrole::oid)""",
+                (project.pk,publisher),
+            )
+            cursor.execute("INSERT INTO hookstride_data.workspace_intake_projects"
+                           "(workspace_id,project_id) VALUES(%s,%s)",(workspace,project.pk))
+            cursor.execute(
+                "SELECT hookstride_data.commission_delivery_claim_login(%s,%s::name,%s::name)",
+                (project.pk,worker,legacy),
+            )
+            cursor.execute(
+                "UPDATE hookstride_data.projects SET delivery_authority_handoff_epoch=%s,"
+                "delivery_authority_allocation_id=%s,delivery_authority_grant_epoch=%s WHERE id=%s",
+                (handoff,old.pk,old.epoch,project.pk),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.managed_inbound_authority(project_id,expires_at) "
+                "VALUES(%s,clock_timestamp()+interval '5 minutes')",(project.pk,),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grants
+                   (workspace_id,month,allocated,expires_at,allocation_id,allocation_epoch)
+                   VALUES(%s,%s,%s,%s,%s,%s)""",
+                (workspace,previous,old.units,old.expires_at,old.pk,old.epoch),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_intake_grant_projects"
+                "(allocation_id,project_id) VALUES(%s,%s)",(old.pk,project.pk),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.monthly_usage(project_id,month,accepted) "
+                "VALUES(%s,%s,3)",(project.pk,previous),
+            )
+        # The actual legacy intake trigger must fund the historical fixture
+        # before the old grant expires. Wait for its real short database lease;
+        # no trigger disable, fake accepted total, or clock substitution.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT %s-clock_timestamp()", (old.expires_at,))
+            seconds=cursor.fetchone()[0].total_seconds()
+        sleep(max(0,seconds)+0.1)
+        subscription=project.subscription
+        old_code,old_status,old_metadata=subscription.plan_code,subscription.status,subscription.metadata
+        subscription.plan_code="flex"
+        subscription.status="active"
+        subscription.metadata={"flex_credits":0}
+        subscription.save(update_fields=["plan_code","status","metadata"])
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT hookstride_data.versioned_legacy_free_calendar_workspace(%s,%s)",
+                (workspace,self.target),
+            )
+            self.assertEqual(cursor.fetchone(),(False,))
+        subscription.plan_code,subscription.status,subscription.metadata=(
+            old_code,old_status,old_metadata,
+        )
+        subscription.save(update_fields=["plan_code","status","metadata"])
+        bootstrap={**args,"workspace_id":workspace}
+        gate="apps.billing.event_plan_free.free_period_runtime_ready"
+        with connect(dsn(cfg["USER"],cfg["PASSWORD"]),autocommit=True) as target:
+            self.assertEqual(commission_workspace(target,**bootstrap),"draining")
+            old.refresh_from_db()
+            self.assertIsNone(old.consumed)
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT sealed_at FROM hookstride_data.workspace_intake_grants "
+                               "WHERE allocation_id=%s",(old.pk,))
+                self.assertEqual(cursor.fetchone(),(None,))
+            with (
+                patch(gate,return_value=True),
+                patch("apps.billing.event_plan_free._activate_free_period_locked",
+                      side_effect=GoEscrowConflict("synthetic calendar failure")),
+                self.assertRaises(GoEscrowConflict),
+            ):
+                commission_workspace(target,**bootstrap)
+            old.refresh_from_db()
+            self.assertEqual(old.consumed,3)
+            self.assertEqual(old.project_usage,{str(project.pk):3})
+            self.assertEqual(UsageMonthly.objects.get(
+                project=project,period_start=previous,
+            ).go_events_ingested,3)
+            self.assertFalse(EventPlanFreePeriod.objects.filter(workspace_id=workspace).exists())
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT active,versioned_delivery_target_id,versioned_billing_target_id,
+                              delivery_authority_handoff_epoch
+                       FROM hookstride_data.projects WHERE id=%s""",(project.pk,),
+                )
+                self.assertEqual(cursor.fetchone(),(True,None,None,handoff))
+            with patch(gate,return_value=True):
+                self.assertEqual(commission_workspace(target,**bootstrap),"activated")
+        self.assertEqual(WorkspaceGoAllocation.objects.filter(workspace_id=workspace).count(),1)
+        period=EventPlanFreePeriod.objects.get(workspace_id=workspace)
+        self.assertEqual((period.calendar_month,period.units,period.payload_policy),
+                         (current,50000,"payload-64kib-v1"))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT p.versioned_delivery_target_id,p.versioned_billing_target_id,
+                          p.delivery_authority_handoff_epoch,l.allocated,l.consumed
+                   FROM hookstride_data.projects p
+                   JOIN hookstride_data.event_plan_meter_current_projects roster
+                     ON roster.project_id=p.id
+                   JOIN hookstride_data.event_plan_meter_lots l ON l.lot_id=roster.lot_id
+                   WHERE p.id=%s AND l.free_period_id=%s""",(project.pk,period.pk),
+            )
+            self.assertEqual(cursor.fetchone(),(self.target,self.target,handoff,50000,0))
+        ca=os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"]
+        def tls(login):
+            query=urlencode({"sslmode":"verify-full","sslrootcert":ca})
+            return (f"postgresql://{login}:synthetic-new-project@{cfg['HOST']}:{cfg['PORT']}/"
+                    f"{quote(cfg['NAME'],safe='')}?{query}")
+        with (
+            connect(tls("event_plan_router_fixture"),autocommit=True) as router,
+            connect(tls("event_plan_outbound_fixture"),autocommit=True) as outbound,
+        ):
+            router.execute("SELECT hookstride_data.versioned_billing_router_heartbeat(%s,%s)",
+                           (self.target,"b"*64))
+            outbound.execute(
+                "SELECT hookstride_data.versioned_billing_role_heartbeat('outbound',%s,%s)",
+                (self.target,"b"*64),
+            )
+        result=subprocess.run(
+            [binary,"-test.run","^TestVersionedNewProjectCommissionHTTPS$","-test.v"],
+            timeout=30,check=False,capture_output=True,text=True,
+            env={
+                "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                "HOOKSTRIDE_NEW_PROJECT_ROUTER_DSN":tls("event_plan_router_fixture"),
+                "HOOKSTRIDE_NEW_PROJECT_OUTBOUND_DSN":tls("event_plan_outbound_fixture"),
+                "HOOKSTRIDE_NEW_PROJECT_TOKEN":raw,
+                "HOOKSTRIDE_NEW_PROJECT_DESTINATION":str(endpoint.pk),
+                "HOOKSTRIDE_NEW_PROJECT_MODE":"funded",
+            },
+        )
+        self.assertEqual(result.returncode,0,result.stdout[-3000:])
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT consumed FROM hookstride_data.event_plan_meter_lots "
+                           "WHERE free_period_id=%s",(period.pk,))
+            self.assertEqual(cursor.fetchone(),(1,))
+        old.refresh_from_db()
+        self.assertEqual(old.consumed,3)
