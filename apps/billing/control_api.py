@@ -176,6 +176,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
         ).select_related("billing_record").order_by("-updated_at")[:50]
         notification_credits = credit_snapshot(project.account_id)
         plans = _plan_catalog()
+        free_quota = settings.CONTROL_DEFAULT_EVENT_QUOTA
         preview = staging_catalog_preview(
             allowed_hosts=settings.ALLOWED_HOSTS,
             frontend_origin=settings.HOOKSTRIDE_FRONTEND_ORIGIN,
@@ -224,6 +225,11 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     ),
                 },
                 "plans": plans,
+                # The catalog's standard Free offer is independent of the
+                # current workspace plan, historical quota, or usage balance.
+                "free_monthly_event_quota": (
+                    free_quota if type(free_quota) is int and free_quota > 0 else None
+                ),
                 **({"staging_catalog_preview": preview} if preview is not None else {}),
                 "flex_max_bundles_per_checkout": flex_bundle_limit(plans.get("flex")),
                 "resource_limits": _resource_limits_catalog(),
