@@ -1,6 +1,5 @@
 from django.db import migrations
 
-
 FORWARD = r"""
 CREATE FUNCTION public.hookstride_guard_custom_contract_retention()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $fn$
@@ -58,6 +57,24 @@ DROP FUNCTION public.hookstride_guard_custom_contract_retention();
 """
 
 
+def install_guards(apps, editor):
+    if editor.connection.vendor == "postgresql":
+        editor.execute(FORWARD)
+
+
+def remove_guards(apps, editor):
+    if editor.connection.vendor == "postgresql":
+        editor.execute(
+            "LOCK TABLE billing_customworkspaceperiod, billing_workspaceenterprisecontract "
+            "IN ACCESS EXCLUSIVE MODE"
+        )
+        if apps.get_model("billing", "CustomWorkspacePeriod").objects.filter(
+            starts_at__isnull=False,
+        ).exists():
+            raise RuntimeError("Activated Custom history prevents removing its retention guard.")
+        editor.execute(REVERSE)
+
+
 class Migration(migrations.Migration):
     dependencies = [("billing", "0025_join_current_contract_retention")]
-    operations = [migrations.RunSQL(FORWARD, REVERSE)]
+    operations = [migrations.RunPython(install_guards, remove_guards)]
