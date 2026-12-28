@@ -157,7 +157,8 @@ def test_preflight_is_read_only_and_exact(tmp_path, monkeypatch):
     for project, service, role, networks in (
         (go, "go-api", "go", (f"{go}_control-db", f"{go}_api-access",
                               helper.DASHBOARD_NETWORK)),
-        (django, "api", "django", (f"{django}_default", helper.DASHBOARD_NETWORK)),
+        (django, "api", "django", (f"{django}_default", helper.DASHBOARD_NETWORK,
+                                   "hookstride-staging-polling-db")),
         (go, "config-sync", "go-sync", (f"{go}_control-db", f"{go}_source-uplink")),
         (go, "egress-proxy", "go-egress", (f"{go}_proxy-uplink", f"{go}_delivery-egress")),
         (django, "egress-proxy", "django-egress", (f"{django}_proxy_uplink",

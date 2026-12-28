@@ -177,7 +177,8 @@ def preflight(args, *, command=run):
     )
     api = exact_container(
         django, "api", images["django"], args.revision,
-        networks=(f"{django}_default", DASHBOARD_NETWORK), command=command,
+        networks=(f"{django}_default", DASHBOARD_NETWORK, "hookstride-staging-polling-db"),
+        command=command,
     )
     sync = exact_container(
         go, "config-sync", images["go-sync"], args.revision,
@@ -371,8 +372,12 @@ def main(argv=None):
             validate_server_material(args.server_cert, args.server_key)
         if args.prepare_dir:
             prepare_material(args.prepare_dir, public_control_verifier(api), args.repo)
+    except PreflightError as error:
+        # Only locally defined check descriptions. Never print command output.
+        print(f"DEV mTLS preflight stopped. {error}")
+        return 1
     except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError,
-            x509.ExtensionNotFound, UnsupportedAlgorithm, PreflightError):
+            x509.ExtensionNotFound, UnsupportedAlgorithm):
         print("DEV mTLS preflight/material preparation failed closed; no live change was made.")
         return 1
     print("PASS: exact DEV source, host, immutable services, target, proxy and port preflight.")
