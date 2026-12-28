@@ -23,6 +23,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from django.db import DatabaseError, connection, transaction
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
+from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from apps.billing.custom_checkout import digest, terms_for
@@ -50,6 +51,7 @@ from apps.controlplane.go_versioned_mtls_refresh import (
     publish_versioned_workspace_mtls,
 )
 from apps.controlplane.models import BillingRecord
+from apps.destinations.inbound_mtls_readiness import readiness_scope
 from apps.destinations.models import EndpointMTLSCredential, InboundMTLSCredential
 from apps.destinations.mtls_credentials import (
     encrypt_client_identity,
@@ -72,6 +74,7 @@ ROLES = (
     "versioned_mtls_base_fixture",
     "event_plan_outbound_fixture",
 )
+SOURCE_METADATA_ROLE = "versioned_mtls_source_metadata_fixture"
 INBOUND_ROLES = (
     "versioned_mtls_client_publisher_fixture",
     "versioned_mtls_client_listener_fixture",
@@ -111,7 +114,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
         self.assertEqual(os.environ.get("RUNNER_ENVIRONMENT"), "github-hosted")
         with connection.cursor() as cursor:
             cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
-            for role in (*ROLES, *INBOUND_ROLES):
+            for role in (*ROLES, *INBOUND_ROLES, SOURCE_METADATA_ROLE):
                 cursor.execute("SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=%s)", (role,))
                 if cursor.fetchone()[0]:
                     cursor.execute(f"DROP OWNED BY {role}")
@@ -286,6 +289,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 "versioned_mtls_delivery_publication.sql",
                 "versioned_mtls_funded_continuity.sql",
                 "versioned_mtls_client_ingress.sql",
+                "versioned_mtls_client_readiness.sql",
             ):
                 cursor.execute((ROOT / "dataplane" / filename).read_text())
             roles = (*ROLES, *INBOUND_ROLES) if inbound else ROLES
@@ -349,6 +353,10 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 for login, signature in (
                     (inbound_publisher, "publish_versioned_mtls_inbound(uuid,text,uuid,bigint)"),
                     (inbound_listener, "lookup_versioned_mtls_binding(bytea,bytea)"),
+                    (inbound_listener, "check_versioned_mtls_client_readiness("
+                     "uuid,uuid,uuid,text,uuid,bigint,text)"),
+                    (inbound_listener, "observe_versioned_mtls_client_binding("
+                     "bytea,bytea,bytea,uuid,uuid,uuid)"),
                     (inbound_writer, "versioned_mtls_request_token("
                      "bytea,bytea,bytea,bytea,uuid,uuid,text,uuid)"),
                     (inbound_writer, "versioned_mtls_accept_outbound("
@@ -870,6 +878,95 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
             }))
         with connection.cursor() as cursor:
             cursor.execute(
+                "SELECT authority_kind,authority_id,authority_binding "
+                "FROM hookstride_data.versioned_mtls_source_paid_authorities(%s,%s)",
+                (project.pk, workspace),
+            )
+            rows = cursor.fetchall()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0][0], "custom" if plan == "custom" else "paid_purchase")
+            cursor.execute(
+                "SELECT * FROM hookstride_data.versioned_mtls_source_paid_authorities(%s,%s)",
+                (project.pk, uuid4()),
+            )
+            self.assertEqual(cursor.fetchall(), [])
+        with (
+            psycopg.connect(tls(reader), autocommit=True) as role,
+            self.assertRaises(psycopg.errors.InsufficientPrivilege),
+        ):
+            role.execute(
+                "SELECT * FROM hookstride_data.versioned_mtls_source_paid_authorities(%s,%s)",
+                (project.pk, workspace),
+            )
+        # Ownership and transport are independent of the target owner. Test a
+        # distinct actual source login with only exact function EXECUTE in Go.
+        if plan == "team":
+            metadata_role = sql.Identifier(SOURCE_METADATA_ROLE)
+            source_owner = sql.Identifier(cfg["USER"])
+            source_tables = ("webhooks_project", "destinations_inboundmtlscredential")
+            with psycopg.connect(owner, autocommit=True) as admin:
+                admin.execute(sql.SQL(
+                    "CREATE ROLE {} LOGIN NOINHERIT PASSWORD 'synthetic-mtls-versioned'"
+                ).format(metadata_role))
+                admin.execute(sql.SQL("GRANT USAGE ON SCHEMA hookstride_data TO {}").format(
+                    metadata_role,
+                ))
+                admin.execute(sql.SQL(
+                    "GRANT EXECUTE ON FUNCTION "
+                    "hookstride_data.versioned_mtls_source_paid_authorities(uuid,uuid),"
+                    "hookstride_data.versioned_mtls_source_readiness_scope(uuid,uuid,uuid) TO {}"
+                ).format(metadata_role))
+                try:
+                    for table in source_tables:
+                        admin.execute(sql.SQL("ALTER TABLE public.{} OWNER TO {}").format(
+                            sql.Identifier(table), metadata_role,
+                        ))
+                    with psycopg.connect(tls(SOURCE_METADATA_ROLE), autocommit=True) as source:
+                        self.assertEqual(source.execute(
+                            "SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()"
+                        ).fetchone(), (True,))
+                        self.assertEqual(source.execute(
+                            "SELECT has_table_privilege(current_user,"
+                            "'hookstride_data.event_plan_meter_lots','SELECT')"
+                        ).fetchone(), (False,))
+                        self.assertEqual(source.execute(
+                            "SELECT * FROM hookstride_data.versioned_mtls_source_paid_authorities"
+                            "(%s,%s)", (project.pk, workspace),
+                        ).fetchall(), rows)
+                        self.assertEqual(source.execute(
+                            "SELECT * FROM hookstride_data.versioned_mtls_source_paid_authorities"
+                            "(%s,%s)", (project.pk, uuid4()),
+                        ).fetchall(), [])
+                        self.assertEqual(len(source.execute(
+                            "SELECT * FROM hookstride_data.versioned_mtls_source_readiness_scope"
+                            "(%s,%s,%s)", (project.pk, workspace, project.django_admission_epoch),
+                        ).fetchall()), 1)
+                        with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                            source.execute("SELECT * FROM hookstride_data.event_plan_meter_lots")
+                    # A distinct source role cannot get the same witness over
+                    # a non-TLS connection, even when credentials are valid.
+                    with psycopg.connect(
+                        make_conninfo(
+                            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+                            user=SOURCE_METADATA_ROLE,password="synthetic-mtls-versioned",
+                            sslmode="disable",
+                        ), autocommit=True,
+                    ) as source:
+                        self.assertEqual(source.execute(
+                            "SELECT * FROM hookstride_data.versioned_mtls_source_paid_authorities"
+                            "(%s,%s)", (project.pk, workspace),
+                        ).fetchall(), [])
+                finally:
+                    for table in source_tables:
+                        admin.execute(sql.SQL("ALTER TABLE public.{} OWNER TO {}").format(
+                            sql.Identifier(table), source_owner,
+                        ))
+        scoped = readiness_scope(project)
+        self.assertIsNotNone(scoped)
+        self.assertIn("authority_sha256", scoped[0])
+        self.assertNotIn("allocation", scoped[0])
+        with connection.cursor() as cursor:
+            cursor.execute(
                 """SELECT authority_kind,revoked_at IS NULL
                    FROM hookstride_data.versioned_mtls_inbound_binding
                    WHERE credential_id=%s AND project_id=%s AND workspace_id=%s AND target_id=%s""",
@@ -913,6 +1010,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                     "HOOKSTRIDE_VERSIONED_MTLS_SECOND_DESTINATION":str(second.pk),
                     "HOOKSTRIDE_VERSIONED_MTLS_CREDENTIAL":str(credential.pk),
                     "HOOKSTRIDE_VERSIONED_MTLS_CLIENT_TOKEN":token,
+                    "HOOKSTRIDE_VERSIONED_MTLS_READINESS_SCOPE":json.dumps(scoped[0]),
                     "HOOKSTRIDE_VERSIONED_MTLS_CLIENT_CA":str(ca_path),
                     "HOOKSTRIDE_VERSIONED_MTLS_CLIENT_CERT":cert_path,
                     "HOOKSTRIDE_VERSIONED_MTLS_CLIENT_KEY":key_path,

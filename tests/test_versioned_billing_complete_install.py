@@ -63,6 +63,7 @@ SQL_ORDER = (
     "versioned_mtls_delivery_publication.sql",
     "versioned_mtls_funded_continuity.sql",
     "versioned_mtls_client_ingress.sql",
+    "versioned_mtls_client_readiness.sql",
     "versioned_hold_worker_runtime.sql",
 )
 EXPLICIT_TRANSACTIONS = frozenset(

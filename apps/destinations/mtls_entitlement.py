@@ -63,6 +63,79 @@ def _versioned_mtls_authorities(project, now):
     try:
         with transaction.atomic(), connection.cursor() as cursor:
             cursor.execute(
+                "SELECT to_regprocedure("
+                "'hookstride_data.versioned_mtls_source_paid_authorities(uuid,uuid)')"
+            )
+            if cursor.fetchone()[0] is not None:
+                cursor.execute(
+                    "SELECT authority_kind,authority_id,authority_binding "
+                    "FROM hookstride_data.versioned_mtls_source_paid_authorities(%s,%s)",
+                    (project.pk, project.account_id),
+                )
+                candidates = cursor.fetchall()
+                if not 1 <= len(candidates) <= 64:
+                    return ()
+                resolved = []
+                for kind, identity, binding in candidates:
+                    if kind == "custom":
+                        current = contract_for_enterprise_feature(
+                            project.account_id, "mtls", now=now,
+                        )
+                        if len(candidates) != 1 or not current or str(current.pk) != binding:
+                            return ()
+                        return (current,)
+                    if kind == "paid_purchase":
+                        purchase = EventPlanPurchase.objects.filter(
+                            pk=identity, workspace_id=project.account_id,
+                            activated_at__lte=now, activation_digest=binding,
+                            plan_code__in=("flex", "team"), revoked_at__isnull=True,
+                            seal_requested_at__isnull=True, activation_review_at__isnull=True,
+                        ).filter(
+                            Q(period_ends_at__isnull=True) | Q(period_ends_at__gt=now),
+                        ).first()
+                        if not purchase:
+                            return ()
+                        deadline = purchase.period_ends_at or datetime.max.replace(tzinfo=UTC)
+                        resolved.append((
+                            0 if purchase.plan_code == "team" else 1,
+                            VersionedPaidMTLSAuthority(
+                                project.account_id, purchase.pk, binding, deadline,
+                            ),
+                        ))
+                    elif kind == "legacy_flex":
+                        subscription, separator, epoch = binding.partition(":")
+                        if not separator:
+                            return ()
+                        legacy = paid_security_subscriptions(
+                            project.account_id, MTLS_PAID_PLANS, now=now,
+                            subscription_id=subscription,
+                        ).first()
+                        if not legacy or str(legacy.security_entitlement_epoch) != epoch:
+                            return ()
+                        deadline = paid_security_deadline(legacy, now=now)
+                        if deadline is None:
+                            return ()
+                        resolved.append((2, PaidMTLSAuthority(
+                            project.account_id, legacy.pk,
+                            legacy.security_entitlement_epoch, deadline,
+                        )))
+                    else:
+                        return ()
+                return tuple(
+                    authority for _, authority in sorted(resolved, key=lambda item: item[0])
+                )
+            # Historical owner-only rehearsal path before this narrow function
+            # is installed. Never let a normal source role fall back to target
+            # table reads after the reviewed authority interface is absent.
+            cursor.execute(
+                "SELECT current_setting('role',true)='none' AND "
+                "session_user::regrole::oid=nspowner FROM pg_namespace "
+                "WHERE nspname='hookstride_data'"
+            )
+            owner = cursor.fetchone()
+            if not owner or owner[0] is not True:
+                return ()
+            cursor.execute(
                 """SELECT EXISTS(
                      SELECT FROM hookstride_data.workspace_intake_grants
                      WHERE workspace_id=%(workspace)s AND sealed_at IS NULL)""",
