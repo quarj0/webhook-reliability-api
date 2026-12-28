@@ -45,7 +45,7 @@ def team_escrow(subscription_id, start):
         period_start=start,
     ).aggregate(
         held=Sum(_held_units() - observed, default=0),
-        spent=Sum(Coalesce("consumed", "observed_consumed"), default=0),
+        spent=Sum(Coalesce("consumed", "observed_consumed") - F("free_consumed"), default=0),
     )
 
 
@@ -58,7 +58,7 @@ def calendar_team_escrow(subscription_ids, month):
         month=month,
     ).aggregate(
         held=Sum(_held_units() - observed, default=0),
-        spent=Sum(Coalesce("consumed", "observed_consumed"), default=0),
+        spent=Sum(Coalesce("consumed", "observed_consumed") - F("free_consumed"), default=0),
     )
     return balances["held"] + balances["spent"]
 

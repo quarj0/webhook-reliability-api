@@ -278,6 +278,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
         from apps.billing.custom_runtime import activate_paid_custom_period
         from apps.billing.event_plan_free import free_period_runtime_ready
         from apps.billing.event_plan_runtime import activate_paid_event_plan
+        from apps.billing.go_escrow import GoEscrowConflict, upgrade_free_to_team
         from apps.billing.models import (
             CustomCheckoutPolicy,
             CustomCheckoutQuote,
@@ -346,6 +347,10 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 ),"activated")
                 free=EventPlanFreePeriod.objects.get(workspace_id=workspace)
                 self.assertEqual(free.units,50000)
+                with self.assertRaisesRegex(GoEscrowConflict,"Event plan authority requires"):
+                    upgrade_free_to_team(
+                        target,workspace_id=workspace,allocation_id=uuid4(),scope=[project.pk],
+                    )
                 env={
                     "HOOKSTRIDE_NEW_PROJECT_ROUTER_DSN":qa.dsn("router"),
                     "HOOKSTRIDE_NEW_PROJECT_OUTBOUND_DSN":qa.dsn("outbound"),
