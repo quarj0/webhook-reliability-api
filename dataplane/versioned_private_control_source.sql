@@ -99,7 +99,7 @@ $saml$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_saml_commercial_authority(uuid) FROM PUBLIC;
 
 CREATE FUNCTION hookstride_data.versioned_private_control_scope(
- actor_id uuid,token_id uuid,membership_id uuid,requested_workspace uuid,
+ actor_id uuid,requested_token_id uuid,requested_membership_id uuid,requested_workspace uuid,
  tenant uuid,handoff uuid,requested_generation bigint,requested_role text,
  requested_action text,command_expires bigint,approved_deferred_mfa boolean
 ) RETURNS bigint LANGUAGE plpgsql SET search_path=pg_catalog AS $scope$
@@ -110,7 +110,7 @@ DECLARE account_row record; source_project record; token_row record; actor_row r
 BEGIN
  IF current_user::regrole::oid<>(SELECT nspowner FROM pg_namespace WHERE nspname='hookstride_data')
    OR current_setting('role',true) IS DISTINCT FROM 'none'
-   OR actor_id IS NULL OR token_id IS NULL OR membership_id IS NULL OR requested_workspace IS NULL
+   OR actor_id IS NULL OR requested_token_id IS NULL OR requested_membership_id IS NULL OR requested_workspace IS NULL
    OR tenant IS NULL OR handoff IS NULL OR requested_generation IS NULL OR requested_role IS NULL
    OR requested_action IS NULL OR command_expires IS NULL
    OR requested_action NOT IN('studio_capability','studio','quick',
@@ -140,11 +140,11 @@ BEGIN
  GET DIAGNOSTICS member_count=ROW_COUNT;
  IF member_count>1000 THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='private membership scope unavailable'; END IF;
  SELECT m.id,m.role,m.updated_at INTO STRICT member_row FROM public.controlplane_accountmembership m
- WHERE m.id=membership_id AND m.account_id=requested_workspace AND m.user_id=actor_row.id
+ WHERE m.id=requested_membership_id AND m.account_id=requested_workspace AND m.user_id=actor_row.id
    AND m.is_active AND m.role=requested_role FOR SHARE NOWAIT;
  SELECT t.id,t.login_method,t.mfa_verified_at,t.dashboard_without_mfa,t.expires_at
  INTO STRICT token_row FROM public.controlplane_controltoken t
- WHERE t.id=token_id AND t.user_id=actor_row.id AND t.name='Dashboard session'
+ WHERE t.id=requested_token_id AND t.user_id=actor_row.id AND t.name='Dashboard session'
    AND t.purpose='' AND t.is_active AND t.revoked_at IS NULL
    AND t.expires_at>clock_timestamp()
  FOR SHARE NOWAIT;
@@ -173,7 +173,7 @@ BEGIN
    FROM public.security_workspacesamlsession s
    JOIN public.security_workspacesamlbinding b ON b.id=s.binding_id
    JOIN public.security_workspacesamlconfiguration c ON c.id=b.configuration_id
-   WHERE s.token_id=token_id AND b.membership_id=membership_id
+   WHERE s.token_id=requested_token_id AND b.membership_id=requested_membership_id
      AND c.account_id=requested_workspace AND s.configuration_revision=c.revision
      AND b.configuration_revision=c.revision AND b.trust_updated_at=c.updated_at
      AND b.membership_updated_at=member_row.updated_at AND b.invalidated_at IS NULL
@@ -193,7 +193,7 @@ BEGIN
           AND saml.versioned_team_purchase_id IS NULL AND saml.versioned_team_activation_digest IS NULL)
       ) IS NOT TRUE
    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='private SAML authority unavailable'; END IF;
- ELSIF EXISTS(SELECT FROM public.security_workspacesamlsession s WHERE s.token_id=token_id)
+ ELSIF EXISTS(SELECT FROM public.security_workspacesamlsession s WHERE s.token_id=requested_token_id)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='private command session family differs'; END IF;
 
  SELECT p.id,p.config_generation,p.config_expires_at INTO STRICT target_project
