@@ -22,6 +22,25 @@ import { paystackDestination } from "@/lib/usd-checkout";
 import { formatAllowanceCountdown, nextUtcMonth } from "@/lib/workspace-allowance";
 import { isUnresolvedPayment, paymentStatusLabel, paymentReturnMessage, isFinalVerification, verifyReturnedPayment } from "@/lib/payment-status";
 
+const featureLabels = {
+  signed_delivery: "Signed webhook delivery",
+  automatic_retries: "Automatic retries",
+  manual_replay: "Manual replay",
+  delivery_logs: "Delivery logs",
+  email_alerts: "Email alerts",
+  team_invitations: "Team invitations and roles",
+  automatic_replay: "Automatic replay",
+  automatic_renewal: "Optional automatic renewal",
+  advanced_routing: "Advanced routing",
+  payload_transformations: "Payload transformations",
+  slack_alerts: "Slack alerts",
+  paid_notification_credits: "Notification credit purchases",
+  custom_webhook_alerts: "Custom webhook alerts",
+  bulk_replay: "Bulk replay",
+  advanced_recovery: "Advanced delivery recovery",
+  advanced_analytics: "30-day delivery analytics",
+};
+
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
   currency +

@@ -180,7 +180,7 @@ test('delivery throughput uses all four exact ranges with real stacked outcomes'
   await expect(card.locator('[title^="Retried:"]')).toHaveCount(0);
   const before=requested.length;
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
-  await expect(page.getByText(/Local testing simulation/)).toBeVisible();
+  await expect(page.getByText(/Testing is a local simulation/)).toBeVisible();
   await expect(page.getByText('This time range is unavailable on your current plan.')).toHaveCount(0);
   await expect(page.getByText('backend-project',{exact:true})).toHaveCount(0);
   expect(requested.length).toBe(before);
