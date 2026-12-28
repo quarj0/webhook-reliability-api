@@ -104,12 +104,13 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
         cfg = connection.settings_dict
         self.assertEqual(os.environ.get("RUNNER_ENVIRONMENT"), "github-hosted")
         self.assertEqual(cfg["HOST"], "127.0.0.1")
+        self.assertEqual(int(cfg["PORT"]), 55432)
         self.assertTrue(cfg["NAME"].startswith("test_hookstride_ci"))
         with connection.cursor() as cursor:
             cursor.execute("SELECT current_database(),inet_server_port()")
             actual, port = cursor.fetchone()
             self.assertEqual(actual, cfg["NAME"])
-            self.assertEqual(port, int(cfg["PORT"]))
+            self.assertEqual(port, 5432)  # exact disposable container port, host mapped to 55432
             cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
         binary = Path(os.environ["HOOKSTRIDE_EVENT_PLAN_TEST_GO_BINARY"])
         self.assertTrue(binary.is_file())
