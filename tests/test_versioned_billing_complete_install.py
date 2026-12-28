@@ -285,7 +285,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
             owner,project=create_fixture()
             workspace=project.account_id
             endpoint=Endpoint.objects.create(
-                project=project,name="Disposable full QA receiver",url="https://example.invalid/",
+                project=project,name="Disposable full QA receiver",url="https://example.com/full-qa",
             )
             _,raw=APIKey.issue(project=project,name="Disposable full QA write")
             with connection.cursor() as cursor:
