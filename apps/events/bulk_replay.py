@@ -10,7 +10,7 @@ from apps.billing.workspace_entitlements import feature_tier, lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
-from apps.events import go_dashboard_replay, go_history
+from apps.events import go_dashboard_replay, go_history, versioned_control_bridge
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.webhooks.models import Event
 from apps.webhooks.tasks import deliver_event
@@ -43,7 +43,11 @@ class ProjectBulkReplayView(ControlPlaneAuthenticatedView):
         require_role(member, AccountMembership.Role.DEVELOPER)
         included = eligible(project)
         if go_history.uses_go_history(project):
-            capabilities = go_dashboard_replay.capability(project)
+            capabilities = (
+                versioned_control_bridge.capability(request,project_id)
+                if versioned_control_bridge.has_source_history(project.account_id)
+                else go_dashboard_replay.capability(project)
+            )
             return Response({
                 **capabilities, "included": included, "runtime": "go",
                 "available": included and capabilities["available"],
@@ -62,8 +66,25 @@ class ProjectBulkReplayView(ControlPlaneAuthenticatedView):
         }, headers={"Cache-Control": "private, no-store"})
 
     @extend_schema(request=BulkReplayInput, responses={201: dict, 200: dict})
-    @transaction.atomic
     def post(self, request, project_id):
+        project,member=get_project_membership(request.user,project_id)
+        require_role(member,AccountMembership.Role.DEVELOPER)
+        if go_history.uses_go_history(project) and versioned_control_bridge.has_source_history(
+            project.account_id,
+        ):
+            form=BulkReplayInput(data=request.data)
+            form.is_valid(raise_exception=True)
+            ids=sorted(form.validated_data["event_ids"])
+            if not eligible(project):
+                raise PermissionDenied("Bulk replay requires a paid eligible plan.")
+            result=versioned_control_bridge.bulk_replay(
+                request,project_id,ids,form.validated_data["request_id"],
+            )
+            return Response(result,headers={"Cache-Control":"private, no-store"})
+        return self._legacy_post(request,project_id)
+
+    @transaction.atomic
+    def _legacy_post(self, request, project_id):
         project, member = get_project_membership(request.user, project_id)
         require_role(member, AccountMembership.Role.DEVELOPER)
         form = BulkReplayInput(data=request.data)
@@ -75,6 +96,8 @@ class ProjectBulkReplayView(ControlPlaneAuthenticatedView):
         require_role(member, AccountMembership.Role.DEVELOPER)
         if go_history.uses_go_history(project):
             project = go_dashboard_replay.locked_replay_project(request, project_id)
+            if versioned_control_bridge.has_source_history(project.account_id):
+                raise go_dashboard_replay.GoReplayUnavailable
             if not eligible(project):
                 raise PermissionDenied("Bulk replay requires Flex or Team.")
             if len(ids) > go_dashboard_replay.MAX_GO_BATCH:

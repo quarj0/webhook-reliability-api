@@ -17,6 +17,7 @@ import (
 // These are restricted service connection identities, not plan feature flags.
 type billingRuntimeConfig struct {
 	routerDSN, outboundDSN, inboundDSN string
+	privateListenerDSN, privateWriterDSN string
 	target, manifest                  string
 }
 
@@ -41,9 +42,11 @@ type commissionedBillingRuntime struct {
 	legacy,router, outbound, inbound *pgxpool.Pool
 	target, manifest          string
 	routerUntil, outboundUntil, inboundUntil atomic.Int64
+	private *privateControlStore
 }
 
 func (r *commissionedBillingRuntime) Close() {
+	if r.private != nil { r.private.reader.Close(); r.private.writer.Close() }
 	for _, db := range []*pgxpool.Pool{r.legacy,r.router,r.outbound,r.inbound} {
 		if db != nil {
 			db.Close()
@@ -53,6 +56,7 @@ func (r *commissionedBillingRuntime) Close() {
 
 func (r *commissionedBillingRuntime) refresh(ctx context.Context) error {
 	var result error
+	if r.private != nil { _ = r.private.observeRoles(ctx) }
 	// Even an idle base reader is an actual pinned service, not inferred
 	// from the router or writer credentials. Probe its physical connection
 	// independently of the three mandatory writer heartbeat renewals.
@@ -248,8 +252,61 @@ func openCommissionedBillingRuntime(ctx context.Context, base *pgxpool.Pool, con
 			return nil,errors.New("versioned billing role database identity differs")
 		}
 	}
+	// The separately commissioned private audience cannot widen the ordinary
+	// API role. Missing private authority leaves only that route unavailable,
+	// not existing funded delivery or the legacy public compatibility path.
+	if config.privateListenerDSN!="" || config.privateWriterDSN!="" {
+		r.private,_=openPrivateControlStore(ctx,baseConfig,expected,config,users)
+	}
 	if err:=r.refresh(ctx);err!=nil { return nil,err }
 	if err:=r.ready();err!=nil { return nil,err }
 	ok=true
 	return r,nil
+}
+
+func openPrivateControlStore(ctx context.Context,base *pgx.ConnConfig,expected billingDatabaseIdentity,config billingRuntimeConfig,used map[string]bool) (*privateControlStore,error) {
+    store:=&privateControlStore{target:config.target,manifest:config.manifest}
+    ok:=false
+    defer func(){if !ok {if store.reader!=nil {store.reader.Close()};if store.writer!=nil {store.writer.Close()}}}()
+    identities:=map[string]bool{}
+    for _,entry:=range []struct{dsn string; dst **pgxpool.Pool}{
+        {config.privateListenerDSN,&store.reader},{config.privateWriterDSN,&store.writer},
+    } {
+        cfg,err:=pgxpool.ParseConfig(entry.dsn)
+        if entry.dsn=="" || err!=nil || cfg.ConnConfig.User==base.User || used[cfg.ConnConfig.User] ||
+            identities[cfg.ConnConfig.User] || !sameBillingTLS(base,cfg.ConnConfig) {
+            return nil,errors.New("private billing service identities unavailable")
+        }
+        identities[cfg.ConnConfig.User]=true
+        cfg.MaxConns=4
+        if cfg.ConnConfig.RuntimeParams==nil {cfg.ConnConfig.RuntimeParams=map[string]string{}}
+        cfg.ConnConfig.RuntimeParams["synchronous_commit"]="on"
+        pinBillingPool(cfg,expected)
+        pool,err:=pgxpool.NewWithConfig(ctx,cfg)
+        if err!=nil {return nil,errors.New("private billing service unavailable")}
+        *entry.dst=pool
+    }
+    // The acquisition hook independently checks every physical connection.
+    // Temporary commissioning/lease failure is recoverable without restart.
+    _=store.observeRoles(ctx)
+    ok=true
+    return store,nil
+}
+
+func (s privateControlStore) observeRoles(ctx context.Context) error {
+    // Role receipts only establish actual restricted connection identity.
+    // They cannot stand in for the live signed private listener command.
+    for _,entry:=range []struct{db *pgxpool.Pool; kind string}{
+        {s.reader,"private_control_listener"},{s.writer,"private_control_writer"},
+    } {
+        request,cancel:=context.WithTimeout(ctx,2*time.Second)
+        var target,manifest string
+        var until time.Time
+        err:=entry.db.QueryRow(request,"SELECT target_id::text,runtime_manifest_digest,commissioning_until FROM hookstride_data.versioned_private_control_role_state($1)",entry.kind).Scan(&target,&manifest,&until)
+        cancel()
+        if err!=nil || target!=s.target || manifest!=s.manifest || !until.After(time.Now()) {
+            return errors.New("private billing role receipt unavailable")
+        }
+    }
+    return nil
 }

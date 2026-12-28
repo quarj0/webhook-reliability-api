@@ -279,8 +279,15 @@ class ProjectEventReplayView(ControlPlaneAuthenticatedView):
             form = go_dashboard_replay.ManualReplayInput(data=request.data)
             form.is_valid(raise_exception=True)
             request_id = form.validated_data["request_id"]
+            from apps.events import versioned_control_bridge
+
+            if versioned_control_bridge.has_source_history(project.account_id):
+                code,receipt=versioned_control_bridge.replay(request,project_id,event_id,request_id)
+                return Response(receipt,status=code,headers={"Cache-Control":"private, no-store"})
             with transaction.atomic():
                 project = go_dashboard_replay.locked_replay_project(request, project_id)
+                if versioned_control_bridge.has_source_history(project.account_id):
+                    raise go_dashboard_replay.GoReplayUnavailable
                 go_dashboard_replay.reserve_selection(
                     project, request.user, request_id, [event_id], bulk=False,
                 )

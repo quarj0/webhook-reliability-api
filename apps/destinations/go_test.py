@@ -16,6 +16,7 @@ from rest_framework.throttling import UserRateThrottle
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
+from apps.events import versioned_control_bridge
 from apps.events.go_history import go_api_url, uses_go_history
 from apps.webhooks.models import APIKey, Endpoint
 
@@ -86,7 +87,8 @@ class GoDestinationTestView(ControlPlaneAuthenticatedView):
     @extend_schema(
         parameters=[
             OpenApiParameter(
-                "X-Hookstride-Delivery-Key", str, OpenApiParameter.HEADER, required=True
+                "X-Hookstride-Delivery-Key", str, OpenApiParameter.HEADER, required=False,
+                description="Legacy delivery key; not required by versioned dashboard authority."
             )
         ],
         request=GoTestInput,
@@ -103,6 +105,21 @@ class GoDestinationTestView(ControlPlaneAuthenticatedView):
         )
         data = GoTestInput(data=request.data)
         data.is_valid(raise_exception=True)
+        draft = data.validated_data
+        studio = draft.get("workflow") == TEST_STUDIO_WORKFLOW
+        if studio != self.studio:
+            return Response({"detail": "Invalid destination test workflow."}, status=400)
+        event_type = draft["event_type"] if studio else "webhook.test"
+        payload = draft["payload_json"] if studio else '{"source":"destination_setup"}'
+        if versioned_control_bridge.has_source_history(project.account_id):
+            receipt = versioned_control_bridge.studio(
+                request,project_id,destination_id,studio=studio,request_id=draft["request_id"],
+                event_type=event_type,payload_json=payload,
+            )
+            if studio:
+                receipt["workflow"] = TEST_STUDIO_WORKFLOW
+            return Response(receipt,status=202,headers={"Cache-Control":"private, no-store"})
+
         key = request.headers.get("X-Hookstride-Delivery-Key", "")
         record = None
         if _key_pattern.fullmatch(key):
@@ -118,12 +135,6 @@ class GoDestinationTestView(ControlPlaneAuthenticatedView):
                 {"detail": "Enter an active delivery API key for this project."}, status=400
             )
 
-        draft = data.validated_data
-        studio = draft.get("workflow") == TEST_STUDIO_WORKFLOW
-        if studio != self.studio:
-            return Response({"detail": "Invalid destination test workflow."}, status=400)
-        event_type = draft["event_type"] if studio else "webhook.test"
-        payload = draft["payload_json"] if studio else '{"source":"destination_setup"}'
         envelope = (
             '{"endpoint":' + json.dumps(str(destination_id))
             + ',"event_type":' + json.dumps(event_type)

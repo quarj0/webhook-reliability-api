@@ -51,6 +51,22 @@ def sync_studio_verifier(target, expected_target):
         )
 
 
+def sync_versioned_control_verifier(target, expected_target, manifest):
+    with target.transaction(),target.cursor() as cursor:
+        cursor.execute("SET LOCAL statement_timeout = '3s'")
+        cursor.execute(
+            "SELECT to_regprocedure("
+            "'hookstride_data.publish_versioned_private_control_verifier(uuid,text)')",
+        )
+        if cursor.fetchone()[0] is None:
+            return False
+        cursor.execute(
+            "SELECT hookstride_data.publish_versioned_private_control_verifier(%s,%s)",
+            (expected_target,manifest),
+        )
+        return cursor.fetchone()==(True,)
+
+
 def refresh_usage(target, workspace, target_id):
     # Observe cumulative admissions without settling or debiting the grant again.
     month = timezone.now().astimezone(UTC).date().replace(day=1)
@@ -261,6 +277,12 @@ class Command(BaseCommand):
             except (DatabaseError, psycopg.Error):
                 self.stderr.write("Studio verifier sync unavailable. Existing trust will expire.")
             if versioned_scope is not None:
+                try:
+                    sync_versioned_control_verifier(
+                        target,options["expected_target_id"],versioned_scope[0],
+                    )
+                except (DatabaseError,psycopg.Error):
+                    self.stderr.write("Private control verifier unavailable. Trust will expire.")
                 from apps.billing.paid_activation_configuration import (
                     atomic_paid_configuration_installed,
                 )

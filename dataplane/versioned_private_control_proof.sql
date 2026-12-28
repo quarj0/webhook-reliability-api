@@ -270,13 +270,12 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $c
 DECLARE pin record; generation bigint; selected_plan text;
 BEGIN
  SELECT * INTO STRICT pin FROM hookstride_data.versioned_private_control_role_state('private_control_listener');
- IF command->>'action' NOT IN('studio_capability','replay_capability') THEN
-   RAISE EXCEPTION USING ERRCODE='HS401',MESSAGE='invalid private capability'; END IF;
  generation:=hookstride_data.versioned_private_control_command_scope(
    command,pin.target_id,pin.runtime_manifest_digest,key_id);
  selected_plan:=hookstride_data.versioned_replay_current_plan((command->>'project')::uuid);
  RETURN jsonb_build_object('contract',command->>'contract','project',command->>'project',
   'workspace',command->>'workspace','handoff',command->>'handoff','generation',generation,
+  'target',pin.target_id,'manifest',pin.runtime_manifest_digest,'request_id',command->>'request_id',
   'single',true,'bulk',coalesce(selected_plan IN('flex','team','custom'),false),'max_batch',25);
 END;
 $cap$;
@@ -1227,3 +1226,51 @@ BEGIN
  END LOOP;
 END;
 $private_acl$;
+
+-- The Django source role may differ from the Go authority schema owner.
+-- The source-only readback returns no private keys, payloads or target tables.
+CREATE FUNCTION hookstride_data.versioned_private_control_source_descriptor(
+ actor uuid,control_session uuid,member uuid,workspace uuid,tenant uuid,handoff uuid,
+ member_role text,requested_action text,command_expires bigint,deferred_mfa boolean
+) RETURNS TABLE(target_id uuid,generation bigint,runtime_manifest_digest text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $descriptor$
+DECLARE caller oid:=session_user::regrole::oid; owner_oid oid; pin record; descriptor record;
+BEGIN
+ SELECT nspowner INTO owner_oid FROM pg_namespace WHERE nspname='hookstride_data';
+ IF current_setting('role',true) IS DISTINCT FROM 'none'
+    OR caller<>(SELECT relowner FROM pg_class WHERE oid='public.webhooks_account'::regclass)
+    OR caller<>(SELECT relowner FROM pg_class WHERE oid='public.webhooks_project'::regclass)
+    OR caller<>(SELECT relowner FROM pg_class WHERE oid='public.controlplane_controltoken'::regclass)
+    OR caller<>(SELECT relowner FROM pg_class WHERE oid='public.controlplane_accountmembership'::regclass)
+    OR caller<>(SELECT relowner FROM pg_class WHERE oid='public.destinations_versionedcontrolverifier'::regclass)
+    OR (caller<>owner_oid AND NOT EXISTS(SELECT FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl))
+    OR (caller<>owner_oid AND has_function_privilege(caller,
+       'hookstride_data.versioned_private_control_source_descriptor(uuid,uuid,uuid,uuid,uuid,uuid,text,text,bigint,boolean)'::regprocedure::oid,
+       'EXECUTE WITH GRANT OPTION'))
+    OR EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+       WHERE p.oid='hookstride_data.versioned_private_control_source_descriptor(uuid,uuid,uuid,uuid,uuid,uuid,text,text,bigint,boolean)'::regprocedure::oid
+         AND a.grantee<>owner_oid AND (a.grantee<>caller OR a.is_grantable))
+    OR NOT hookstride_data.versioned_private_control_pins_private() OR pg_is_in_recovery()
+ THEN RETURN; END IF;
+ SELECT p.* INTO STRICT pin FROM hookstride_data.versioned_billing_connection_pin p
+ JOIN hookstride_data.workspace_escrow_authority a ON a.singleton AND a.id=p.target_id
+ JOIN pg_database d ON d.datname=current_database() AND d.oid=p.database_oid
+ CROSS JOIN pg_control_system() c
+ WHERE p.singleton AND p.commissioning_until>clock_timestamp()
+   AND p.server_address=inet_server_addr() AND p.server_port=inet_server_port()
+   AND p.system_identifier_sha256=encode(sha256(convert_to(c.system_identifier::text,'UTF8')),'hex')
+ FOR SHARE OF p,a NOWAIT;
+ SELECT p.config_generation INTO STRICT descriptor FROM hookstride_data.projects p
+ WHERE p.id=tenant AND p.versioned_billing_target_id=pin.target_id
+   AND p.versioned_delivery_target_id=pin.target_id AND p.delivery_authority_handoff_epoch=handoff
+ FOR SHARE NOWAIT;
+ IF hookstride_data.versioned_private_control_scope(actor,control_session,member,workspace,tenant,handoff,
+    descriptor.config_generation,member_role,requested_action,command_expires,deferred_mfa)
+    IS DISTINCT FROM descriptor.config_generation
+ THEN RETURN; END IF;
+ RETURN QUERY SELECT pin.target_id,descriptor.config_generation,pin.runtime_manifest_digest;
+EXCEPTION WHEN no_data_found OR too_many_rows OR lock_not_available OR SQLSTATE 'HSB02' THEN RETURN;
+END;
+$descriptor$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_private_control_source_descriptor(
+ uuid,uuid,uuid,uuid,uuid,uuid,text,text,bigint,boolean) FROM PUBLIC;

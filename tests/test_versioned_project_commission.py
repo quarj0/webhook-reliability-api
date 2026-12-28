@@ -1701,6 +1701,9 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                     )
                     self.assertEqual(cursor.fetchone(),(4,5))
             self._exercise_private_proof(project,workspace,tls(private_listener),tls(private_writer))
+            self._exercise_private_http(project,workspace,tls(base_login),
+                                        tls(private_listener),tls(private_writer))
+            self._exercise_private_bridge(project)
         finally:
             with connection.cursor() as cursor:
                 for login in roles:
@@ -1797,3 +1800,111 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             self.assertEqual(cursor.fetchone(),(5,7))
             cursor.execute("SELECT count(*) FROM hookstride_data.versioned_private_control_marker")
             self.assertEqual(cursor.fetchone(),(0,))
+
+    def _exercise_private_http(self, project, workspace, base_dsn, listener_dsn, writer_dsn):
+        from rest_framework.request import Request
+        from rest_framework.test import APIRequestFactory
+
+        from apps.controlplane.models import ControlToken
+        from apps.events.versioned_control_command import prepare_command
+
+        token,raw=ControlToken.issue(
+            user=self.owner,name="Dashboard session",expires_at=timezone.now()+timedelta(hours=1),
+            mfa_verified=True,login_method="email_code",
+        )
+        request=Request(APIRequestFactory().post(
+            "/private-fixture/",HTTP_AUTHORIZATION="Bearer "+raw,
+        ))
+        request.user=self.owner
+        request.auth=token
+        endpoint=Endpoint.objects.filter(project=project,is_active=True,transport="http").first()
+        with override_settings(SECRET_KEY="synthetic-control-signing-root-"+"x"*64):
+            body,key_id,proof=prepare_command(
+                request,project.pk,action="quick",request_id=uuid4(),destination_id=endpoint.pk,
+            )
+            result=subprocess.run(
+                [os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"],
+                 "-test.run","^TestVersionedPrivateControlActualHTTPS$","-test.v"],
+                timeout=14,check=False,capture_output=True,text=True,
+                env={
+                    "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                    "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_BODY":base64.b64encode(body).decode(),
+                    "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_KEYID":key_id,
+                    "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_SIGNATURE":proof,
+                    "HOOKSTRIDE_PRIVATE_CONTROL_BASE_DSN":base_dsn,
+                    "HOOKSTRIDE_PRIVATE_CONTROL_LISTENER_DSN":listener_dsn,
+                    "HOOKSTRIDE_PRIVATE_CONTROL_WRITER_DSN":writer_dsn,
+                },
+            )
+            self.assertEqual(result.returncode,0,result.stdout[-2500:])
+            self.assertIn("--- PASS: TestVersionedPrivateControlActualHTTPS",result.stdout)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*),sum(units) FROM hookstride_data.event_plan_meter_receipts "
+                "WHERE workspace_id=%s",(workspace,),
+            )
+            self.assertEqual(cursor.fetchone(),(6,8))
+
+
+    def _exercise_private_bridge(self, project):
+        import json
+
+        import httpx
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from apps.controlplane.models import ControlToken
+        from apps.destinations.go_test import GoDestinationTestView
+        from apps.events.versioned_control_bridge import CONTRACT
+        from apps.events.versioned_control_command import DOMAIN, signer
+
+        token,raw=ControlToken.issue(
+            user=self.owner,name="Dashboard session",expires_at=timezone.now()+timedelta(hours=1),
+            mfa_verified=True,login_method="email_code",
+        )
+        endpoint=Endpoint.objects.filter(project=project,is_active=True,transport="http").first()
+        accepted_id=uuid4()
+        request_id=uuid4()
+        calls=[]
+
+        def respond(request):
+            self.assertFalse(connection.in_atomic_block)
+            self.assertEqual(
+                str(request.url),"http://hookstride-go-dashboard:8092/internal/v2/dashboard-control/",
+            )
+            self.assertNotIn("Authorization",request.headers)
+            self.assertNotIn(raw.encode(),request.content)
+            key_id,private=signer()
+            self.assertEqual(request.headers["X-Hookstride-Control-Key"],key_id)
+            signature=request.headers["X-Hookstride-Control-Proof"]
+            private.public_key().verify(
+                base64.urlsafe_b64decode(signature+"=="),DOMAIN+request.content,
+            )
+            command=json.loads(request.content)
+            self.assertEqual(command["action"],"quick")
+            self.assertEqual(command["destination"],str(endpoint.pk))
+            self.assertEqual(command["request_id"],str(request_id))
+            calls.append(command)
+            receipt={key:command[key] for key in (
+                "project","workspace","target","manifest","handoff","generation","request_id",
+                "destination","event_type",
+            )}
+            receipt.update(contract=CONTRACT,id=str(accepted_id),status="pending",
+                           credit_hold_expires_at=None)
+            return httpx.Response(201,headers={
+                "X-Hookstride-Data-Plane":"go","X-Hookstride-Versioned-Control-V1":"1",
+            },json=receipt)
+
+        request=APIRequestFactory().post(
+            "/private-fixture/",{"request_id":str(request_id)},format="json",
+            HTTP_AUTHORIZATION="Bearer "+raw,
+        )
+        force_authenticate(request,user=self.owner,token=token)
+        with (
+            override_settings(SECRET_KEY="synthetic-control-signing-root-"+"x"*64),
+            httpx.Client(transport=httpx.MockTransport(respond),follow_redirects=False) as client,
+            patch("apps.events.versioned_control_bridge._client",client),
+        ):
+            response=GoDestinationTestView.as_view()(request,project.pk,endpoint.pk)
+            self.assertEqual(response.status_code,202)
+            self.assertEqual(response.data["id"],str(accepted_id))
+        self.assertEqual(len(calls),1)

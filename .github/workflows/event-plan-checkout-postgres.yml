@@ -19,6 +19,7 @@ on:
       - review/dev-versioned-billing-current-contract-parity-20261228
       - review/dev-versioned-private-control-source-20261228
       - review/dev-versioned-private-control-proof-20261228
+      - review/dev-versioned-private-control-entrypoint-20261228
       - review/dev-versioned-billing-live-dev-parity-20261228
       - review/dev-versioned-billing-current-dev-compose-20261227
       - review/dev-versioned-event-plan-checkout-20261226
