@@ -135,20 +135,35 @@ def effective_resource_plan(account_id):
     return "free"
 
 
+def commercial_plan(account_id):
+    from apps.billing.enterprise_contracts import active_enterprise_contract
+
+    if active_enterprise_contract(account_id):
+        return "custom"
+    return effective_resource_plan(account_id)
+
+
+def feature_tier(account_id):
+    """Custom includes Team features. Funding, slots and payment records stay separate."""
+    tier = commercial_plan(account_id)
+    return "team" if tier == "custom" else tier
+
+
 def plan_feature_available(account_id, feature):
     return not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED or (
-        effective_resource_plan(account_id) in FEATURE_PLANS[feature]
+        feature_tier(account_id) in FEATURE_PLANS[feature]
     )
 
 
 def workspace_plan_features(account_id):
     if not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
         return None
-    plan = effective_resource_plan(account_id)
+    plan = commercial_plan(account_id)
+    tier = "team" if plan == "custom" else plan
     return {
         "version": POLICY_VERSION,
         "plan": plan,
-        "included": {feature: plan in plans for feature, plans in FEATURE_PLANS.items()},
+        "included": {feature: tier in plans for feature, plans in FEATURE_PLANS.items()},
     }
 
 

@@ -9,7 +9,7 @@ from django.db import connection, transaction
 from apps.api_keys.capabilities import scoped_go_digest, scoped_issuance_configured
 from apps.api_keys.scopes import issuable_project_scopes
 from apps.billing.plan_policy import FEATURE_PLANS
-from apps.billing.workspace_entitlements import workspace_entitlement
+from apps.billing.workspace_entitlements import feature_tier, workspace_entitlement
 from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
 from apps.controlplane.go_history_key import sync_history_key
 from apps.controlplane.go_inbound_sync import seal_managed_source_projection, sync_inbound_sources
@@ -170,7 +170,7 @@ def read_locked_configuration(
     # The fleet reader is the only publisher of customer Auto-Replay
     # policies. Commercial eligibility is derived uniformly from the
     # canonical workspace plan; global runtime commissioning is separate.
-    plan = workspace_entitlement(project).plan
+    plan = feature_tier(project.account_id)
     extended = fleet and plan in FEATURE_PLANS["advanced_recovery"]
     selected = {}
     if fleet:

@@ -15,7 +15,7 @@ from apps.billing.plan_policy import (
     TESTING_AUTO_REPLAY_WINDOW_HOURS,
     auto_replay_plan_limits,
 )
-from apps.billing.workspace_entitlements import effective_resource_plan, lock_workspace
+from apps.billing.workspace_entitlements import feature_tier, lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
@@ -59,7 +59,7 @@ class RecoveryPreference(serializers.Serializer):
 
 
 def snapshot(project):
-    plan = effective_resource_plan(project.account_id)
+    plan = feature_tier(project.account_id)
     limits = auto_replay_plan_limits(plan)
     included = plan in AUTO_REPLAY_PLANS
     receipt = runtime_replay_receipt(project, plan)
@@ -123,7 +123,7 @@ class ProjectRecoverySettingsView(ControlPlaneAuthenticatedView):
         require_role(member, AccountMembership.Role.DEVELOPER)
         if project.environment != Project.Environment.PRODUCTION:
             raise PermissionDenied("Live automatic replay is only available in Production.")
-        plan = effective_resource_plan(project.account_id)
+        plan = feature_tier(project.account_id)
         enabled = form.validated_data["enabled"]
         if enabled and plan not in AUTO_REPLAY_PLANS:
             raise PermissionDenied("Automatic replay preferences require Flex or Team.")

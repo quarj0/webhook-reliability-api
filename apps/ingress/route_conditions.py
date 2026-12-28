@@ -7,7 +7,7 @@ import re
 from django.conf import settings
 
 from apps.billing.plan_policy import FEATURE_PLANS
-from apps.billing.workspace_entitlements import effective_resource_plan, plan_feature_available
+from apps.billing.workspace_entitlements import feature_tier, plan_feature_available
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.events.go_history import uses_go_history
 from apps.ingress.native_setup import setup_providers_for_origin
@@ -19,7 +19,7 @@ _FORBIDDEN = {"__proto__", "constructor", "prototype"}
 
 
 def legacy_advanced_route_plan_available(account_id):
-    return effective_resource_plan(account_id) in FEATURE_PLANS["advanced_routing"]
+    return feature_tier(account_id) in FEATURE_PLANS["advanced_routing"]
 
 
 def advanced_route_available(source, *, fleet_preparation=False):

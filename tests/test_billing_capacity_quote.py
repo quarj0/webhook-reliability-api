@@ -75,6 +75,37 @@ class BillingCapacityQuoteTests(TestCase):
             secure=True,
         )
 
+    def test_custom_features_and_audit_are_scoped_and_revocable(self):
+        from apps.billing.workspace_entitlements import (
+            commercial_plan,
+            feature_tier,
+            plan_feature_available,
+        )
+        from apps.controlplane.models import WorkspaceAuditEvent
+
+        workspace = self.project.account_id
+        path = _path(self.project, "audit-export/")
+        self.assertEqual(self.client.get(path, secure=True).status_code, 403)
+        now = timezone.now()
+        contract = WorkspaceEnterpriseContract.objects.create(
+            workspace_id=workspace, reference="custom-scope",
+            valid_from=now - timedelta(days=1), valid_until=now + timedelta(days=1),
+        )
+        self.assertEqual(commercial_plan(workspace), "custom")
+        self.assertEqual(feature_tier(workspace), "team")
+        self.assertTrue(plan_feature_available(workspace, "advanced_analytics"))
+        WorkspaceAuditEvent.objects.create(
+            account_id=workspace, action="test.action", metadata={"private": "excluded"},
+        )
+        result = self.client.get(path, secure=True)
+        self.assertEqual(result.status_code, 200)
+        self.assertTrue(any(row["action"] == "test.action" for row in result.json()["events"]))
+        self.assertNotIn(b"excluded", result.content)
+        contract.status = WorkspaceEnterpriseContract.Status.REVOKED
+        contract.save()
+        self.assertEqual(self.client.get(path, secure=True).status_code, 403)
+        self.assertFalse(plan_feature_available(workspace, "advanced_analytics"))
+
     def test_canonical_capacity_selection_and_verified_quote_are_non_payable(self):
         quote = self.post(
             {

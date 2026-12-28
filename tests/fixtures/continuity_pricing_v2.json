@@ -75,7 +75,7 @@
         "mfa": true,
         "google_sign_in": true,
         "custom_sla": false,
-        "priority_support": false,
+        "priority_support": true,
         "manual_replay": true,
         "auto_replay": true,
         "credit_buffer": true,

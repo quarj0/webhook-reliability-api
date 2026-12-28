@@ -32,7 +32,8 @@ AUTO_REPLAY_PLAN_LIMITS = {
 
 
 def auto_replay_plan_limits(plan_code):
-    return AUTO_REPLAY_PLAN_LIMITS.get(plan_code, AUTO_REPLAY_PLAN_LIMITS["free"])
+    tier = "team" if plan_code == "custom" else plan_code
+    return AUTO_REPLAY_PLAN_LIMITS.get(tier, AUTO_REPLAY_PLAN_LIMITS["free"])
 
 
 # Owner-approved polling packaging. Keep these limits in the canonical plan
@@ -43,7 +44,7 @@ POLLING_CONSUMER_GROUP_LIMITS = {"free": 1, "flex": 3, "team": 10}
 
 
 def polling_consumer_group_limit(plan_code):
-    return POLLING_CONSUMER_GROUP_LIMITS.get(plan_code, 0)
+    return POLLING_CONSUMER_GROUP_LIMITS.get("team" if plan_code == "custom" else plan_code, 0)
 
 # Keep purchases and historical allowances in the existing billing records.
 # These ceilings govern new resource admissions and never multiply on renewal.
@@ -89,6 +90,35 @@ FEATURE_PLANS = {
     "advanced_recovery": frozenset({"team"}),
     "advanced_analytics": frozenset({"team"}),
 }
+
+
+SUPPORT_TIERS = {"free": "limited", "flex": "standard", "team": "priority", "custom": "priority"}
+CHAT_HOURLY_LIMITS = {"limited": 60, "standard": 120, "priority": 180}
+
+
+def commercial_features(plan):
+    tier = "team" if plan == "custom" else plan
+    return {
+        **{key: tier in plans for key, plans in FEATURE_PLANS.items()},
+        "customer_portal": plan in CUSTOMER_PORTAL_PLANS,
+        "white_label_portal": plan in CUSTOMER_PORTAL_PLANS,
+        "automatic_replay": auto_replay_plan_limits(plan).max_replays_per_event > 0,
+        "scheduled_replay": AUTO_REPLAY_SCHEDULED in auto_replay_plan_limits(plan).triggers,
+        "mtls": tier in ("flex", "team"),
+        "saml_sso": tier == "team",
+        "audit_export": tier == "team",
+        "priority_support": SUPPORT_TIERS.get(plan) == "priority",
+        "manual_replay": True,
+        "signed_delivery": True,
+        "automatic_retries": True,
+        "delivery_logs": True,
+        "email_alerts": True,
+        "local_forwarding": True,
+        "polling_streams": True,
+        "team_invitations": tier in ("flex", "team"),
+        "custom_portal_domain": tier == "team",
+        "portal_domain_addon": tier == "flex",
+    }
 
 
 def plan_resource_limits(resource, setting_suffix):

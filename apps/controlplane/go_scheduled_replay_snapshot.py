@@ -6,7 +6,7 @@ complete snapshot transactionally with destination config and generation update.
 import json
 
 from apps.billing.plan_policy import AUTO_REPLAY_ON_RECOVERY, AUTO_REPLAY_SCHEDULED
-from apps.billing.workspace_entitlements import effective_resource_plan
+from apps.billing.workspace_entitlements import feature_tier
 from apps.destinations.auto_replay import configured_auto_replay
 
 
@@ -18,7 +18,7 @@ def scheduled_replay_projection(project, approved_destination_policies):
         or project.environment != "production"
     ):
         return ()
-    plan = effective_resource_plan(project.account_id)
+    plan = feature_tier(project.account_id)
     if plan != "team" or not approved_destination_policies:
         return ()
     result = []
@@ -61,7 +61,7 @@ def publish_lease_replay_projection(cursor, project, generation, approved_destin
         raise ValueError("Expected the project's published generation.")
     rows = []
     if project.is_active and project.account.is_active and project.environment == "production":
-        plan = effective_resource_plan(project.account_id)
+        plan = feature_tier(project.account_id)
         if plan in {"flex", "team"}:
             for endpoint in project.endpoints.filter(
                 pk__in=approved_destination_policies, is_active=True, transport="http",

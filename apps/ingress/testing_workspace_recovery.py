@@ -12,7 +12,7 @@ from apps.billing.plan_policy import (
     AUTO_REPLAY_SCHEDULED,
     auto_replay_plan_limits,
 )
-from apps.billing.workspace_entitlements import effective_resource_plan
+from apps.billing.workspace_entitlements import feature_tier
 from apps.ingress.models import (
     TestingWorkspaceDestination,
     TestingWorkspaceSimulationAttempt,
@@ -89,7 +89,7 @@ def result(delivery, *, duplicate=False):
 
 
 def policy(project):
-    plan = effective_resource_plan(project.account_id)
+    plan = feature_tier(project.account_id)
     limits = auto_replay_plan_limits(plan)
     return {
         "plan": plan,

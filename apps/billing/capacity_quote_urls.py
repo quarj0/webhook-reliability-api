@@ -2,6 +2,7 @@
 
 from django.urls import path
 
+from .audit_export import AuditExportView
 from .capacity_quote_api import (
     CapacityQuoteVerificationView,
     CapacityQuoteView,
@@ -10,6 +11,11 @@ from .capacity_quote_api import (
 from .pricing_preview_api import PricingPreviewVerificationView, PricingPreviewView
 
 urlpatterns = [
+    path(
+        "projects/<uuid:project_id>/billing/audit-export/",
+        AuditExportView.as_view(),
+        name="control-billing-audit-export",
+    ),
     path(
         "projects/<uuid:project_id>/billing/pricing-preview/",
         PricingPreviewView.as_view(),
