@@ -1238,6 +1238,16 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                     "INSERT INTO hookstride_data.monthly_usage(project_id,month,accepted) "
                     "VALUES(%s,%s,3)",(project.pk,month),
                 )
+            # Genuine pre-existing legacy source, established before any
+            # typed payment reservation. A new incompatible source is now
+            # denied once the paid authority is pending.
+            with override_settings(
+                WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.urlsafe_b64encode(b"s"*32).decode(),
+            ):
+                unsupported=IncomingSource.objects.create(
+                    project=project,name="Unproved legacy source",provider="mailgun",
+                    signing_secret="synthetic-unproved-credential",go_managed=True,
+                )
             purchase=self.make_purchase("team",250000)
             self.assertIsNone(purchase.activated_at)
             args={"workspace_id":workspace,"purchase_id":purchase.pk,"target_id":self.target}
@@ -1347,23 +1357,33 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                     prepare(*values)
                     raise GoEscrowConflict("synthetic before final paid commit")
 
+                self.assertFalse(operational_evidence(
+                    workspace,self.target,"b"*64,
+                ).source_compatible)
+                with patch(gate,return_value=True),self.assertRaises(GoEscrowConflict):
+                    activate_paid_event_plan(**args,prepare_delivery=prepare)
+                original_free_intact()
+                unsupported.delete()
+                self.assertTrue(operational_evidence(
+                    workspace,self.target,"b"*64,
+                ).source_compatible)
+                with (
+                    override_settings(
+                        WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.urlsafe_b64encode(b"s"*32).decode(),
+                    ),
+                    self.assertRaises(DatabaseError) as refused,transaction.atomic(),
+                ):
+                    IncomingSource.objects.create(
+                        project=project,name="New incompatible pending source",provider="mailgun",
+                        signing_secret="synthetic-unproved-credential",go_managed=True,
+                    )
+                self.assertEqual(refused.exception.__cause__.sqlstate,"HSB02")
+                with patch(gate,return_value=True),self.assertRaises(GoEscrowConflict):
+                    activate_paid_event_plan(**args)
+                original_free_intact()
                 with patch(gate,return_value=True),self.assertRaises(GoEscrowConflict):
                     activate_paid_event_plan(**args,prepare_delivery=interrupted)
                 original_free_intact()
-                with override_settings(
-                    WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.urlsafe_b64encode(b"s"*32).decode(),
-                ):
-                    unsupported=IncomingSource.objects.create(
-                        project=project,name="Unproved legacy source",provider="mailgun",
-                        signing_secret="synthetic-unproved-credential",go_managed=True,
-                    )
-                    self.assertFalse(operational_evidence(
-                        workspace,self.target,"b"*64,
-                    ).source_compatible)
-                    with patch(gate,return_value=True),self.assertRaises(GoEscrowConflict):
-                        activate_paid_event_plan(**args,prepare_delivery=prepare)
-                    original_free_intact()
-                    unsupported.delete()
                 polling_endpoint=Endpoint.objects.create(
                     project=project,name="Atomic paid polling",url="",transport="polling",
                     auto_replay_epoch=None,auto_replay_preference=False,

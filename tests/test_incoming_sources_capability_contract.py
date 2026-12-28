@@ -37,6 +37,7 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
 
     with (
         patch("apps.ingress.control_api._project", return_value=project),
+        patch("apps.ingress.versioned_admission.versioned_native_setup_catalog", return_value=None),
         patch(
             "apps.ingress.control_api.shopify_ingest_origin",
             return_value="https://go-dev.example.test",

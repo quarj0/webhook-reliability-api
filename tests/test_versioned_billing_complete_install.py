@@ -250,6 +250,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
         with override_settings(
             SECRET_KEY="synthetic-full-qa-signing-root-"+"x"*64,
             WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.urlsafe_b64encode(b"k"*32).decode(),
+            WEBHOOK_INGRESS_ENABLED=True,
             PAYSTACK_SECRET_KEY="sk_test_synthetic_full_qa_123456789",
             PAYSTACK_WEBHOOK_SECRET="",
             HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED=False,
