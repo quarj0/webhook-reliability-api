@@ -789,10 +789,10 @@ BEGIN
     IF jsonb_typeof(original) IS DISTINCT FROM 'object' THEN
         RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid inbound object';
     END IF;
-    body_digest:=sha256(convert_to(raw_json,'UTF8'));
-    SELECT verified.event_key,verified.event_type INTO verified_key,verified_type
-      FROM hookstride_data.versioned_full_body_inbound_identity(
-          source_scope.provider,original,body_digest,external_key) verified;
+    SELECT verified.event_key,verified.event_type,verified.fingerprint
+      INTO verified_key,verified_type,body_digest
+      FROM hookstride_data.versioned_inbound_notification_identity(
+          source_scope.provider,raw_json,external_key) verified;
     IF verified_key IS DISTINCT FROM external_key OR verified_type IS DISTINCT FROM requested_type
        OR verified_type COLLATE "C" !~ '^[ -~]{1,160}$'
     THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='signed event identity differs';
