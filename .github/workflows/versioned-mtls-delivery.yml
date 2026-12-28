@@ -1,9 +1,9 @@
-name: Dormant versioned Custom mTLS publication and real Go TLS worker
+name: Dormant exact paid outbound and client mTLS TLS admission
 on:
   push:
-    branches: ['review/dev-versioned-paid-mtls-binding-20261227', 'review/dev-versioned-billing-current-dev-compose-20261227', 'review/dev-versioned-free-calendar-lifecycle-20261227', 'review/dev-versioned-billing-live-dev-parity-20261228']
+    branches: ['review/dev-versioned-paid-mtls-binding-20261227', 'review/dev-versioned-billing-current-dev-compose-20261227', 'review/dev-versioned-free-calendar-lifecycle-20261227', 'review/dev-versioned-billing-live-dev-parity-20261228', 'review/dev-versioned-client-mtls-ingress-20261227', 'review/dev-versioned-billing-schema-composition-20261228']
   pull_request:
-    branches: ['review/dev-versioned-paid-mtls-source-20261227']
+    branches: ['review/dev-versioned-funded-mtls-continuity-20261227']
     paths:
       - .github/workflows/versioned-mtls-delivery.yml
       - apps/controlplane/go_mtls_sync.py
@@ -15,6 +15,14 @@ on:
       - apps/controlplane/go_versioned_project_commission.py
       - apps/controlplane/go_versioned_mtls_refresh.py
       - dataplane/versioned_mtls_delivery_publication.sql
+      - dataplane/versioned_mtls_funded_continuity.sql
+      - dataplane/versioned_mtls_client_ingress.sql
+      - dataplane/versioned_mtls_client_ingress.go
+      - dataplane/versioned_mtls_client_ingress_test.go
+      - dataplane/inbound_mtls.go
+      - dataplane/inbound_mtls_bound.go
+      - dataplane/event_plan_outbound_acceptance.go
+      - dataplane/versioned_inbound_scope_publisher.sql
       - dataplane/versioned_mtls_delivery_publication_test.go
       - dataplane/delivery_worker.go
       - tests/test_versioned_mtls_delivery_publication.py
@@ -160,21 +168,21 @@ jobs:
           assert all(not row.findall("skipped") for row in rows)
           PY
 
-      - name: Exercise exact paid Custom mTLS source, stage, publisher and real scoped TLS worker
+      - name: Exercise all paid source and real worker/client TLS acceptance
         env:
           HOOKSTRIDE_TEST_EVENT_PLAN_METER: '1'
         run: |
           set -euo pipefail
           export HOOKSTRIDE_CUSTOM_TEST_GO_BINARY="$RUNNER_TEMP/event-plan-go-fixture"
           export HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY="$RUNNER_TEMP/event-plan-outbound-test"
-          uv run pytest -q -rs -s tests/test_versioned_mtls_delivery_publication.py::VersionedMTLSDeliveryPublicationTests::test_actual_custom_mtls_source_publisher_leaf_revoke_and_worker --junitxml="$RUNNER_TEMP/mtls.xml"
+          uv run pytest -q -rs -s tests/test_versioned_mtls_delivery_publication.py --junitxml="$RUNNER_TEMP/mtls.xml"
           python3 - "$RUNNER_TEMP/mtls.xml" <<'PY'
           import sys
           from xml.etree import ElementTree
           rows=ElementTree.parse(sys.argv[1]).findall(".//testcase")
-          assert len(rows)==1
-          assert rows[0].attrib["name"]=="test_actual_custom_mtls_source_publisher_leaf_revoke_and_worker"
-          assert not list(rows[0])
+          assert len(rows)==7
+          assert {row.attrib["name"] for row in rows}==({"test_actual_"+plan+"_mtls_source_publisher_leaf_revoke_and_worker" for plan in ("flex","team","custom")} | {"test_actual_team_mtls_funded_entitlement_after_period_lapse"} | {"test_actual_"+plan+"_versioned_client_mtls" for plan in ("flex","team","custom")})
+          assert all(not list(row) for row in rows)
           PY
 
 

@@ -24,7 +24,12 @@ from apps.destinations.models import (
     ProjectMTLSEntitlement,
 )
 from apps.destinations.mtls_entitlement import mtls_authorities, mtls_contract
-from apps.destinations.mtls_projection import PROJECTION_LIFETIME, seal_mtls_projection
+from apps.destinations.mtls_projection import (
+    PROJECTION_LIFETIME,
+    historical_funded_mtls_authority,
+    seal_historical_funded_mtls_projection,
+    seal_mtls_projection,
+)
 
 
 @dataclass(frozen=True)
@@ -66,8 +71,9 @@ def mtls_snapshot(
     versioned = versioned_plan is not None
     commissioned = (
         fleet and project.django_admission_epoch is not None
-        and (versioned_plan == "custom" if versioned else staging_mtls_enabled())
+        and (versioned_plan in {"flex", "team", "custom"} if versioned else staging_mtls_enabled())
     )
+    historical = versioned and fleet and project.django_admission_epoch is not None
     # A runtime-inbound setting remains persisted during expiry/revocation so
     # the publisher can revoke prior bindings, rather than forgetting them.
     inbound_runtime = bool(
@@ -91,25 +97,32 @@ def mtls_snapshot(
         record = RequiredMTLSDelivery(credential.endpoint_id, credential.generation)
         endpoint = destinations.get(credential.endpoint_id)
         grant = mtls_contract(project, credential=credential, authorities=authorities)
-        if commissioned and grant and endpoint and credential.endpoint_id in ordinary:
+        funded = None
+        if historical and endpoint and (not commissioned or grant is None):
+            funded = historical_funded_mtls_authority(endpoint, credential)
+        if ((commissioned and grant) or funded) and endpoint and credential.endpoint_id in ordinary:
             try:
-                ciphertext, policy = seal_mtls_projection(
-                    endpoint,
-                    credential,
-                    grant,
-                    ordinary[credential.endpoint_id],
-                    delivery_key,
-                    now=now,
-                    authority_deadline=authority_deadline,
-                )
+                if funded:
+                    grant = funded
+                    deadline = funded.valid_until
+                    ciphertext, policy = seal_historical_funded_mtls_projection(
+                        endpoint, credential, funded, ordinary[credential.endpoint_id],
+                        delivery_key, now=now,
+                    )
+                else:
+                    deadline = authority_deadline
+                    ciphertext, policy = seal_mtls_projection(
+                        endpoint, credential, grant, ordinary[credential.endpoint_id],
+                        delivery_key, now=now, authority_deadline=deadline,
+                    )
                 expiry = datetime.fromtimestamp(
                     min(
                         int(now.timestamp()) + PROJECTION_LIFETIME,
                         int(grant.valid_until.timestamp()),
                         int(credential.valid_until.timestamp()),
                         (
-                            int(authority_deadline.timestamp())
-                            if authority_deadline
+                            int(deadline.timestamp())
+                            if deadline
                             else int(now.timestamp()) + PROJECTION_LIFETIME
                         ),
                     ),

@@ -203,7 +203,7 @@ def _prepare_versioned_workspace_configuration_locked(
             pin = cursor.fetchone()
             if pin:
                 mtls_manifest = pin[0]
-                if plan == "custom":
+                if plan in {"flex", "team", "custom"}:
                     cursor.execute(
                         "SELECT hookstride_data.versioned_mtls_workspace_until(%s,%s,%s)",
                         (workspace_id, expected_target_id, mtls_manifest),
@@ -274,9 +274,15 @@ def _prepare_versioned_workspace_configuration_locked(
                 expires_at__gt=timezone.now(),
                 certificate_expires_at__gt=timezone.now(),
             ).exists():
-                # A versioned outbound publisher does not authorize a
-                # separate inbound listener/internal-key audience.
-                raise GoEscrowConflict("Versioned inbound mTLS projection is not commissioned.")
+                # New client mTLS uses a separate exact current source
+                # projection and no synthetic API key. File presence alone
+                # never authorizes acceptance or bypasses the legacy fence.
+                cursor.execute(
+                    """SELECT to_regprocedure('hookstride_data.publish_versioned_mtls_inbound('
+                       'uuid,text,uuid,bigint)') IS NOT NULL"""
+                )
+                if cursor.fetchone() != (True,):
+                    raise GoEscrowConflict("Versioned inbound mTLS projection is not commissioned.")
             if config.mtls.required and not (mtls_installed and mtls_manifest):
                 raise GoEscrowConflict("Versioned mTLS projection is not yet commissioned.")
             prepare = (

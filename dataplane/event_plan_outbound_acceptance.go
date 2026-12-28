@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -20,9 +21,15 @@ type eventPlanOutboundStore struct {
 func (eventPlanOutboundStore) requiresVersionedRawEvidence() {}
 
 func (s eventPlanOutboundStore) accept(ctx context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
-	if _, bound := boundMTLSFromContext(ctx); bound ||
-		input.BulkReplay || input.DashboardReplay != nil || input.DestinationTest ||
-		input.SourceID != "" {
+	if _, bound := boundMTLSFromContext(ctx); bound {
+		return nil, false, errors.New("versioned outbound scope unavailable")
+	}
+	return s.acceptRestricted(ctx, key, input, nil)
+}
+
+func (s eventPlanOutboundStore) acceptRestricted(ctx context.Context, key [32]byte, input acceptance, bound *boundMTLSIdentity) ([]event, bool, error) {
+	if input.BulkReplay || input.DashboardReplay != nil || input.DestinationTest ||
+		input.SourceID != "" || (bound != nil && input.ReplayedFrom != "") {
 		return nil, false, errors.New("versioned outbound scope unavailable")
 	}
 	var canonical, raw, replay any
@@ -66,11 +73,22 @@ func (s eventPlanOutboundStore) accept(ctx context.Context, key [32]byte, input 
 	var acceptedAt time.Time
 	// Exactly one restricted server statement; an uncertain transport failure
 	// is not retried. The existing stable receipt reconciles subsequent sends.
-	err := s.db.QueryRow(ctx, `
-		SELECT result,duplicate,accepted_at,replay_payload FROM hookstride_data.event_plan_accept_outbound(
-		    $1::bytea,$2::text,$3::text,$4::text,$5::jsonb,$6::uuid,$7::boolean)`,
-		key[:], input.Scope, input.Key, canonical, raw, replay, input.AllowCreditHold,
-	).Scan(&result, &duplicate, &acceptedAt, &replayBody)
+	var row pgx.Row
+	if bound != nil {
+		row = s.db.QueryRow(ctx, `
+			SELECT result,duplicate,accepted_at,replay_payload FROM hookstride_data.versioned_mtls_accept_outbound(
+			    $1::bytea,$2::bytea,$3::bytea,$4::bytea,$5::uuid,$6::uuid,$7::text,$8::uuid,
+			    $9::text,$10::text,$11::text,$12::jsonb,$13::boolean)`,
+			bound.proof[:], bound.external[:], bound.certificate[:], bound.internal[:],
+			bound.workspace, bound.project, bound.environment, bound.generation,
+			input.Scope, input.Key, canonical, raw, input.AllowCreditHold)
+	} else {
+		row = s.db.QueryRow(ctx, `
+			SELECT result,duplicate,accepted_at,replay_payload FROM hookstride_data.event_plan_accept_outbound(
+			    $1::bytea,$2::text,$3::text,$4::text,$5::jsonb,$6::uuid,$7::boolean)`,
+			key[:], input.Scope, input.Key, canonical, raw, replay, input.AllowCreditHold)
+	}
+	err := row.Scan(&result, &duplicate, &acceptedAt, &replayBody)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) {

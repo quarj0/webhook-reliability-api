@@ -2,6 +2,7 @@ name: Versioned event plan PostgreSQL authority
 on:
   push:
     branches:
+      - review/dev-versioned-billing-schema-composition-20261228
       - review/dev-versioned-billing-live-dev-parity-20261228
       - review/dev-versioned-billing-current-dev-compose-20261227
       - review/dev-versioned-event-plan-checkout-20261226

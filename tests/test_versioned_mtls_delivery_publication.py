@@ -1,10 +1,12 @@
-"""Actual disposable paid Custom source, encrypted mTLS publication and Go TLS worker."""
+"""Actual disposable paid source, encrypted mTLS publication and Go TLS worker."""
 
 import base64
 import hashlib
 import json
 import os
+import secrets
 import subprocess
+import tempfile
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -14,27 +16,50 @@ from urllib.parse import quote, urlencode
 from uuid import uuid4
 
 import psycopg
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from django.db import DatabaseError, connection, transaction
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from psycopg.conninfo import make_conninfo
 
+from apps.billing.custom_checkout import digest, terms_for
 from apps.billing.custom_periods import pending_custom_period
 from apps.billing.custom_runtime import activate_paid_custom_period, reserve_pending_custom_period
-from apps.billing.models import WorkspaceGoAllocation
+from apps.billing.event_plan_authority import plan_price_snapshot, versioned_purchase_terms
+from apps.billing.event_plan_runtime import (
+    _publish_lot,
+    _settle_previous_grants,
+    activate_paid_event_plan,
+)
+from apps.billing.models import (
+    BillingCheckoutIntent,
+    EventPlanCheckoutPolicy,
+    EventPlanCheckoutQuote,
+    EventPlanPurchase,
+    WorkspaceGoAllocation,
+)
+from apps.billing.purchase_terms import snapshot_plan
 from apps.billing.usd_pricing import RateObservation
 from apps.billing.views import _reconcile_verified_payment
 from apps.controlplane.go_fleet_commission import commission_workspace
-from apps.controlplane.go_versioned_mtls_refresh import publish_versioned_workspace_mtls
+from apps.controlplane.go_versioned_mtls_refresh import (
+    publish_versioned_workspace_inbound_mtls,
+    publish_versioned_workspace_mtls,
+)
 from apps.controlplane.models import BillingRecord
-from apps.destinations.models import EndpointMTLSCredential
+from apps.destinations.models import EndpointMTLSCredential, InboundMTLSCredential
 from apps.destinations.mtls_credentials import (
     encrypt_client_identity,
     receiver_url_digest,
     validate_client_identity,
 )
-from apps.webhooks.models import APIKey, Endpoint
+from apps.destinations.mtls_entitlement import binding_fields, mtls_contract
+from apps.webhooks.models import Account, APIKey, Endpoint
 from tests import test_custom_checkout_authority as checkout
+from tests import test_event_plan_checkout_authority as event_checkout
 from tests.test_billing_payment_intents import initialize
 from tests.test_destination_mtls_preparation import identity
 
@@ -47,17 +72,38 @@ ROLES = (
     "versioned_mtls_base_fixture",
     "event_plan_outbound_fixture",
 )
+INBOUND_ROLES = (
+    "versioned_mtls_client_publisher_fixture",
+    "versioned_mtls_client_listener_fixture",
+    "versioned_mtls_client_writer_fixture",
+)
 
 
 @checkout.CONFIG
 @override_settings(WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.urlsafe_b64encode(b"m" * 32).decode())
 class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
-    setUp = checkout.CustomCheckoutAuthorityTests.setUp
     preview = checkout.CustomCheckoutAuthorityTests.preview
     quote = checkout.CustomCheckoutAuthorityTests.quote
     accepted = checkout.CustomCheckoutAuthorityTests.accepted
     intent = checkout.CustomCheckoutAuthorityTests.intent
     provider_verification = checkout.CustomCheckoutAuthorityTests.provider_verification
+
+    def setUp(self):
+        if self._testMethodName in (
+            "test_actual_flex_mtls_source_publisher_leaf_revoke_and_worker",
+            "test_actual_team_mtls_source_publisher_leaf_revoke_and_worker",
+            "test_actual_team_mtls_funded_entitlement_after_period_lapse",
+            "test_actual_flex_versioned_client_mtls",
+            "test_actual_team_versioned_client_mtls",
+        ):
+            event_checkout.EventPlanFixture.setUp(self)
+            self.preview = event_checkout.EventPlanFixture.preview.__get__(self)
+            self.quote = event_checkout.EventPlanFixture.quote.__get__(self)
+            self.accept = event_checkout.EventPlanFixture.accept.__get__(self)
+            self.pay = event_checkout.EventPlanFixture.pay.__get__(self)
+            self.verified_payment = event_checkout.EventPlanFixture.verified_payment.__get__(self)
+        else:
+            checkout.CustomCheckoutAuthorityTests.setUp(self)
 
     def tearDown(self):
         cfg = connection.settings_dict
@@ -65,7 +111,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
         self.assertEqual(os.environ.get("RUNNER_ENVIRONMENT"), "github-hosted")
         with connection.cursor() as cursor:
             cursor.execute("DROP SCHEMA IF EXISTS hookstride_data CASCADE")
-            for role in ROLES:
+            for role in (*ROLES, *INBOUND_ROLES):
                 cursor.execute("SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=%s)", (role,))
                 if cursor.fetchone()[0]:
                     cursor.execute(f"DROP OWNED BY {role}")
@@ -74,6 +120,109 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
 
     @skipUnless(os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"), "requires actual disposable Go")
     def test_actual_custom_mtls_source_publisher_leaf_revoke_and_worker(self):
+        self._prove_actual_mtls("custom")
+
+    @skipUnless(os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"), "requires actual disposable Go")
+    def test_actual_flex_mtls_source_publisher_leaf_revoke_and_worker(self):
+        self._prove_actual_mtls("flex")
+
+    @skipUnless(os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"), "requires actual disposable Go")
+    def test_actual_team_mtls_source_publisher_leaf_revoke_and_worker(self):
+        self._prove_actual_mtls("team")
+
+    @skipUnless(os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"), "requires actual disposable Go")
+    def test_actual_team_mtls_funded_entitlement_after_period_lapse(self):
+        self._prove_actual_mtls("team", lapse=True)
+
+    @skipUnless(os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"), "requires actual disposable Go")
+    def test_actual_flex_versioned_client_mtls(self):
+        self._prove_actual_mtls("flex", inbound=True)
+
+    @skipUnless(os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"), "requires actual disposable Go")
+    def test_actual_team_versioned_client_mtls(self):
+        self._prove_actual_mtls("team", inbound=True)
+
+    @skipUnless(os.environ.get("HOOKSTRIDE_CUSTOM_TEST_GO_BINARY"), "requires actual disposable Go")
+    def test_actual_custom_versioned_client_mtls(self):
+        self._prove_actual_mtls("custom", inbound=True)
+
+    def _historical_team_purchase(self, project, target):
+        # Same immutable source/target historical fixture pattern as reviewed
+        # receipt-time retention: no disabled guards or historical provider call.
+        with (
+            patch(event_checkout.RUNTIME, return_value=True),
+            patch(
+                event_checkout.RATE,
+                return_value=RateObservation(Decimal("10"), timezone.now()),
+            ),
+        ):
+            response = self.quote("team", 250_000)
+        self.assertEqual(response.status_code, 201, response.data)
+        current = EventPlanCheckoutQuote.objects.get(pk=response.data["quote_id"])
+        history = timezone.now() - timedelta(days=30) + timedelta(seconds=25)
+        observed = history - timedelta(seconds=2)
+        policy = EventPlanCheckoutPolicy.objects.create(
+            plan_code="team", revision=2, approval_reference="synthetic-mtls-history",
+            approved_at=history-timedelta(hours=2), effective_from=history-timedelta(hours=1),
+            effective_until=history+timedelta(hours=1),
+            catalog_revision=current.policy.catalog_revision,
+            terms_version=current.policy.terms_version, settlement_currency=current.currency,
+            fx_source=current.policy.fx_source, tax_mode=current.policy.tax_mode,
+            integration_identity=current.policy.integration_identity,
+            runtime_manifest_digest=current.policy.runtime_manifest_digest,
+        )
+        quote = EventPlanCheckoutQuote(
+            workspace_id=current.workspace_id, project_id=current.project_id,
+            owner_id=current.owner_id, policy=policy, preview_digest=uuid4().hex*2,
+            owner_identity=current.owner_identity, selection=current.selection,
+            amount_usd_cents=current.amount_usd_cents, amount_minor=current.amount_minor,
+            currency=current.currency, fx_ghs_per_usd=current.fx_ghs_per_usd,
+            fx_observed_at=observed-timedelta(seconds=2),
+            issued_at=observed-timedelta(seconds=1), expires_at=observed+timedelta(minutes=5),
+        )
+        quote.terms_digest = digest(terms_for(quote))
+        quote.save()
+        with patch("django.utils.timezone.now", return_value=observed):
+            record = BillingRecord.objects.create(
+                subscription=project.subscription, provider="direct",
+                external_id=f"whr-plan-v2-{uuid4().hex}", plan_code="team",
+                amount_minor=quote.amount_minor, currency=quote.currency,
+                status="succeeded", provider_status="success", occurred_at=observed,
+                reserved_plan=snapshot_plan(plan_price_snapshot(quote)),
+                purchase_terms=versioned_purchase_terms(quote),
+            )
+            intent = BillingCheckoutIntent.objects.create(
+                subscription=project.subscription, owner=self.owner, charge=record,
+                key_digest=uuid4().hex*2, request_digest=uuid4().hex*2,
+                integration_identity=policy.integration_identity, state="ready",
+                authorization_url="https://example.invalid/synthetic",
+            )
+        quote.intent = intent
+        quote.save(update_fields=["intent"])
+        purchase = EventPlanPurchase.objects.create(
+            workspace_id=current.workspace_id, quote=quote, record=record, plan_code="team",
+            credit_units=250_000, project_limit=10, retention_days=90,
+            payload_policy="payload-64kib-v1", provider_paid_at=observed, verified_at=observed,
+            activation_deadline=observed+timedelta(minutes=15),
+        )
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+                (f"hookstride-go-escrow:{project.account_id}",),
+            )
+            Account.objects.select_for_update().get(pk=project.account_id)
+            _settle_previous_grants(cursor, project.account_id, target)
+            purchase.activated_at = history
+            purchase.period_starts_at = history
+            purchase.period_ends_at = history + timedelta(hours=720)
+            purchase.activation_digest = hashlib.sha256(purchase.pk.bytes).hexdigest()
+            purchase.save(update_fields=[
+                "activated_at", "period_starts_at", "period_ends_at", "activation_digest",
+            ])
+            _publish_lot(cursor, purchase, target, [project.pk])
+        return purchase
+
+    def _prove_actual_mtls(self, plan, *, lapse=False, inbound=False):
         publisher, worker, legacy, config_publisher, base, outbound = ROLES
         cfg = connection.settings_dict
         self.assertEqual((cfg["HOST"], cfg["NAME"]), ("127.0.0.1", "test_hookstride_source_test"))
@@ -135,9 +284,12 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 "inbound_mtls_publish.sql",
                 "delivery_mtls_authority.sql",
                 "versioned_mtls_delivery_publication.sql",
+                "versioned_mtls_funded_continuity.sql",
+                "versioned_mtls_client_ingress.sql",
             ):
                 cursor.execute((ROOT / "dataplane" / filename).read_text())
-            for login in ROLES:
+            roles = (*ROLES, *INBOUND_ROLES) if inbound else ROLES
+            for login in roles:
                 cursor.execute(
                     f"CREATE ROLE {login} LOGIN NOINHERIT PASSWORD 'synthetic-mtls-versioned'"
                 )
@@ -184,6 +336,27 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 cursor.execute(
                     f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} TO {outbound}"
                 )
+            if inbound:
+                inbound_publisher, inbound_listener, inbound_writer = INBOUND_ROLES
+                for login in INBOUND_ROLES:
+                    for signature in (
+                        "versioned_billing_connection_identity()",
+                        "versioned_mtls_inbound_role_state(text)",
+                    ):
+                        cursor.execute(
+                            f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} TO {login}"
+                        )
+                for login, signature in (
+                    (inbound_publisher, "publish_versioned_mtls_inbound(uuid,text,uuid,bigint)"),
+                    (inbound_listener, "lookup_versioned_mtls_binding(bytea,bytea)"),
+                    (inbound_writer, "versioned_mtls_request_token("
+                     "bytea,bytea,bytea,bytea,uuid,uuid,text,uuid)"),
+                    (inbound_writer, "versioned_mtls_accept_outbound("
+                     "bytea,bytea,bytea,bytea,uuid,uuid,text,uuid,text,text,text,jsonb,boolean)"),
+                ):
+                    cursor.execute(
+                        f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} TO {login}"
+                    )
             cursor.execute(
                 "INSERT INTO hookstride_data.compatible_delivery_logins VALUES(%s::regrole::oid)",
                 (worker,),
@@ -192,7 +365,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton"
             )
             target = cursor.fetchone()[0]
-            manifest = self.policy.runtime_manifest_digest
+            manifest = self.policy.runtime_manifest_digest if plan == 'custom' else 'b' * 64
             cursor.execute(
                 """INSERT INTO hookstride_data.versioned_billing_connection_pin
                     (singleton,base_login_oid,target_id,runtime_manifest_digest,database_oid,
@@ -204,11 +377,17 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                    WHERE d.datname=current_database()""",
                 (base, target, manifest),
             )
-            for kind, login in (
+            commissions = [
                 ("mtls_publisher", publisher),
                 ("replay_worker", worker),
                 ("outbound", outbound),
-            ):
+            ]
+            if inbound:
+                commissions.extend(zip(
+                    ("mtls_inbound_publisher", "mtls_listener", "mtls_writer"),
+                    INBOUND_ROLES, strict=True,
+                ))
+            for kind, login in commissions:
                 cursor.execute(
                     """INSERT INTO hookstride_data.versioned_billing_role_commission
                        (kind,login_oid,target_id,runtime_manifest_digest,commissioning_until)
@@ -275,49 +454,90 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 "VALUES(%s,clock_timestamp()+interval '5 minutes')",
                 (project.pk,),
             )
-        with (
-            patch(checkout.RUNTIME, return_value=True),
-            patch(checkout.INITIALIZE, side_effect=initialize),
-            patch(checkout.RATE, return_value=RateObservation(Decimal("10"), timezone.now())),
-        ):
-            quoted = self.quote()
-            self.assertEqual(quoted.status_code, 201, quoted.data)
-            response = self.intent(quoted.data)
-            self.assertEqual(response.status_code, 201, response.data)
-        charge = BillingRecord.objects.get()
-        with patch(checkout.VERIFY, return_value=self.provider_verification(charge)):
-            self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
-        period = pending_custom_period(workspace)
-        allocation = reserve_pending_custom_period(
-            workspace_id=workspace, period_id=period.pk, target_id=target
-        )
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """INSERT INTO hookstride_data.custom_period_preparations
-                   (period_id,workspace_id,target_id,billing_record_id,project_ids,allocated,project_limit,
-                    retention_days,delivery_capacity_per_second,payload_policy,terms_sha256,
-                    runtime_manifest_digest,expires_at)
-                   VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
-                       clock_timestamp()+interval '5 minutes')""",
-                (
-                    period.pk,
-                    workspace,
-                    target,
-                    period.record_id,
-                    [project.pk],
-                    period.credit_units,
-                    period.project_limit,
-                    period.retention_days,
-                    period.delivery_capacity_per_second,
-                    period.payload_policy,
-                    allocation.terms_digest,
-                    allocation.runtime_manifest_digest,
-                ),
+        if plan == "custom":
+            with (
+                patch(checkout.RUNTIME, return_value=True),
+                patch(checkout.INITIALIZE, side_effect=initialize),
+                patch(checkout.RATE, return_value=RateObservation(Decimal("10"), timezone.now())),
+            ):
+                quoted = self.quote()
+                self.assertEqual(quoted.status_code, 201, quoted.data)
+                response = self.intent(quoted.data)
+                self.assertEqual(response.status_code, 201, response.data)
+            charge = BillingRecord.objects.get()
+            with patch(checkout.VERIFY, return_value=self.provider_verification(charge)):
+                self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
+            period = pending_custom_period(workspace)
+            allocation = reserve_pending_custom_period(
+                workspace_id=workspace, period_id=period.pk, target_id=target
             )
-        with patch("apps.billing.custom_runtime.activation_runtime_ready", return_value=True):
-            activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
-        period.refresh_from_db()
-        self.assertIsNotNone(period.contract_id)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """INSERT INTO hookstride_data.custom_period_preparations
+                       (period_id,workspace_id,target_id,billing_record_id,project_ids,allocated,project_limit,
+                        retention_days,delivery_capacity_per_second,payload_policy,terms_sha256,
+                        runtime_manifest_digest,expires_at)
+                       VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,
+                           clock_timestamp()+interval '5 minutes')""",
+                    (
+                        period.pk,
+                        workspace,
+                        target,
+                        period.record_id,
+                        [project.pk],
+                        period.credit_units,
+                        period.project_limit,
+                        period.retention_days,
+                        period.delivery_capacity_per_second,
+                        period.payload_policy,
+                        allocation.terms_digest,
+                        allocation.runtime_manifest_digest,
+                    ),
+                )
+            with patch("apps.billing.custom_runtime.activation_runtime_ready", return_value=True):
+                activate_paid_custom_period(workspace_id=workspace, period_id=period.pk)
+            period.refresh_from_db()
+            self.assertIsNotNone(period.contract_id)
+        elif lapse:
+            purchase = self._historical_team_purchase(project, target)
+        else:
+            with (
+                patch(event_checkout.RUNTIME, return_value=True),
+                patch(event_checkout.INITIALIZE, side_effect=initialize),
+                patch(
+                    event_checkout.RATE,
+                    return_value=RateObservation(Decimal("10"), timezone.now()),
+                ),
+            ):
+                quoted = self.quote(plan, 25_000 if plan == "flex" else 250_000)
+                self.assertEqual(quoted.status_code, 201, quoted.data)
+                response = self.pay(quoted.data)
+                self.assertEqual(response.status_code, 201, response.data)
+            charge = BillingRecord.objects.get()
+            with patch(event_checkout.VERIFY, return_value=self.verified_payment(charge)):
+                self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
+            purchase = EventPlanPurchase.objects.get(record=charge)
+            with patch(
+                "apps.billing.event_plan_runtime.activation_runtime_ready", return_value=True,
+            ):
+                purchase = activate_paid_event_plan(
+                    workspace_id=workspace, purchase_id=purchase.pk, target_id=target,
+                )
+            self.assertIsNotNone(purchase.activated_at)
+        project.refresh_from_db()
+        authority = mtls_contract(project)
+        self.assertIsNotNone(authority)
+        binding = binding_fields(authority)
+        if plan != "custom":
+            self.assertEqual(binding["versioned_purchase_id"], purchase.pk)
+            self.assertIsNone(binding["enterprise_contract_id"])
+        if inbound:
+            self._prove_client_listener(
+                project, binding, authority, owner, target, manifest,
+                worker, legacy, config_publisher,
+                period.pk if plan == "custom" else purchase.pk, plan,
+            )
+            return
         endpoint = Endpoint.objects.create(
             project=project,
             name="Synthetic required mTLS",
@@ -332,7 +552,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
         generation = uuid4()
         cred = EndpointMTLSCredential.objects.create(
             endpoint=endpoint,
-            enterprise_contract_id=period.contract_id,
+            **binding,
             generation=generation,
             required_at=timezone.now(),
             certificate_fingerprint=meta.fingerprint,
@@ -340,7 +560,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
             valid_from=meta.valid_from,
             valid_until=meta.valid_until,
             credential_ciphertext=encrypt_client_identity(
-                endpoint, generation, enterprise_contract_id=period.contract_id, **material
+                endpoint, generation, **material, **binding
             ),
         )
         _, raw = APIKey.issue(project=project, name="Scoped paid mTLS intake fixture")
@@ -424,11 +644,15 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
             )
             self.assertEqual(cursor.fetchone(), (True,))
             cursor.execute(
-                "SELECT leaf_fingerprint FROM hookstride_data.versioned_mtls_delivery_receipt "
+                "SELECT leaf_fingerprint,authority_kind "
+                "FROM hookstride_data.versioned_mtls_delivery_receipt "
                 "WHERE project_id=%s AND destination_id=%s",
                 (project.pk, endpoint.pk),
             )
-            self.assertEqual(cursor.fetchone(), (meta.fingerprint,))
+            self.assertEqual(
+                cursor.fetchone(),
+                (meta.fingerprint, 'custom' if plan == 'custom' else 'paid_purchase'),
+            )
         with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
             cursor.execute(
                 "UPDATE hookstride_data.versioned_mtls_delivery_receipt SET expires_at=expires_at "
@@ -465,6 +689,36 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 return result[0][0]["id"]
 
         first, second = accepted("actual-mtls-one"), accepted("actual-mtls-two")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.versioned_mtls_funded_entitlement "
+                "WHERE event_id IN (%s,%s)", (first, second)
+            )
+            self.assertEqual(cursor.fetchone(), (2,))
+        with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "DELETE FROM hookstride_data.versioned_mtls_funded_entitlement WHERE event_id=%s",
+                (first,),
+            )
+        if lapse:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_sleep(greatest(0,extract(epoch FROM %s-clock_timestamp()))+0.1)",
+                    (purchase.period_ends_at,),
+                )
+            self.assertIsNone(mtls_contract(project))
+            self.assertEqual(commission(), "draining")
+            self.assertEqual(publish(), 1)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT funded_only,hookstride_data.versioned_mtls_delivery_current(%s,%s) "
+                    "FROM hookstride_data.versioned_mtls_delivery_receipt "
+                    "WHERE project_id=%s AND destination_id=%s",
+                    (project.pk, endpoint.pk, project.pk, endpoint.pk),
+                )
+                self.assertEqual(cursor.fetchone(), (True, False))
+            with self.assertRaises(psycopg.Error):
+                accepted("post-paid-period-lapse-no-debit")
         runner = os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"]
         result = subprocess.run(
             [runner, "-test.run", "^TestActualVersionedMTLSDelivery$", "-test.v"],
@@ -492,10 +746,17 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
         self.assertEqual(commission(), "draining")
         self.assertEqual(publish(), 0)
         with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT consumed FROM hookstride_data.custom_period_grants WHERE period_id=%s",
-                (period.pk,),
-            )
+            if plan == "custom":
+                cursor.execute(
+                    "SELECT consumed FROM hookstride_data.custom_period_grants WHERE period_id=%s",
+                    (period.pk,),
+                )
+            else:
+                cursor.execute(
+                    "SELECT consumed FROM hookstride_data.event_plan_meter_lots "
+                    "WHERE purchase_id=%s",
+                    (purchase.pk,),
+                )
             self.assertEqual(cursor.fetchone(), (2,))
             cursor.execute(
                 "SELECT d.active,m.mtls_required,octet_length(m.config) "
@@ -505,3 +766,188 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 (project.pk, endpoint.pk),
             )
             self.assertEqual(cursor.fetchone(), (False, True, 0))
+
+
+    def _prove_client_listener(
+        self, project, binding, authority, owner, target, manifest,
+        worker, legacy, config_publisher, paid_id, plan,
+    ):
+        workspace = project.account_id
+        endpoint = Endpoint.objects.create(project=project, name="Client mTLS HTTPS one",
+                                           url="https://example.org/one")
+        second = Endpoint.objects.create(project=project, name="Client mTLS HTTPS two",
+                                         url="https://example.org/two")
+        now = timezone.now()
+        ca_key = ec.generate_private_key(ec.SECP256R1())
+        ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Disposable client CA")])
+        ca = (
+            x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name)
+            .public_key(ca_key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now-timedelta(minutes=1)).not_valid_after(now+timedelta(hours=2))
+            .add_extension(x509.BasicConstraints(ca=True,path_length=0),critical=True)
+            .add_extension(x509.KeyUsage(False,False,False,False,False,True,True,False,False),
+                           critical=True)
+            .sign(ca_key,hashes.SHA256())
+        )
+
+        def leaf():
+            key = ec.generate_private_key(ec.SECP256R1())
+            certificate = (
+                x509.CertificateBuilder()
+                .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,"Fixture client")]))
+                .issuer_name(ca_name).public_key(key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now-timedelta(minutes=1)).not_valid_after(now+timedelta(hours=1))
+                .add_extension(x509.BasicConstraints(ca=False,path_length=None),critical=True)
+                .add_extension(x509.KeyUsage(True,False,False,False,False,False,False,False,False),
+                               critical=True)
+                .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]),critical=False)
+                .sign(ca_key,hashes.SHA256())
+            )
+            return certificate,key
+
+        certificate,key = leaf()
+        wrong_cert,wrong_key = leaf()
+        token = "whmtls_" + secrets.token_hex(32)
+        internal = secrets.token_hex(32)
+        credential = InboundMTLSCredential.objects.create(
+            project=project, account_id=workspace,
+            environment="production", name="Synthetic client",
+            external_digest=hashlib.sha256(token.encode()).hexdigest(), internal_digest=internal,
+            masked_key="whmtls_fixture",
+            certificate_fingerprint=certificate.fingerprint(hashes.SHA256()).hex(),
+            certificate_expires_at=certificate.not_valid_after_utc,
+            expires_at=min(certificate.not_valid_after_utc,authority.valid_until),
+            **binding,
+        )
+        cfg = connection.settings_dict
+        ca_file = os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"]
+
+        def tls(login):
+            query = urlencode({"sslmode": "verify-full", "sslrootcert": ca_file})
+            return (
+                f"postgresql://{quote(login, safe='')}:synthetic-mtls-versioned@"
+                f"{cfg['HOST']}:{cfg['PORT']}/{quote(cfg['NAME'], safe='')}?{query}"
+            )
+
+        with psycopg.connect(owner, autocommit=True) as db:
+            self.assertEqual(commission_workspace(
+                db, workspace_id=workspace, expected_target_id=target,
+                worker_login=worker, legacy_login=legacy, publisher_login=config_publisher,
+                delivery_key=b"d"*32, inbound_key=b"i"*32,
+            ), "refreshed")
+        publisher, reader, writer = INBOUND_ROLES
+
+        def publish():
+            with (
+                psycopg.connect(owner, autocommit=True) as db,
+                psycopg.connect(tls(publisher), autocommit=True) as role,
+            ):
+                return publish_versioned_workspace_inbound_mtls(
+                    db, role, workspace, expected_target_id=target,
+                )
+
+        self.assertEqual(publish(),1)
+        from apps.controlplane.go_versioned_scope_refresh import (
+            _assert_connection,
+            _mtls_scope_current,
+            _owner_pin,
+        )
+
+        exact_manifest,identity=_owner_pin(target)
+        self.assertEqual(exact_manifest,manifest)
+        with (
+            psycopg.connect(tls(ROLES[0]),autocommit=True) as outgoing,
+            psycopg.connect(tls(publisher),autocommit=True) as incoming,
+        ):
+            _assert_connection(outgoing,identity)
+            _assert_connection(incoming,identity)
+            self.assertTrue(_mtls_scope_current(workspace,target,manifest,{
+                "mtls_publisher":outgoing,"mtls_inbound_publisher":incoming,
+            }))
+            self.assertFalse(_mtls_scope_current(workspace,target,manifest,{
+                "mtls_publisher":outgoing,
+            }))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT authority_kind,revoked_at IS NULL
+                   FROM hookstride_data.versioned_mtls_inbound_binding
+                   WHERE credential_id=%s AND project_id=%s AND workspace_id=%s AND target_id=%s""",
+                (credential.pk,project.pk,workspace,target),
+            )
+            self.assertEqual(
+                cursor.fetchone(), ("custom" if plan=="custom" else "paid_purchase",True),
+            )
+        with self.assertRaises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE hookstride_data.versioned_mtls_inbound_binding SET expires_at=expires_at "
+                "WHERE credential_id=%s",(credential.pk,),
+            )
+        with tempfile.TemporaryDirectory(prefix="hookstride-client-mtls-") as private:
+            root = Path(private)
+
+            def save_pair(name, cert, secret):
+                cert_path,key_path = root/f"{name}.crt",root/f"{name}.key"
+                cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+                key_path.write_bytes(secret.private_bytes(
+                    serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,
+                    serialization.NoEncryption(),
+                ))
+                key_path.chmod(0o600)
+                return str(cert_path),str(key_path)
+
+            ca_path=root/"client-ca.crt"
+            ca_path.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
+            cert_path,key_path=save_pair("valid",certificate,key)
+            wrong_cert_path,wrong_key_path=save_pair("wrong",wrong_cert,wrong_key)
+            runner=os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"]
+            result=subprocess.run(
+                [runner,"-test.run","^TestActualVersionedInboundMTLS$","-test.v"],
+                env={
+                    "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                    "HOOKSTRIDE_VERSIONED_MTLS_WRITER_DSN":tls(writer),
+                    "HOOKSTRIDE_VERSIONED_MTLS_READER_DSN":tls(reader),
+                    "HOOKSTRIDE_VERSIONED_MTLS_OWNER_DSN":owner,
+                    "HOOKSTRIDE_VERSIONED_MTLS_PROJECT":str(project.pk),
+                    "HOOKSTRIDE_VERSIONED_MTLS_DESTINATION":str(endpoint.pk),
+                    "HOOKSTRIDE_VERSIONED_MTLS_SECOND_DESTINATION":str(second.pk),
+                    "HOOKSTRIDE_VERSIONED_MTLS_CREDENTIAL":str(credential.pk),
+                    "HOOKSTRIDE_VERSIONED_MTLS_CLIENT_TOKEN":token,
+                    "HOOKSTRIDE_VERSIONED_MTLS_CLIENT_CA":str(ca_path),
+                    "HOOKSTRIDE_VERSIONED_MTLS_CLIENT_CERT":cert_path,
+                    "HOOKSTRIDE_VERSIONED_MTLS_CLIENT_KEY":key_path,
+                    "HOOKSTRIDE_VERSIONED_MTLS_WRONG_CERT":wrong_cert_path,
+                    "HOOKSTRIDE_VERSIONED_MTLS_WRONG_KEY":wrong_key_path,
+                },
+                capture_output=True,text=True,timeout=50,check=False,
+            )
+        self.assertEqual(result.returncode,0,result.stdout[-3000:]+result.stderr[-1000:])
+        self.assertIn("--- PASS: TestActualVersionedInboundMTLS",result.stdout)
+        credential.refresh_from_db()
+        self.assertIsNotNone(credential.revoked_at)
+        self.assertEqual(publish(),0)
+        with connection.cursor() as cursor:
+            if plan=="custom":
+                cursor.execute(
+                    "SELECT consumed FROM hookstride_data.custom_period_grants WHERE period_id=%s",
+                    (paid_id,),
+                )
+            else:
+                cursor.execute(
+                    "SELECT consumed FROM hookstride_data.event_plan_meter_lots "
+                    "WHERE purchase_id=%s",
+                    (paid_id,),
+                )
+            self.assertEqual(cursor.fetchone(),(3,))
+            cursor.execute(
+                "SELECT revoked_at IS NOT NULL FROM hookstride_data.versioned_mtls_inbound_binding "
+                "WHERE credential_id=%s",(credential.pk,),
+            )
+            self.assertEqual(cursor.fetchone(),(True,))
+            cursor.execute("SELECT count(*) FROM hookstride_data.versioned_mtls_acceptance_marker")
+            self.assertEqual(cursor.fetchone(),(0,))
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.api_keys WHERE digest=%s",
+                (bytes.fromhex(internal),),
+            )
+            self.assertEqual(cursor.fetchone(),(0,))

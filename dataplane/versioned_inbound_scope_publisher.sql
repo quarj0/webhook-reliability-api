@@ -5,7 +5,7 @@ ALTER TABLE hookstride_data.versioned_billing_role_commission
 ALTER TABLE hookstride_data.versioned_billing_role_commission
  ADD CONSTRAINT versioned_billing_role_commission_kind_check
  CHECK(kind IN('outbound','inbound','event_scope','custom_scope','replay_worker','replay_publisher',
-               'polling_runtime','polling_publisher','polling_control','inbound_scope'));
+               'polling_runtime','polling_publisher','polling_control','inbound_scope','mtls_publisher'));
 
 CREATE FUNCTION hookstride_data.publish_versioned_inbound_source(
  requested_target uuid,requested_manifest text,requested_project uuid,requested_source uuid
