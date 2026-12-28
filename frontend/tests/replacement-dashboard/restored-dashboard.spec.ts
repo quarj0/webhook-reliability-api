@@ -1406,3 +1406,136 @@ test('Production Billing verifies Custom pricing before submitting a scoped revi
     expect(reviews).toBe(1);
   } finally {await context.close();}
 });
+
+
+// The same signed browser -> actual BFF -> private synthetic TLS upstream
+// used for billing checkout tests. Nothing can contact a real payment service.
+async function teamBillingBrowser(browser: import("@playwright/test").Browser, scenario: string, mobile=false) {
+  const site="https://127.0.0.1:3215";
+  const context=await browser.newContext({ignoreHTTPSErrors:true, ...(mobile?{viewport:{width:390,height:844}}:{})});
+  await context.addCookies([{
+    name:"hookstride_web_session", value:signedFixtureCookie("whrctl_billing_team_"+scenario+"_fixture_only"),
+    url:site, httpOnly:true,
+  }]);
+  const page=await context.newPage();
+  const mutations:{method:string;path:string;body:unknown}[]=[];
+  await page.route("**/api/display-currency",route=>route.fulfill({json:{
+    rates:{USD:0.1,EUR:0.09,updatedAt:"2026-12-28T00:00:00Z"},
+  }}));
+  await page.route("**/api/control/projects/**/billing**",route=>{
+    const r=route.request();
+    if(r.method()!=="GET") mutations.push({
+      method:r.method(),path:new URL(r.url()).pathname,body:r.postData()?r.postDataJSON():null,
+    });
+    return route.continue();
+  });
+  await page.route("https://checkout.paystack.com/**",route=>route.abort());
+  await page.goto(site+"/dashboard?mode=production&section=billing");
+  await expect(page.getByTestId("dashboard-billing")).toBeVisible();
+  return {context,page,mutations,
+    free:page.getByTestId("billing-plan-grid").locator("article").filter({has:page.getByRole("heading",{name:"Free",exact:true})}),
+    renewal:page.getByRole("region",{name:"Workspace Team renewal"}),
+  };
+}
+
+test("Team Free card uses explicit scoped nonrenewal and never changes paid access immediately",async({browser})=>{
+  const {context,page,mutations,free,renewal}=await teamBillingBrowser(browser,"downgrade");
+  try {
+    const button=free.getByRole("button",{name:"Downgrade to Free"});
+    await expect(button).toBeVisible();
+    await expect(free).toContainText("27 Jan 2027");
+    await expect(free).toContainText("1 Feb 2027");
+    await expect(renewal).not.toContainText("UTC UTC");
+    page.once("dialog",async dialog=>{
+      expect(dialog.message()).toContain("Team access remains paid through");
+      expect(dialog.message()).toContain("Free event capacity may not restore until");
+      await dialog.dismiss();
+    });
+    await button.click();
+    expect(mutations).toEqual([]);
+    page.once("dialog",dialog=>dialog.accept());
+    await button.click();
+    await expect(free.getByRole("button",{name:"Downgrade scheduled"})).toBeDisabled();
+    await expect(free).toContainText("Team access remains paid");
+    await expect(page.getByTestId("billing-plan-grid").locator("article").filter({
+      has:page.getByRole("heading",{name:"Team",exact:true}),
+    })).toContainText("Current Plan");
+    expect(mutations).toEqual([{
+      method:"POST",path:"/api/control/projects/11111111-1111-1111-1111-111111111111/billing/workspace-downgrade",
+      body:{target_plan:"free",expected_paid_until:"2027-01-27T18:56:23Z",confirm:true},
+    }]);
+    await expect(renewal.getByRole("button",{name:"Enable",exact:true})).toBeVisible();
+    await expect(button).toHaveCount(0);
+  }finally{await context.close();}
+});
+
+test("Compact Team Disable confirms existing authority; already-off sandbox Enable explains ineligibility",async({browser})=>{
+  const enabled=await teamBillingBrowser(browser,"disable");
+  try{
+    await expect(enabled.renewal.getByRole("button",{name:"Disable",exact:true})).toBeVisible();
+    enabled.page.once("dialog",async dialog=>{
+      expect(dialog.message()).toContain("Flex credits stay intact");
+      expect(dialog.message()).not.toContain("UTC UTC");
+      await dialog.accept();
+    });
+    await enabled.renewal.getByRole("button",{name:"Disable",exact:true}).click();
+    await expect(enabled.renewal.getByRole("button",{name:"Enable",exact:true})).toBeVisible();
+    expect(enabled.mutations).toEqual([{
+      method:"DELETE",path:"/api/control/projects/11111111-1111-1111-1111-111111111111/billing/workspace-team-renewal",body:null,
+    }]);
+  }finally{await enabled.context.close();}
+  const off=await teamBillingBrowser(browser,"nonrenewing",true);
+  try{
+    await expect(off.free.getByRole("button",{name:"Downgrade scheduled"})).toBeDisabled();
+    await expect(off.free).toContainText("Future Team renewals are off");
+    await expect(off.free.getByRole("button",{name:"Downgrade to Free"})).toHaveCount(0);
+    await off.renewal.getByRole("button",{name:"Enable",exact:true}).click();
+    await expect(off.renewal).toContainText("Automatic renewal is not supported by the current USD checkout");
+    await expect(off.renewal).toContainText(/USD\s*35\.00 per 30 days/);
+    await expect(off.renewal.getByRole("button",{name:"Review Team checkout"})).toHaveCount(0);
+    expect(off.mutations).toEqual([]);
+  }finally{await off.context.close();}
+});
+
+test("Eligible legacy checkout only opts in after explicit consent and second confirmation",async({browser})=>{
+  const {context,page,mutations,renewal}=await teamBillingBrowser(browser,"legacy_eligible");
+  try{
+    await renewal.getByRole("button",{name:"Enable",exact:true}).click();
+    const button=renewal.getByRole("button",{name:"Review Team checkout"});
+    await expect(renewal).toContainText(/GHS\s*173\.00 per 30 days/);
+    await expect(button).toBeDisabled();
+    await renewal.getByRole("checkbox",{name:/I authorize the displayed Team price/}).check();
+    await expect(button).toBeEnabled();
+    page.once("dialog",async dialog=>{
+      expect(dialog.message()).toContain("every 30 days on an eligible reusable card");
+      await dialog.dismiss();
+    });
+    await button.click();
+    expect(mutations).toEqual([]);
+    const checkoutReply=page.waitForResponse(response=>
+      new URL(response.url()).pathname.endsWith("/billing/checkout") && response.request().method()==="POST",
+    );
+    page.once("dialog",dialog=>dialog.accept());
+    await button.click();
+    expect((await checkoutReply).status()).toBe(200);
+    await expect.poll(()=>mutations.length).toBe(1);
+    expect(mutations[0]).toEqual({
+      method:"POST",path:"/api/control/projects/11111111-1111-1111-1111-111111111111/billing/checkout",
+      body:{plan_code:"team",auto_renew:true,expected_plan_amount_minor:17300,expected_plan_currency:"GHS"},
+    });
+  }finally{await context.close();}
+});
+
+for(const [scenario,message] of [
+  ["flex","Your Flex credits stay intact"],
+  ["pending","Payment verification or billing review is pending"],
+  ["reconciliation","Free allowance awaiting reconciliation"],
+  ["custom","Your Custom agreement is managed separately"],
+] as const)test("Free card does not forge an available downgrade for "+scenario,async({browser})=>{
+  const {context,free,mutations}=await teamBillingBrowser(browser,scenario);
+  try{
+    await expect(free).toContainText(message);
+    await expect(free.getByRole("button",{name:"Downgrade to Free"})).toHaveCount(0);
+    expect(mutations).toEqual([]);
+  }finally{await context.close();}
+});

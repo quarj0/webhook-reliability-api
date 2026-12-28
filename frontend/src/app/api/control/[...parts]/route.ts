@@ -25,7 +25,7 @@ const allowed = [
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/resend/$", "i"),
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/revoke/$", "i"),
   /^workspaces\/invitations\/accept\/$/,
-  new RegExp("^projects/" + uuid + "/billing/(checkout|flex-checkout|verify|usd-quote|usd-checkout|pricing-preview|pricing-preview/verify)/$", "i"),
+  new RegExp("^projects/" + uuid + "/billing/(checkout|flex-checkout|verify|usd-quote|usd-checkout|pricing-preview|pricing-preview/verify|workspace-downgrade)/$", "i"),
   new RegExp(
     "^projects/" +
       uuid +

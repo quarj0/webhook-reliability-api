@@ -20,6 +20,7 @@ import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
 import { paystackDestination } from "@/lib/usd-checkout";
 import { nextUtcMonth } from "@/lib/workspace-allowance";
+import { parseWorkspaceDowngrade, type WorkspaceDowngrade } from "@/lib/workspace-downgrade";
 import { isUnresolvedPayment, paymentStatusLabel, paymentReturnMessage, isFinalVerification, verifyReturnedPayment } from "@/lib/payment-status";
 
 const featureLabels = {
@@ -140,8 +141,21 @@ function BillingManagerContent({
   const teamPaidUntil = workspaceTeam?.paid_until
     ? formatDashboardDate(workspaceTeam.paid_until)
     : null;
-  const nextWorkspacePlan = workspaceTeam?.next_plan === "flex" ? "Flex" : "Free";
-  const workspaceRenewalPanel = workspaceTeam?.active || workspaceTeam?.renewal_configured;
+  const effectivePlan = initial.commercial_plan ?? allowance?.effective_plan ?? planCode;
+  const parsedDowngrade = parseWorkspaceDowngrade(initial.workspace_downgrade);
+  const serverDowngrade = parsedDowngrade?.current_plan === effectivePlan ? parsedDowngrade : null;
+  const [confirmedDowngrade, setConfirmedDowngrade] = useState<{projectId:string; receipt:WorkspaceDowngrade} | null>(null);
+  const downgrade = serverDowngrade?.state === "available" &&
+    confirmedDowngrade?.projectId === projectId && confirmedDowngrade.receipt.paid_until &&
+    serverDowngrade.paid_until &&
+    Date.parse(confirmedDowngrade.receipt.paid_until) === Date.parse(serverDowngrade.paid_until)
+    ? confirmedDowngrade.receipt : serverDowngrade;
+  const renewalConfigured = workspaceTeam?.renewal_configured === true && downgrade?.state !== "nonrenewing";
+  const workspaceRenewalStatus = !renewalConfigured ? "Off" :
+    workspaceTeam?.renewal_enabled === true ? "On" :
+    workspaceTeam?.renewal_consent_pending === true ? "Awaiting verification" : "On or awaiting verification";
+  const [renewalEnableOpen, setRenewalEnableOpen] = useState(false);
+  const [renewalConsent, setRenewalConsent] = useState(false);
   const renewalPending = subscription.renewal_pending === true;
   const sandbox = useSandboxCheckout({
     base, offers: usdCheckout.state === "sandbox" ? usdCheckout.offers : [],
@@ -151,6 +165,11 @@ function BillingManagerContent({
   const renewalEnabled = subscription.auto_renew === true;
   const consentPending = subscription.renewal_consent_pending === true;
   const canOptIn = subscription.auto_renew_available === true && !renewalPending && !consentPending;
+  const workspaceRenewalPanel = workspaceTeam?.active || renewalConfigured ||
+    (workspaceTeam && effectivePlan === "free" && canOptIn);
+  const canEnableAtCheckout = usdCheckout.state === "legacy" && canOptIn && !activeTeam &&
+    effectivePlan === "free" && Boolean(initial.plans.team) && quoteVerified && !quoteStale &&
+    !workspaceTeam?.payment_pending && !paidCheckoutUnknown && !busy;
   const prepaid = allowance?.allowance_window === "prepaid_period";
   const calendarAllowance = allowance?.allowance_type === "monthly" &&
     (allowance.allowance_window === "calendar_month" ||
@@ -201,13 +220,13 @@ function BillingManagerContent({
       throw new Error(parsed.detail || "Billing operation failed.");
     return parsed;
   }
-  async function checkout(plan: string) {
+  async function checkout(plan: string, explicitRenewalConsent = optIn) {
     if (usdCheckout.state !== "legacy" || busy || checkoutPending.current || renewalPending || quoteStale || !quoteVerified || paidCheckoutUnknown) return;
     if (plan === "team" && !activeTeam && planCode === "flex" && initial.subscription.flex_credits > 0) return;
     if (activeTeam && (plan === "team" || plan === "flex")) return;
     const offer = initial.plans[plan];
     if (!offer) return;
-    const renew = plan === "team" && canOptIn && optIn;
+    const renew = plan === "team" && canOptIn && explicitRenewalConsent;
     const isFlex = plan === "flex";
     const quantity = isFlex ? flexBundles : 1;
     const totalMinor = Math.round(offer.amount_major * 100) * quantity;
@@ -300,9 +319,9 @@ function BillingManagerContent({
     }
   }
   async function stopWorkspaceTeamRenewal() {
-    if (busy || !workspaceTeam?.renewal_configured) return;
+    if (busy || !renewalConfigured) return;
     const access = teamPaidUntil
-      ? " Team access remains paid through " + teamPaidUntil + " UTC."
+      ? " Team access remains paid through " + teamPaidUntil + "."
       : " This does not end existing paid access.";
     if (!window.confirm("Turn off future Team renewals for all projects in this workspace?" +
       access + " Flex credits stay intact. A payment already in progress may still complete.")) return;
@@ -321,6 +340,69 @@ function BillingManagerContent({
       setBusy(false);
     }
   }
+
+  async function downgradeToFree() {
+    if (busy || downgrade?.state !== "available" || !downgrade.paid_until) return;
+    const paid = formatDashboardDate(downgrade.paid_until);
+    const wait = downgrade.possible_go_wait_until
+      ? " Free event capacity may not restore until " + formatDashboardDate(downgrade.possible_go_wait_until) +
+        " after existing usage is reconciled."
+      : " Free event capacity follows the existing allowance reconciliation.";
+    if (!window.confirm("Downgrade to Free by turning off future Team renewals? Team access remains paid through " +
+      paid + "." + wait + " No refund, immediate plan change, credit forfeiture, or project deletion is requested.")) return;
+    setBusy(true);
+    try {
+      const response = await fetch(base + "/workspace-downgrade", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target_plan:"free", expected_paid_until:downgrade.paid_until, confirm:true }),
+      });
+      const result = await response.json() as { detail?: string; workspace_downgrade?: unknown };
+      const receipt = parseWorkspaceDowngrade(result.workspace_downgrade);
+      if (!response.ok || receipt?.state !== "nonrenewing" || !receipt.paid_until ||
+          Date.parse(receipt.paid_until) !== Date.parse(downgrade.paid_until))
+        throw new Error(result.detail || "Downgrade scheduling could not be confirmed.");
+      setConfirmedDowngrade({projectId, receipt});
+      setOptIn(false);
+      toast.success("Future Team renewals are off. Your paid access and existing usage are unchanged.");
+      onRefresh();
+    } catch (error) {
+      toast.error((error as Error).message);
+      onRefresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const fallbackWait = downgrade?.possible_go_wait_until && <p className="text-xs text-zinc-400">
+    Free event capacity may not restore until <DashboardDate value={downgrade.possible_go_wait_until} /> after existing usage is reconciled.
+  </p>;
+  const freeAction = downgrade && downgrade.state !== "current_free" ? <div className="space-y-2 min-w-0">
+    {downgrade.state === "available" ? <>
+      <button type="button" disabled={busy} onClick={() => void downgradeToFree()}
+        className="w-full py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50">
+        Downgrade to Free
+      </button>
+      <p className="text-xs text-zinc-400">Keep Team access through <DashboardDate value={downgrade.paid_until} />.</p>
+      {fallbackWait}
+    </> : downgrade.state === "nonrenewing" ? <>
+      <button type="button" disabled aria-describedby="free-downgrade-scheduled"
+        className="w-full py-2 rounded-lg text-xs font-medium bg-zinc-900 text-zinc-400 border border-zinc-800 cursor-not-allowed">
+        Downgrade scheduled
+      </button>
+      <p id="free-downgrade-scheduled" role="status" className="text-xs text-zinc-300">Future Team renewals are off.</p>
+      <p className="text-xs text-zinc-400">Team access remains paid through <DashboardDate value={downgrade.paid_until} />.</p>
+      {fallbackWait}
+    </> : downgrade.state === "reconciliation_pending" ? <>
+      <p role="status" className="text-xs text-zinc-300">Free allowance awaiting reconciliation</p>
+      {fallbackWait}
+    </> : <p className="text-xs text-zinc-400">{
+      downgrade.state === "retain_flex" ? "Your Flex credits stay intact. Free is not scheduled." :
+      downgrade.state === "flex_reconciliation_required" ? "Existing Flex history needs billing reconciliation before Free." :
+      downgrade.state === "payment_pending" ? "Payment verification or billing review is pending. Free is not confirmed." :
+      downgrade.state === "contract_managed" ? "Your Custom agreement is managed separately." :
+      "Team access has no scheduled end date. Contact support for changes."
+    }</p>}
+  </div> : null;
 
   const [returnResult, setReturnResult] = useState<{ reference: string; status: string } | null>(null);
   const [refreshPending, startRefresh] = useTransition();
@@ -391,6 +473,7 @@ function BillingManagerContent({
         busy={busy}
         needsFlexFirst={planCode === "flex" && credits > 0}
         onCheckout={plan => void checkout(plan)}
+        freeAction={freeAction}
         teamAction={canOptIn && !renewalEnabled && initial.plans.team ? (
           <label className="flex items-start gap-2 text-xs text-zinc-400">
             <input type="checkbox" checked={optIn} disabled={busy} onChange={event => setOptIn(event.target.checked)} />
@@ -493,11 +576,11 @@ function BillingManagerContent({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
                 <h2 id="workspace-team-renewal-heading" className="text-sm font-semibold text-zinc-100">Workspace Team renewal</h2>
-                <p className="text-xs text-zinc-300" role="status">{workspaceTeam.renewal_configured ? "On or awaiting verification" : "Off"}</p>
-                {teamPaidUntil && <p className="text-xs text-zinc-400">Team access is paid through {teamPaidUntil} UTC.</p>}
-                {teamPaidUntil && !workspaceTeam.renewal_configured && !workspaceTeam.payment_pending && (
-                  <p className="text-xs text-zinc-400">All projects in this workspace switch to {nextWorkspacePlan} after this period.</p>
-                )}
+                <p className="text-xs text-zinc-300" role="status">{workspaceRenewalStatus}</p>
+                {teamPaidUntil && <p className="text-xs text-zinc-400">Team access is paid through <DashboardDate value={workspaceTeam.paid_until} />.</p>}
+                {downgrade?.state === "nonrenewing" && <p className="text-xs text-zinc-400">Future renewals are off. Free fallback follows the paid period and allowance reconciliation.</p>}
+                {fallbackWait}
+                {downgrade?.state === "retain_flex" && <p className="text-xs text-zinc-400">Existing Flex credits stay intact.</p>}
                 {workspaceTeam.payment_pending && (
                   <p className="text-xs text-zinc-400">A Team payment is still awaiting verification and may extend access.</p>
                 )}
@@ -505,14 +588,36 @@ function BillingManagerContent({
                   <p className="text-xs text-zinc-400">This workspace has Team access without a scheduled end date.</p>
                 )}
               </div>
-              {workspaceTeam.renewal_configured && (
+              {renewalConfigured ? (
                 <button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 bg-zinc-900 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50" disabled={busy}
-                  onClick={() => void stopWorkspaceTeamRenewal()}>
-                  {teamPaidUntil && !workspaceTeam.payment_pending
-                    ? "Switch to " + nextWorkspacePlan + " at period end" : "Turn off workspace Team renewals"}
-                </button>
+                  onClick={() => void stopWorkspaceTeamRenewal()}>Disable</button>
+              ) : (
+                <button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 bg-zinc-900 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50" disabled={busy}
+                  aria-expanded={renewalEnableOpen} aria-controls="workspace-renewal-enable"
+                  onClick={() => {setRenewalEnableOpen(open => !open);setRenewalConsent(false);}}>Enable</button>
               )}
             </div>
+            {!renewalConfigured && renewalEnableOpen && (
+              <div id="workspace-renewal-enable" className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 space-y-2 text-xs text-zinc-300" role="region" aria-label="Enable Team automatic renewal">
+                <p className="font-semibold text-zinc-100">Enable Team automatic renewal</p>
+                {usdCheckout.state === "sandbox" && sandbox.team ? <p>Team {formatMoney("USD", sandbox.team.list_amount_minor / 100)} per 30 days.</p>
+                  : usdCheckout.state === "legacy" && quoteVerified && initial.plans.team ? <p>Team {formatMoney(initial.plans.team.currency, initial.plans.team.amount_major)} per 30 days.</p>
+                  : <p>The current price must be verified at checkout.</p>}
+                <p>Automatic renewal requires explicit consent and a verified reusable card payment at an eligible Team checkout. Opening this panel does not initiate a payment or enable renewal.</p>
+                {usdCheckout.state === "sandbox" ? <p role="status">Automatic renewal is not supported by the current USD checkout.</p>
+                  : activeTeam ? <p role="status">No reusable renewal authorization is retained while renewal is off. Opt in at a new eligible Team checkout after your current paid pass ends.</p>
+                  : !canEnableAtCheckout ? <p role="status">No eligible, verified Team checkout is available right now. Refresh billing when checkout becomes available.</p>
+                  : <>
+                    <label className="flex items-start gap-2">
+                      <input type="checkbox" checked={renewalConsent} onChange={e=>setRenewalConsent(e.target.checked)} disabled={busy} />
+                      <span>I authorize the displayed Team price every 30 days on an eligible reusable card after the initial purchase, until cancelled.</span>
+                    </label>
+                    <button type="button" className="px-3 py-2 rounded-lg bg-indigo-600 text-white disabled:opacity-50" disabled={!renewalConsent || busy}
+                      onClick={() => void checkout("team", true)}>Review Team checkout</button>
+                  </>}
+                <button type="button" className="px-3 py-2 rounded-lg border border-zinc-700" onClick={() => {setRenewalEnableOpen(false);setRenewalConsent(false);}}>Close</button>
+              </div>
+            )}
           </section>
         )}
         {!workspaceRenewalPanel && (planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
