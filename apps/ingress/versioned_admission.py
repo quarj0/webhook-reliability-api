@@ -5,8 +5,11 @@ from django.db.models import Q
 from rest_framework.exceptions import APIException, ValidationError
 
 from apps.billing.models import (
-    CustomCheckoutQuote, CustomWorkspacePeriod, EventPlanCheckoutQuote,
-    EventPlanFreePeriod, EventPlanPurchase,
+    CustomCheckoutQuote,
+    CustomWorkspacePeriod,
+    EventPlanCheckoutQuote,
+    EventPlanFreePeriod,
+    EventPlanPurchase,
 )
 
 

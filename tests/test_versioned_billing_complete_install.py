@@ -239,6 +239,8 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
         self._exercise_actual_full_runtime_and_synthetic_paid_checkouts()
 
     def _exercise_actual_full_runtime_and_synthetic_paid_checkouts(self):
+        import base64
+
         from django.test import override_settings
 
         from tests.versioned_billing_qa_fixture import FullBillingQA
@@ -247,6 +249,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
         manifest=dormant_schema_digest()
         with override_settings(
             SECRET_KEY="synthetic-full-qa-signing-root-"+"x"*64,
+            WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.urlsafe_b64encode(b"k"*32).decode(),
             PAYSTACK_SECRET_KEY="sk_test_synthetic_full_qa_123456789",
             PAYSTACK_WEBHOOK_SECRET="",
             HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED=False,
