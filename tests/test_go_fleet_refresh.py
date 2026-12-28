@@ -87,9 +87,9 @@ def test_fleet_refresh_discovers_all_projects_without_a_pilot(refresh):
     )
     assert result.returncode == 0, result.stderr
     assert calls == [
-        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
+        f"manage.py commission_go_fleet --check --staging --expected-target-id {TARGET}",
         f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
-        f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py commission_go_fleet --apply --staging --expected-target-id {TARGET}",
         f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
@@ -104,9 +104,9 @@ def test_fleet_refresh_discards_retired_injected_settings(refresh, settings):
     result, calls = refresh(**settings)
     assert result.returncode == 0, result.stderr
     assert calls == [
-        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
+        f"manage.py commission_go_fleet --check --staging --expected-target-id {TARGET}",
         f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
-        f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py commission_go_fleet --apply --staging --expected-target-id {TARGET}",
         f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
@@ -118,7 +118,7 @@ def test_failed_target_preparation_does_not_run_legacy_sync(refresh):
     )
     assert result.returncode != 0
     assert calls == [
-        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
+        f"manage.py commission_go_fleet --check --staging --expected-target-id {TARGET}",
         f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
         f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
@@ -149,7 +149,7 @@ def test_failed_preflight_prevents_preparation_and_commissioning(refresh):
     result, calls = refresh(HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, CHECK_EXIT="1")
     assert result.returncode != 0
     assert calls == [
-        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
+        f"manage.py commission_go_fleet --check --staging --expected-target-id {TARGET}",
         f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
@@ -160,9 +160,9 @@ def test_hold_sweep_failure_never_makes_funded_runtime_unhealthy(refresh):
     assert result.returncode == 0, result.stderr
     assert "existing funded delivery is unaffected" in result.stderr
     assert calls == [
-        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
+        f"manage.py commission_go_fleet --check --staging --expected-target-id {TARGET}",
         f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
-        f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py commission_go_fleet --apply --staging --expected-target-id {TARGET}",
         f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 

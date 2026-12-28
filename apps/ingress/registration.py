@@ -288,7 +288,10 @@ class V2RegisterReferenceView(RegisterReferenceView):
         if project.environment != Project.Environment.PRODUCTION:
             return self.registration_unavailable()
         if source.uses_go:
-            if source.provider != IncomingSource.Provider.CUSTOM or reference_target() is None:
+            if (
+                source.provider != IncomingSource.Provider.CUSTOM
+                or reference_target(project=project) is None
+            ):
                 return self.registration_unavailable()
         elif not settings.LEGACY_WEBHOOK_API_ENABLED:
             return self.registration_unavailable()

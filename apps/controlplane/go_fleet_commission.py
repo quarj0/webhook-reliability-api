@@ -129,10 +129,12 @@ def _require_guards(cursor, worker_login):
         raise GoEscrowConflict("Go ownership guards or compatible worker credentials are missing.")
 
 
-def _configuration(project_id, delivery_key, inbound_key, *, initial, mtls_authority_deadline=None):
+def _configuration(project_id, delivery_key, inbound_key, *, initial, mtls_authority_deadline=None,
+                   versioned_plan=None):
     config = read_locked_configuration(
         project_id, delivery_key, inbound_key, fleet=True,
         mtls_authority_deadline=mtls_authority_deadline,
+        **({"versioned_plan": versioned_plan} if versioned_plan is not None else {}),
     )
     if config.disabled_reason:
         raise GoEscrowConflict(config.disabled_reason)
@@ -243,6 +245,40 @@ def commission_workspace(
         (worker_login, legacy_login, publisher_login)
     ) or len(delivery_key) != 32 or len(inbound_key) != 32:
         raise GoEscrowConflict("Distinct roles and both configuration keys are required.")
+    from apps.controlplane.go_versioned_project_commission import (
+        bootstrap_legacy_free_calendar,
+        bootstrap_pristine_versioned_free,
+        has_versioned_workspace_history,
+        legacy_free_calendar_selection,
+        prepare_versioned_workspace_configuration,
+        pristine_free_selection,
+    )
+    if has_versioned_workspace_history(target,workspace_id):
+        if refresh_only:
+            raise GoEscrowConflict("Versioned workspaces require scoped publisher refresh.")
+        return prepare_versioned_workspace_configuration(
+            target, workspace_id=workspace_id, expected_target_id=expected,
+            worker_login=worker_login,legacy_login=legacy_login,publisher_login=publisher_login,
+            delivery_key=delivery_key,inbound_key=inbound_key,
+        )
+    pristine = None if refresh_only else pristine_free_selection(target,workspace_id,expected)
+    if pristine is not None:
+        # New commissioned billing may not quietly mint a legacy allowance
+        # when exact runtime evidence is unavailable. No partial allocation.
+        return bootstrap_pristine_versioned_free(
+            target,workspace_id=workspace_id,expected_target_id=expected,
+            runtime_manifest_digest=pristine[0],worker_login=worker_login,
+            legacy_login=legacy_login,publisher_login=publisher_login,
+            delivery_key=delivery_key,inbound_key=inbound_key,
+        )
+    legacy_free = None if refresh_only else legacy_free_calendar_selection(target,workspace_id,expected)
+    if legacy_free is not None:
+        return bootstrap_legacy_free_calendar(
+            target,workspace_id=workspace_id,expected_target_id=expected,
+            runtime_manifest_digest=legacy_free[0],worker_login=worker_login,
+            legacy_login=legacy_login,publisher_login=publisher_login,
+            delivery_key=delivery_key,inbound_key=inbound_key,
+        )
     scope = _active_scope(workspace_id)
     if not 0 < len(scope) <= 200:
         raise GoEscrowConflict("Expected between 1 and 200 active projects.")
@@ -582,6 +618,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 raise GoEscrowConflict("The target grant is sealed or expired.")
             tier = feature_tier(workspace_id)
             from apps.billing.workspace_entitlements import history_days
+
             retention = history_days(workspace_id, allocation.source)
             for project_id in scope:
                 project_initial = initial or project_id in additions

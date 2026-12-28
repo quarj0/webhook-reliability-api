@@ -32,6 +32,13 @@ def expire_direct_billing_periods():
                 .select_related("project")
                 .get(pk=pk)
             )
+            # New versioned purchased periods are reconciled by their
+            # own exact source/target ledger, never reset to legacy quota.
+            from apps.billing.custom_runtime import legacy_intake_allowed as custom_legacy_intake
+            from apps.billing.event_plan_runtime import legacy_intake_allowed as event_legacy_intake
+
+            if not (custom_legacy_intake(account_id) and event_legacy_intake(account_id)):
+                continue
             if (
                 subscription.status == ProjectSubscription.Status.ACTIVE
                 and subscription.current_period_end
@@ -118,3 +125,17 @@ def deliver_credit_hold_expiry_notices():
     from apps.billing.credit_hold_notices import dispatch_credit_hold_notices
 
     return dispatch_credit_hold_notices()
+
+
+@shared_task(name="apps.billing.tasks.deliver_versioned_hold_expiry_notices", time_limit=90)
+def deliver_versioned_hold_expiry_notices():
+    from apps.billing.versioned_hold_notices import dispatch_versioned_hold_notices
+
+    return dispatch_versioned_hold_notices()
+
+
+@shared_task(name="apps.billing.tasks.advance_versioned_billing_lifecycle", time_limit=120)
+def advance_versioned_billing_lifecycle():
+    from apps.billing.versioned_lifecycle import run_versioned_billing_lifecycle
+
+    return run_versioned_billing_lifecycle()

@@ -95,11 +95,20 @@ func runProjectWorker(ctx, startup context.Context, dsn string, production bool)
 			err = refreshReplayWorkerReceipt(startup, pool)
 		}
 		if err != nil {
-			goReplay = false
-			log.Print("Restricted replay worker unavailable; continuing ordinary delivery")
+			if versionedReplayInstalled(startup, pool) {
+				goReplay = true
+				log.Print("Versioned auto-replay receipt unavailable; funded delivery continues")
+			} else {
+				goReplay = false
+				log.Print("Restricted replay worker unavailable; continuing ordinary delivery")
+			}
 		}
 	}
 
+	customRate, err := (postgresStore{pool}).customDispatchCapability(startup)
+	if err != nil || (customRate && epoch == "") {
+		log.Fatal("Custom dispatch authority is incomplete")
+	}
 	client := deliveryReceiverClient(proxy, parallelism)
 	defer client.CloseIdleConnections()
 	worker := deliveryWorker{
@@ -110,6 +119,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string, production bool)
 		networkIsolationChecked: fleet && isolated,
 		commissionedReplay:      goReplay,
 		adaptiveDestination:     fleet,
+		customRate:              customRate,
 		terminalNotices:         true,
 		observeHTTP:             configuredDeliveryHTTPObserver(),
 	}
@@ -284,3 +294,4 @@ func (s postgresStore) projectWorkerReady(ctx context.Context, projects []string
 		  ))`, projects, allowIdle).Scan(&ready)
 	return err == nil && ready
 }
+

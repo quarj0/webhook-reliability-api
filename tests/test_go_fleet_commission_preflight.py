@@ -89,6 +89,7 @@ def test_refresh_only_propagates_guarded_mode(preflight):
     assert commission.call_args.kwargs["refresh_only"] is True
 
 
+@patch("apps.controlplane.go_versioned_project_commission.has_versioned_workspace_history", new=lambda *_: False)
 def test_refresh_only_does_not_reserve_or_freeze_uncommissioned_workspace():
     from apps.controlplane.go_fleet_commission import commission_workspace
 
@@ -120,6 +121,7 @@ def test_refresh_only_does_not_reserve_or_freeze_uncommissioned_workspace():
             renew.assert_not_called()
 
 
+@patch("apps.controlplane.go_versioned_project_commission.has_versioned_workspace_history", new=lambda *_: False)
 def test_refresh_only_rejects_partial_ownership():
     from apps.controlplane.go_fleet_commission import commission_workspace
 
@@ -318,6 +320,7 @@ def test_refresh_scope_accepts_only_the_complete_bound_workspace():
     assert params == ("worker", "publisher", scope, workspace)
 
 
+@patch("apps.controlplane.go_versioned_project_commission.has_versioned_workspace_history", new=lambda *_: False)
 def test_scope_failure_precedes_all_quota_and_configuration_writes():
     from apps.controlplane.go_fleet_commission import commission_workspace
 

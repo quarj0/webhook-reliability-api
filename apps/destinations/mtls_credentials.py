@@ -141,7 +141,24 @@ def _associated_identity(endpoint, generation, enterprise_contract_id):
 def _credential_identity(
     endpoint, generation, *, enterprise_contract_id=None,
     paid_subscription_id=None, paid_security_epoch=None,
+    versioned_purchase_id=None, versioned_activation_digest=None,
 ):
+    if versioned_purchase_id is not None or versioned_activation_digest is not None:
+        if (
+            versioned_purchase_id is None or not isinstance(versioned_activation_digest, str)
+            or len(versioned_activation_digest) != 64
+            or any(c not in '0123456789abcdef' for c in versioned_activation_digest)
+            or any(v is not None for v in (
+                enterprise_contract_id, paid_subscription_id, paid_security_epoch,
+            ))
+        ):
+            raise ValueError(INVALID_CREDENTIAL)
+        project = endpoint.project
+        return (
+            f"hookstride:delivery-mtls:v4:{project.account_id}:{project.pk}:"
+            f"{project.environment}:{endpoint.pk}:{receiver_url_digest(endpoint.url)}:"
+            f"{generation}:{versioned_purchase_id}:{versioned_activation_digest}"
+        )
     if enterprise_contract_id is not None:
         if paid_subscription_id is not None or paid_security_epoch is not None:
             raise ValueError(INVALID_CREDENTIAL)
@@ -184,6 +201,8 @@ def decrypt_client_identity(endpoint, credential):
             enterprise_contract_id=credential.enterprise_contract_id,
             paid_subscription_id=credential.paid_subscription_id,
             paid_security_epoch=credential.paid_security_epoch,
+            versioned_purchase_id=credential.versioned_purchase_id,
+            versioned_activation_digest=credential.versioned_activation_digest,
         ),
     )
     return json.loads(raw)

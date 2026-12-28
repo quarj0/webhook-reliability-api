@@ -6,7 +6,7 @@ import pytest
 from django.apps import apps
 from django.core.management import call_command
 
-from apps.controlplane.management.commands.commission_go_fleet import sync_studio_verifier
+from apps.controlplane.staging_commission import sync_studio_verifier
 from apps.destinations.models import StudioVerifier
 from apps.destinations.studio_trust import publish_studio_verifier, studio_signer
 

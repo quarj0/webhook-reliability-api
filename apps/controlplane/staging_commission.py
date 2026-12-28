@@ -7,7 +7,7 @@ from uuid import UUID
 
 import psycopg
 from django.core.management.base import BaseCommand, CommandError
-from django.db import DatabaseError
+from django.db import DatabaseError, connection
 from django.utils import timezone
 from psycopg.conninfo import conninfo_to_dict
 
@@ -18,6 +18,11 @@ from apps.controlplane.go_fleet_commission import _require_guards, commission_wo
 from apps.controlplane.go_inbound_sync import inbound_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict
 from apps.controlplane.go_staging_replay_refresh import publish_workspace_replay
+from apps.controlplane.go_versioned_project_commission import has_versioned_workspace_history
+from apps.controlplane.go_versioned_scope_refresh import (
+    refresh_versioned_workspace,
+    scope_publishers,
+)
 from apps.destinations.models import StudioVerifier
 from apps.events.django_admission import AdmissionFreezeConflict
 from apps.webhooks.models import Account, Project
@@ -226,6 +231,28 @@ class Command(BaseCommand):
                 raise CommandError(
                     f"Fleet database preflight failed (SQLSTATE {exc.sqlstate or 'unknown'})."
                 ) from None
+            # Installed normal versioned authority selects the same-DB
+            # publishers automatically. No per-workspace or plan feature flag.
+            try:
+                with target.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT CASE WHEN to_regclass(
+                          'hookstride_data.versioned_billing_connection_pin') IS NULL
+                          THEN 'legacy' ELSE 'versioned' END""",
+                    )
+                    capability = cursor.fetchone()
+            except psycopg.Error:
+                raise CommandError("Versioned fleet capability unavailable.") from None
+            if capability not in {("legacy",), ("versioned",)}:
+                raise CommandError("Versioned fleet capability unavailable.")
+            versioned_scope = None
+            if capability == ("versioned",):
+                try:
+                    versioned_scope = connections.enter_context(
+                        scope_publishers(options["expected_target_id"]),
+                    )
+                except (GoEscrowConflict, DatabaseError, psycopg.Error):
+                    raise CommandError("Versioned fleet publisher identity unavailable.") from None
             if options["check"]:
                 self.stdout.write("Fleet target identity, roles and database guards verified.")
                 return
@@ -233,6 +260,34 @@ class Command(BaseCommand):
                 sync_studio_verifier(target, options["expected_target_id"])
             except (DatabaseError, psycopg.Error):
                 self.stderr.write("Studio verifier sync unavailable. Existing trust will expire.")
+            if versioned_scope is not None:
+                from apps.billing.paid_activation_configuration import (
+                    atomic_paid_configuration_installed,
+                )
+                from apps.billing.versioned_lifecycle import activate_verified_pending
+                from apps.controlplane.go_versioned_project_commission import (
+                    _prepare_versioned_workspace_configuration_locked,
+                )
+
+                with connection.cursor() as cursor:
+                    atomic_configured = atomic_paid_configuration_installed(cursor)
+                if atomic_configured:
+                    manifest,_,_=versioned_scope
+
+                    def prepare_paid(workspace_id,target_id,expected_manifest):
+                        if target_id!=options["expected_target_id"] or expected_manifest!=manifest:
+                            raise GoEscrowConflict("Paid activation target or manifest changed.")
+                        _prepare_versioned_workspace_configuration_locked(
+                            target,workspace_id=workspace_id,expected_target_id=target_id,
+                            delivery_key=delivery,inbound_key=inbound,**roles,
+                        )
+
+                    activated,blocked=activate_verified_pending(
+                        options["expected_target_id"],manifest,prepare_delivery=prepare_paid,
+                    )
+                    self.stdout.write(
+                        f"Verified paid activation: {activated} completed, {blocked} pending."
+                    )
             for workspace in active_workspace_ids():
                 try:
                     refresh_usage(target, workspace, options["expected_target_id"])
@@ -249,7 +304,18 @@ class Command(BaseCommand):
                         polling_publisher=polling_publisher,
                         **roles,
                     )
-                    if publisher is not None and state in {"activated", "refreshed"}:
+                    if versioned_scope is not None and has_versioned_workspace_history(
+                        target, workspace,
+                    ):
+                        # commission_workspace's owner transaction is already
+                        # committed; restricted publication must not hold its locks.
+                        ready = refresh_versioned_workspace(
+                            target, workspace, options["expected_target_id"], delivery,
+                            versioned_scope,
+                        )
+                        state = ("refreshed" if ready and state == "draining"
+                                 else state if ready else "draining")
+                    elif publisher is not None and state in {"activated", "refreshed"}:
                         publish_workspace_replay(target, publisher, workspace, delivery)
                     counts[state] += 1
                 except (GoEscrowConflict, AdmissionFreezeConflict, ProjectSyncConflict) as exc:

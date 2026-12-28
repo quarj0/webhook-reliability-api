@@ -12,7 +12,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.billing.go_escrow_balances import escrow_requires_refund_review, request_refund_seal
-from apps.billing.renewal import clear_renewal
+from apps.billing.renewal import (
+    checkout_integration_identity,
+    clear_renewal,
+    payment_intent_integration_matches,
+)
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import (
     BillingRecord,
@@ -42,7 +46,17 @@ def _as_minor(value):
 def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, currency):
     """Fetch provider-confirmed refund state; record once, adjust only unused full grants."""
     from apps.alerts.credits import PLAN_CODE, freeze_refunded_pack
-    from apps.billing.purchase_terms import record_plan
+    from apps.billing.commercial_offers import commercial_charge_anchor, is_commercial_reference
+    from apps.billing.custom_checkout import (
+        anchor as custom_charge_anchor,
+    )
+    from apps.billing.custom_checkout import reconcile_custom_refund, revoke_custom_period
+    from apps.billing.event_plan_authority import (
+        event_plan_anchor,
+        reconcile_event_plan_refund,
+        revoke_event_plan_purchase,
+    )
+    from apps.billing.purchase_terms import EVENT_PLAN_INTENT_PREFIX, record_plan
     from apps.billing.views import _paystack, _plan_catalog
 
     charge = BillingRecord.objects.filter(
@@ -51,6 +65,17 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     if charge is None:
         # Another application's Paystack payment must not touch Hookstride data.
         return "unknown"
+    if is_commercial_reference(reference) and commercial_charge_anchor(charge) is None:
+        # A provider/account change requires explicit reconciliation, rather
+        # than attributing a new-catalog refund to a different integration.
+        return "mismatch"
+    if charge.plan_code == "custom" and custom_charge_anchor(charge) is None:
+        return "mismatch"
+    if reference.startswith(EVENT_PLAN_INTENT_PREFIX) and event_plan_anchor(charge) is None:
+        return "mismatch"
+    identity = checkout_integration_identity()
+    if not payment_intent_integration_matches(reference, charge.pk, identity):
+        return "mismatch"
     amount_minor = _as_minor(amount_minor)
     if amount_minor is None or not isinstance(currency, str):
         return "invalid"
@@ -95,6 +120,14 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             return "mismatch"
         with transaction.atomic():
             record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
+            if not payment_intent_integration_matches(reference, record.pk, identity):
+                return "mismatch"
+            if is_commercial_reference(reference) and commercial_charge_anchor(record) is None:
+                return "mismatch"
+            if record.plan_code == "custom" and custom_charge_anchor(record) is None:
+                return "mismatch"
+            if reference.startswith(EVENT_PLAN_INTENT_PREFIX) and event_plan_anchor(record) is None:
+                return "mismatch"
             workspace_id = record.subscription.project.account_id
             lock_workspace(workspace_id)
             processed = False
@@ -124,8 +157,12 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 refund.save(
                     update_fields=["status", "requires_review", "reconciled", "updated_at"]
                 )
-            if processed and record.plan_code == PLAN_CODE:
+            if processed and reference.startswith(EVENT_PLAN_INTENT_PREFIX):
+                revoke_event_plan_purchase(record)
+            elif processed and record.plan_code == PLAN_CODE:
                 freeze_refunded_pack(record)
+            elif processed and record.plan_code == "custom":
+                revoke_custom_period(record)
             elif processed and record.status == BillingRecord.Status.SUCCEEDED:
                 request_refund_seal(workspace_id, record.occurred_at, timezone.now())
             if record.status in (
@@ -155,6 +192,14 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     with transaction.atomic():
         # Match payment settlement: charge, workspace, then subscription.
         record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
+        if not payment_intent_integration_matches(reference, record.pk, identity):
+            return "mismatch"
+        if is_commercial_reference(reference) and commercial_charge_anchor(record) is None:
+            return "mismatch"
+        if record.plan_code == "custom" and custom_charge_anchor(record) is None:
+            return "mismatch"
+        if reference.startswith(EVENT_PLAN_INTENT_PREFIX) and event_plan_anchor(record) is None:
+            return "mismatch"
         workspace_id = record.subscription.project.account_id
         lock_workspace(workspace_id)
         subscription = ProjectSubscription.objects.select_for_update().get(
@@ -196,6 +241,16 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         if refund.reconciled:
             return "already"
 
+        if reference.startswith(EVENT_PLAN_INTENT_PREFIX):
+            full = amount_minor == record.amount_minor and not BillingRefund.objects.filter(
+                billing_record=record, status=BillingRefund.Status.PROCESSED,
+            ).exclude(pk=refund.pk).exists()
+            return reconcile_event_plan_refund(record, refund, full=full)
+        if record.plan_code == "custom":
+            full = amount_minor == record.amount_minor and not BillingRefund.objects.filter(
+                billing_record=record, status=BillingRefund.Status.PROCESSED,
+            ).exclude(pk=refund.pk).exists()
+            return reconcile_custom_refund(record, refund, full=full)
         if record.plan_code == PLAN_CODE:
             adjusted, spent = freeze_refunded_pack(record)
             full = amount_minor == record.amount_minor and not BillingRefund.objects.filter(

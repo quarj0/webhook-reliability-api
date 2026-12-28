@@ -30,6 +30,7 @@ type inboundSource struct {
 	snapshot         []byte
 	activation       string // database ownership fence; never accepted from a request
 	commitProof      []byte
+	billingRouteMode string // trusted classifier result; never decoded from a request
 }
 
 var routePattern = regexp.MustCompile(`^([a-zA-Z0-9._:-]+\*?|\*)$`)

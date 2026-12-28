@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from django.core.exceptions import ValidationError
+from django.db import DatabaseError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -71,10 +72,43 @@ def runtime_replay_receipt(project, plan_code=None):
         or not project.django_admission_epoch
     ):
         return None
-    return ProjectReplayRuntime.objects.filter(
+    receipt=ProjectReplayRuntime.objects.filter(
         project=project, handoff_epoch=project.django_admission_epoch,
         plan=plan_code, verified_until__gt=timezone.now(),
     ).first()
+    if receipt is None:
+        return None
+    if receipt.versioned_target_id is None:
+        # Legacy receipts are not sufficient for an activated versioned
+        # workspace, even if the same commercial plan name is unchanged.
+        from apps.billing.models import (
+            CustomWorkspacePeriod,
+            EventPlanFreePeriod,
+            EventPlanPurchase,
+        )
+
+        if (CustomWorkspacePeriod.objects.filter(
+                workspace_id=project.account_id,starts_at__isnull=False,
+            ).exists()
+            or EventPlanPurchase.objects.filter(
+                workspace_id=project.account_id,activated_at__isnull=False,
+            ).exists()
+            or EventPlanFreePeriod.objects.filter(workspace_id=project.account_id).exists()
+        ):
+            return None
+        return receipt
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SELECT hookstride_data.versioned_replay_readback(%s,%s,%s,%s,%s,%s,%s)",
+                           (project.pk,project.account_id,receipt.versioned_target_id,
+                            receipt.handoff_epoch,receipt.versioned_generation,
+                            receipt.versioned_manifest_digest,plan_code))
+            expiry=cursor.fetchone()[0]
+            if expiry is None or expiry<=timezone.now():
+                return None
+    except DatabaseError:
+        return None
+    return receipt
 
 
 def replay_policy_identity(endpoint):
@@ -109,3 +143,4 @@ def replay_epochs(destinations, *, available):
         .exclude(auto_replay_epoch=None)
         .values_list("id", "auto_replay_epoch")
     )
+

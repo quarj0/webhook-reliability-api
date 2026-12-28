@@ -37,6 +37,12 @@ def preflight(monkeypatch):
         target = target_driver.connect.return_value.__enter__.return_value
         cursor = target.cursor.return_value.__enter__.return_value
         cursor.fetchone.return_value = (True,)
+
+        def execute(query, *_args, **_kwargs):
+            if "THEN 'legacy' ELSE 'versioned'" in query:
+                cursor.fetchone.return_value = ("legacy",)
+
+        cursor.execute.side_effect = execute
         yield identity, guards, commission, account, cursor
 
 
