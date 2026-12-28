@@ -30,7 +30,7 @@ const fixture = createServer(async (req, res) => {
   };
   if (url.pathname === '/control/v2/projects/') {
     return url.searchParams.get('environment') === 'production'
-      ? send(200, [{id:project,account_id:account,name:'Fixture',slug:'fixture',role,environment:'production',is_active:true}])
+      ? send(200, [{id:project,account_id:account,name:'Fixture',slug:'fixture',role,environment:'production',is_active:true}],{'X-Hookstride-Project-Environment':'v1:production'})
       : send(400, {environment:['Invalid']});
   }
   if (req.method === 'OPTIONS') return send(200, {}, { Allow:'GET, POST, DELETE, OPTIONS' });

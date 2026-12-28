@@ -29,8 +29,9 @@ export async function billingFixture(request, response) {
   if (request.method === "GET") switch (request.url) {
     case "/control/v2/me/": return send(200, {user:{id:12, email:"fixture@example.invalid", first_name:"Fixture", last_name:"Owner"},
       memberships:[{account_id:account, account_name:"Billing BFF fixture", role:"owner"}]});
-    case "/control/v2/projects/?environment=hookstride_invalid_environment": return send(400, {environment:["Invalid environment"]});
-    case "/control/v2/projects/?environment=production": return send(200, [{
+    case "/control/v2/projects/?environment=production":
+      response.setHeader("X-Hookstride-Project-Environment", "v1:production");
+      return send(200, [{
       id, account_id:account, name:"Billing BFF fixture project", slug:"billing-bff", role:"owner",
       is_active:true, environment:"production",
     }]);

@@ -19,9 +19,9 @@ const fixture=createServer((req,res)=>{
   assert.equal(req.method,'GET');
   assert.equal(req.headers.authorization,'Bearer '+token);
   const url=new URL(req.url,'http://127.0.0.1');
-  const send=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(data));};
+  const send=(status,data,headers={})=>{res.writeHead(status,{'Content-Type':'application/json',...headers});res.end(JSON.stringify(data));};
   if(url.pathname==='/control/v2/projects/') return url.searchParams.get('environment')==='production'
-    ?send(200,[{id:project,account_id:account,name:'Fixture',slug:'fixture',role:'viewer',environment:'production',is_active:true}])
+    ?send(200,[{id:project,account_id:account,name:'Fixture',slug:'fixture',role:'viewer',environment:'production',is_active:true}],{'X-Hookstride-Project-Environment':'v1:production'})
     :send(400,{environment:['Invalid']});
   const heldEvent={...event,status:creditStatus,polling:undefined,credit_hold_expires_at:expires,last_http_status:200,last_receiver_response_ms:47,
     payload:{private:'must-not-show-held-body'},extra_context:'must-not-show-extra-field'};
