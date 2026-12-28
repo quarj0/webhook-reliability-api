@@ -18,11 +18,23 @@ BEGIN
         JOIN public.webhooks_account account ON account.id=source.account_id AND account.is_active
         JOIN hookstride_data.versioned_billing_connection_pin pin ON pin.singleton
           AND pin.target_id=NEW.versioned_billing_target_id AND pin.commissioning_until>clock_timestamp()
-        CROSS JOIN LATERAL hookstride_data.current_paid_configuration_scope(
-          b.workspace_id,pin.target_id,pin.runtime_manifest_digest) paid
         WHERE b.project_id=NEW.id AND source.is_active AND source.environment='production'
           AND source.django_admission_epoch=NEW.delivery_authority_handoff_epoch
-          AND paid.activation_xid=pg_current_xact_id())
+          AND (EXISTS(SELECT FROM hookstride_data.current_paid_configuration_scope(
+                 b.workspace_id,pin.target_id,pin.runtime_manifest_digest) paid
+               WHERE paid.activation_xid=pg_current_xact_id())
+            OR EXISTS(SELECT FROM public.billing_eventplanpurchase paid
+               JOIN hookstride_data.event_plan_meter_lots lot
+                 ON lot.purchase_id=paid.id AND lot.workspace_id=paid.workspace_id
+               WHERE paid.workspace_id=b.workspace_id
+                 AND paid.versioned_activation_xid=pg_current_xact_id()
+                 AND paid.activated_at IS NOT NULL AND paid.revoked_at IS NULL
+                 AND paid.activation_review_at IS NULL AND paid.seal_requested_at IS NULL
+                 AND lot.target_id=pin.target_id AND lot.runtime_manifest_digest=pin.runtime_manifest_digest
+                 AND lot.policy='payload-64kib-v1' AND lot.activation_digest=paid.activation_digest
+                 AND lot.activated_at=paid.activated_at AND lot.published_at IS NULL
+                 AND lot.authority_until IS NULL AND lot.sealed_at IS NULL AND lot.consumed=0
+                 AND hookstride_data.event_plan_meter_source_matches(lot))))
    THEN RETURN NEW; END IF;
    RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned lineage configuration unavailable';
  END IF;
