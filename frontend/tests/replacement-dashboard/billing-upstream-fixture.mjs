@@ -10,6 +10,10 @@ const scenarios = new Map([
   ["whrctl_billing_team_custom_fixture_only", "custom"],
   ["whrctl_billing_team_legacy_eligible_fixture_only", "legacy-eligible"],
   ["whrctl_billing_team_legacy_active_fixture_only", "legacy-active"],
+  ["whrctl_billing_team_active_flex_fixture_only", "active-flex"],
+  ["whrctl_billing_team_free_lower_fixture_only", "free-lower"],
+  ["whrctl_billing_team_missing_free_fixture_only", "missing-free"],
+  ["whrctl_billing_team_invalid_free_fixture_only", "invalid-free"],
 ]);
 const stopped = new Set();
 const paidEnd = "2027-01-27T18:56:23Z";
@@ -21,10 +25,11 @@ export async function billingFixture(request, response) {
   const usdOnly = auth === "Bearer whrctl_billing_usd_owner_fixture_only" ||
     Boolean(scenario && !scenario.startsWith("legacy-"));
   if (!scenario && !usdOnly && auth !== "Bearer whrctl_billing_owner_fixture_only") return false;
-  const paidTeam = Boolean(scenario && !["legacy-eligible","reconciliation"].includes(scenario));
-  const plan = scenario === "custom" ? "custom" : paidTeam ? "team" : "free";
+  const paidTeam = Boolean(scenario && !["legacy-eligible","reconciliation","active-flex","free-lower","missing-free","invalid-free"].includes(scenario));
+  const activeFlex = scenario === "active-flex";
+  const plan = scenario === "custom" ? "custom" : paidTeam ? "team" : activeFlex ? "flex" : "free";
   const renewalConfigured = ["downgrade","disable","flex","pending"].includes(scenario) && !stopped.has(scenario);
-  const state = scenario === "custom" ? "contract_managed" : scenario === "flex" ? "retain_flex" :
+  const state = scenario === "custom" ? "contract_managed" : (scenario === "flex" || activeFlex) ? "retain_flex" :
     scenario === "pending" ? "payment_pending" : scenario === "reconciliation" ? "reconciliation_pending" :
     !paidTeam ? "current_free" : renewalConfigured ? "available" : "nonrenewing";
   const downgrade = {
@@ -41,9 +46,10 @@ export async function billingFixture(request, response) {
   const id = "11111111-1111-1111-1111-111111111111";
   const root = "/control/v2/projects/" + id + "/";
   const usage = {
-    allowance_type:"monthly", allowance_window:paidTeam ? "prepaid_period" : "calendar_month", effective_plan:paidTeam ? "team" : "free",
-    event_quota:paidTeam ? 250000 : 50000, events_remaining:paidTeam ? 249999 : 50000,
-    workspace_monthly_events:paidTeam ? 1 : 0, flex_credits_remaining:scenario === "flex" ? 120 : null,
+    allowance_type:activeFlex ? "credits" : "monthly", allowance_window:paidTeam ? "prepaid_period" : activeFlex ? "credits" : "calendar_month", effective_plan:paidTeam ? "team" : activeFlex ? "flex" : "free",
+    event_quota:paidTeam ? 250000 : activeFlex ? null : ["free-lower","missing-free","invalid-free"].includes(scenario) ? 1234 : 50000,
+    events_remaining:paidTeam ? 249999 : activeFlex ? null : ["free-lower","missing-free","invalid-free"].includes(scenario) ? 1234 : 50000,
+    workspace_monthly_events:paidTeam ? 1 : 0, flex_credits_remaining:scenario === "flex" || activeFlex ? 120 : null,
     workspace_events_accepted:paidTeam ? 1 : 0, workspace_go_events_reconciled:0, workspace_go_events_reserved:1000,
   };
   function send(status, value) {
@@ -109,11 +115,13 @@ export async function billingFixture(request, response) {
     case root + "billing/": return send(200, {
       plan_limits:{free:{retention_days:7,polling_groups:1},flex:{retention_days:30,polling_groups:3},team:{retention_days:90,polling_groups:10}},
       plan_feature_catalog:{flex:{polling_streams:true}},
-      plan_quote_verification:true, flex_max_bundles_per_checkout:4, free_monthly_event_quota:50000, workspace_allowance:usage,
+      plan_quote_verification:true, flex_max_bundles_per_checkout:4,
+      ...(scenario==="missing-free" ? {} : {free_monthly_event_quota:scenario==="invalid-free" ? 0 : 50000}),
+      workspace_allowance:usage,
       ...(scenario ? {commercial_plan:plan,workspace_team_change:teamChange,workspace_downgrade:downgrade} : {}),
-      subscription:{plan_code:paidTeam ? "team" : "free", provider:"direct", status:"active",
+      subscription:{plan_code:paidTeam ? "team" : activeFlex ? "flex" : "free", provider:"direct", status:"active",
         current_period_end:paidTeam ? paidEnd : null,
-        flex_credits:scenario === "flex" ? 120 : 0, auto_renew:renewalConfigured,
+        flex_credits:scenario === "flex" || activeFlex ? 120 : 0, auto_renew:renewalConfigured,
         auto_renew_available:scenario ? scenario.startsWith("legacy-") : true,
         renewal_pending:scenario==="pending"},
       plans:{flex:{amount_major:59, currency:"GHS", description:"Backend-priced Flex", billing_kind:"credits",

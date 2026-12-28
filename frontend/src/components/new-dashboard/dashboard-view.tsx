@@ -4,7 +4,8 @@
 
 import { OverviewAnalytics } from "../dashboard-analytics/advanced-analytics-page";
 import { useRef } from "react";
-import { CheckCircle2, FolderKanban, LogOut, Plus, X } from "lucide-react";
+import { FolderKanban, LogOut, Plus } from "lucide-react";
+import { DashboardToast } from "../dashboard-toast";
 import { DashboardHeader } from "../dashboard-preintegration/dashboard-header";
 import { INITIAL_USER_ACCOUNT } from "./dashboard-preview-data";
 
@@ -410,23 +411,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
           setActiveNav={setActiveNav} authenticated={authenticated} />
 
         {/* Toast Notification */}
-        {toast && (
-          <div className="hs-dashboard-toast fixed bottom-5 right-5 z-50 max-w-sm bg-[#141417] border border-zinc-700/90 shadow-2xl rounded-xl p-3.5 flex items-start gap-3">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-            <div className="text-xs">
-              <p className="font-semibold text-zinc-100">{toast.title}</p>
-              <p className="text-zinc-400 mt-0.5 leading-relaxed">
-                {toast.message}
-              </p>
-            </div>
-            <button
-              onClick={() => setToast(null)}
-              className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+        <DashboardToast toast={toast} onDismiss={() => setToast(null)} />
 
         {/* =================================================================== */}
         {/* MAIN VIEWPORT                                                       */}
