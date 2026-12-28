@@ -53,6 +53,26 @@ def volume(record):
     return mounts[0]["Name"]
 
 
+def control_network(db, go, sync):
+    # Coolify may attach a proxy network to all three services as well.
+    services = (db, go, sync)
+    common = set.intersection(*(set(r["NetworkSettings"]["Networks"]) for r in services))
+    candidates = []
+    for name in sorted(common):
+        network = json.loads(run("docker", "network", "inspect", name))[0]
+        if not network["Internal"] or network["Driver"] != "bridge":
+            continue
+        if not all(r["Id"] in network["Containers"] for r in services):
+            continue
+        label = (network.get("Labels") or {}).get("com.docker.compose.network", "")
+        if not label or label == "control-db" or label.endswith(("-control-db", "_control-db")):
+            candidates.append(name)
+    require(len(candidates) == 1,
+            "Expected one private control-db bridge shared by Postgres, go-api and config-sync. "
+            f"Found {len(candidates)} matching bridges among {len(common)} shared networks.")
+    return candidates[0]
+
+
 def install(args):
     db = inspect(args.postgres, "postgres")
     go = inspect(args.go, "go-api")
@@ -70,9 +90,7 @@ def install(args):
     network = json.loads(run("docker", "network", "inspect", BRIDGE))[0]
     require(network["Internal"] and set(network["Containers"]) == {db["Id"], api["Id"]},
             "Expected a private polling network shared only by Django and staging Postgres.")
-    common = set.intersection(*(set(r["NetworkSettings"]["Networks"]) for r in (db, go, sync)))
-    require(len(common) == 1, "Expected a single shared control network.")
-    control_net = common.pop()
+    control_net = control_network(db, go, sync)
     volumes = {k: volume(v) for k, v in [
         ("runtime", go), ("control", api), ("publisher", sync),
     ]}
