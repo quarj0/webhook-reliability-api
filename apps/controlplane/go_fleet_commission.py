@@ -299,15 +299,20 @@ def commission_workspace(
         rows = cursor.fetchall()
         owned = [row for row in rows if row[1]]
         if owned:
-            if (len(owned) != len(scope) or len({row[2] for row in owned}) != 1
+            owned_ids = [row[0] for row in owned]
+            expanding = set(owned_ids) < set(scope)
+            if (not set(owned_ids) <= set(scope) or (refresh_only and expanding)
+                    or len({row[2] for row in owned}) != 1
                     or not owned[0][2]):
                 raise GoEscrowConflict("Existing Go ownership requires explicit reconciliation.")
             epoch = owned[0][2]
             _require_owned_workspace_scope(
-                cursor, workspace_id, scope, epoch, worker_login, publisher_login,
+                cursor, workspace_id, owned_ids, epoch, worker_login, publisher_login,
             )
-            with transaction.atomic(durable=True):
-                _require_frozen_django_scope(workspace_id, scope, epoch)
+            # Expansion locks the full Django scope and checks pristine additions separately.
+            if not expanding:
+                with transaction.atomic(durable=True):
+                    _require_frozen_django_scope(workspace_id, scope, epoch)
     if owned:
         now = timezone.now().astimezone(UTC)
         allocation = WorkspaceGoAllocation.objects.filter(
@@ -607,7 +612,8 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
         _require_guards(cursor, worker_login)
         if not initial:
             _require_owned_workspace_scope(
-                cursor, workspace_id, scope, epoch, worker_login, publisher_login,
+                cursor, workspace_id, [pk for pk in scope if pk not in additions],
+                epoch, worker_login, publisher_login,
             )
         with transaction.atomic(durable=True):
             _require_frozen_django_scope(workspace_id, scope, epoch)
