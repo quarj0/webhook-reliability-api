@@ -1,6 +1,7 @@
 """Actual disposable source and target project commissioning, no live writes."""
 
 import base64
+import hashlib
 import os
 import subprocess
 from datetime import UTC, timedelta
@@ -857,7 +858,11 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
         base_login="versioned_inbound_base_fixture"
         scope_login="versioned_inbound_scope_fixture"
         inbound_login="event_plan_inbound_fixture"
-        roles=(worker,legacy,publisher,router_login,outbound_login,base_login,scope_login,inbound_login)
+        poll_runtime="versioned_polling_runtime_fixture"
+        poll_publisher="versioned_polling_publisher_fixture"
+        poll_control="versioned_polling_control_fixture"
+        roles=(worker,legacy,publisher,router_login,outbound_login,base_login,scope_login,
+               inbound_login,poll_runtime,poll_publisher,poll_control)
         with connection.cursor() as cursor:
             for filename in (
                 "paid_pending_publisher_draft.sql","delivery_claim_authority_draft.sql",
@@ -869,12 +874,20 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 "event_plan_inbound_acceptance.sql","event_plan_inbound_holds.sql",
                 "versioned_billing_router.sql","versioned_billing_role_heartbeat.sql",
                 "versioned_billing_connection_identity.sql","versioned_delivery_project_commission.sql",
+                "versioned_polling_publication.sql","versioned_polling_group_scope.sql",
                 "versioned_inbound_scope_publisher.sql",
                 "versioned_billing_operational_readiness.sql","versioned_billing_operational_status.sql",
                 "versioned_paid_activation_configuration.sql",
                 "versioned_paid_configuration_witness.sql","versioned_paid_inbound_projection.sql",
+                "versioned_paid_polling_projection.sql",
             ):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
+            cursor.execute(
+                "ALTER TABLE hookstride_data.destinations "
+                "DROP CONSTRAINT go_destination_http_transport_only, "
+                "ADD CONSTRAINT go_destination_transport_valid "
+                "CHECK(transport IN('http','polling'))"
+            )
             for login in roles:
                 cursor.execute(
                     f"CREATE ROLE {login} LOGIN NOINHERIT PASSWORD 'synthetic-new-project'",
@@ -896,7 +909,8 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                    FROM pg_database d CROSS JOIN pg_control_system() c
                    WHERE d.datname=current_database()""",(base_login,self.target,"b"*64),
             )
-            for login in (base_login,router_login,outbound_login,scope_login,inbound_login):
+            for login in (base_login,router_login,outbound_login,scope_login,inbound_login,
+                          poll_runtime,poll_publisher,poll_control):
                 cursor.execute(
                     "GRANT EXECUTE ON FUNCTION hookstride_data."
                     f"versioned_billing_connection_identity() TO {login}",
@@ -936,12 +950,31 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                     "event_plan_accept_inbound(uuid,uuid,uuid,bytea,text,text,text,text[])",
                     "versioned_billing_role_heartbeat(text,uuid,text)",
                 )),
+                (poll_runtime,(
+                    "polling_lease_runtime_ready(uuid)",
+                    "poll_runtime_lease_batch(bytea,uuid,uuid,uuid,integer,integer)",
+                    "poll_runtime_lease_ack(bytea,uuid,uuid,uuid,uuid,bigint)",
+                )),
+                (poll_publisher,("publish_versioned_polling_projection(uuid,text,uuid,bigint)",)),
+                (poll_control,(
+                    "polling_control_ready(uuid)",
+                    "polling_project_capability(uuid,uuid,uuid,uuid)",
+                    "polling_control_inventory(uuid,uuid)",
+                    "polling_control_create_group(uuid,uuid,text,integer)",
+                    "polling_control_delete_group(uuid,uuid,uuid,text)",
+                    "polling_control_list_credentials(uuid,uuid,uuid,uuid,integer)",
+                    "polling_control_issue(uuid,uuid,uuid,bytea,text,boolean,boolean,timestamptz)",
+                    "polling_control_rotate(uuid,uuid,uuid,uuid,bytea,text,timestamptz)",
+                    "polling_control_revoke(uuid,uuid,uuid,uuid)",
+                )),
             ):
                 for signature in signatures:
                     cursor.execute(
                         f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} TO {login}",
                     )
-            for kind,login in (("inbound_scope",scope_login),("inbound",inbound_login)):
+            for kind,login in (("inbound_scope",scope_login),("inbound",inbound_login),
+                               ("polling_runtime",poll_runtime),("polling_publisher",poll_publisher),
+                               ("polling_control",poll_control)):
                 cursor.execute(
                     """INSERT INTO hookstride_data.versioned_billing_role_commission
                        VALUES(%s,%s::regrole::oid,%s,%s,clock_timestamp()+interval '1 hour')""",
@@ -1078,6 +1111,10 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                         activate_paid_event_plan(**args,prepare_delivery=prepare)
                     original_free_intact()
                     unsupported.delete()
+                polling_endpoint=Endpoint.objects.create(
+                    project=project,name="Atomic paid polling",url="",transport="polling",
+                    auto_replay_epoch=None,auto_replay_preference=False,
+                )
                 with override_settings(
                     WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(b"b"*32).decode(),
                     WEBHOOK_INGRESS_ENABLED=True,
@@ -1122,6 +1159,33 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                             "versioned_billing_role_heartbeat('outbound',%s,%s)",
                             (self.target,"b"*64),
                         )
+                    # Inbound is now physically ready, but polling still
+                    # requires its independent actual runtime and publisher.
+                    with patch(gate,return_value=True),self.assertRaises(DatabaseError):
+                        activate_paid_event_plan(**args,prepare_delivery=prepare)
+                    original_free_intact()
+                    with connect(tls(poll_publisher),autocommit=True) as poll_scope:
+                        poll_scope.execute(
+                            "SELECT * FROM hookstride_data.versioned_billing_connection_identity()",
+                        )
+                    poll_heartbeat=subprocess.run(
+                        [os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"],
+                         "-test.run","^TestActualVersionedPollingPublication$","-test.v"],
+                        timeout=30,check=False,capture_output=True,text=True,
+                        env={
+                            "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                            "HOOKSTRIDE_VERSIONED_POLLING_DSN":tls(poll_runtime),
+                            "HOOKSTRIDE_VERSIONED_POLLING_TARGET":str(self.target),
+                            "HOOKSTRIDE_VERSIONED_POLLING_MODE":"heartbeat",
+                        },
+                    )
+                    self.assertEqual(poll_heartbeat.returncode,0,poll_heartbeat.stdout[-3000:])
+                    self.assertIn("--- PASS: TestActualVersionedPollingPublication",
+                                  poll_heartbeat.stdout)
+                    with connect(tls(poll_control),autocommit=True) as control:
+                        self.assertEqual(control.execute(
+                            "SELECT hookstride_data.polling_control_ready(%s)",(self.target,),
+                        ).fetchone(),(True,))
                     with patch(gate,return_value=True):
                         purchase=activate_paid_event_plan(**args,prepare_delivery=prepare)
             self.assertIsNotNone(purchase.activated_at)
@@ -1190,11 +1254,67 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             )
             self.assertEqual(inbound_result.returncode,0,inbound_result.stdout[-3000:])
             self.assertIn("--- PASS: TestVersionedInboundRestrictedHTTPS",inbound_result.stdout)
+            polling_intake=subprocess.run(
+                [os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"],
+                 "-test.run","^TestVersionedNewProjectCommissionHTTPS$","-test.v"],
+                timeout=30,check=False,capture_output=True,text=True,
+                env={
+                    "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                    "HOOKSTRIDE_NEW_PROJECT_ROUTER_DSN":tls(router_login),
+                    "HOOKSTRIDE_NEW_PROJECT_OUTBOUND_DSN":tls(outbound_login),
+                    "HOOKSTRIDE_NEW_PROJECT_TOKEN":raw,
+                    "HOOKSTRIDE_NEW_PROJECT_DESTINATION":str(polling_endpoint.pk),
+                    "HOOKSTRIDE_NEW_PROJECT_MODE":"funded-polling",
+                },
+            )
+            self.assertEqual(polling_intake.returncode,0,polling_intake.stdout[-3000:])
+            self.assertIn("--- PASS: TestVersionedNewProjectCommissionHTTPS",
+                          polling_intake.stdout)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT q.group_limit,c.id,i.event_id
+                       FROM hookstride_data.event_plan_polling_projection q
+                       JOIN hookstride_data.polling_consumers c ON c.project_id=q.project_id
+                       JOIN hookstride_data.polling_items i ON i.project_id=c.project_id
+                         AND i.destination_id=c.destination_id
+                       WHERE q.project_id=%s AND c.destination_id=%s AND c.name='default'""",
+                    (project.pk,polling_endpoint.pk),
+                )
+                capacity,consumer,event_id=cursor.fetchone()
+                self.assertEqual(capacity,10)
+            with connect(tls(poll_control),autocommit=True) as ctl:
+                self.assertEqual(ctl.execute(
+                    "SELECT hookstride_data.polling_project_capability(%s,%s,%s,%s)",
+                    (self.target,workspace,project.pk,project.django_admission_epoch),
+                ).fetchone(),(10,))
+                ctl.execute(
+                    "SELECT hookstride_data.polling_control_issue(%s,%s,%s,%s,%s,true,true,"
+                    "clock_timestamp()+interval '1 hour')",
+                    (project.pk,polling_endpoint.pk,consumer,
+                     hashlib.sha256(("whpc_"+"a"*64).encode()).digest(),"whpc_aaaaaaaa...aaaa"),
+                )
+            poll_result=subprocess.run(
+                [os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"],
+                 "-test.run","^TestActualVersionedPollingPublication$","-test.v"],
+                timeout=30,check=False,capture_output=True,text=True,
+                env={
+                    "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                    "HOOKSTRIDE_VERSIONED_POLLING_DSN":tls(poll_runtime),
+                    "HOOKSTRIDE_VERSIONED_POLLING_TARGET":str(self.target),
+                    "HOOKSTRIDE_VERSIONED_POLLING_MODE":"atomic",
+                    "HOOKSTRIDE_VERSIONED_POLLING_PROJECT":str(project.pk),
+                    "HOOKSTRIDE_VERSIONED_POLLING_DESTINATION":str(polling_endpoint.pk),
+                    "HOOKSTRIDE_VERSIONED_POLLING_CONSUMER":str(consumer),
+                    "HOOKSTRIDE_VERSIONED_POLLING_EVENT":str(event_id),
+                },
+            )
+            self.assertEqual(poll_result.returncode,0,poll_result.stdout[-3000:])
+            self.assertIn("--- PASS: TestActualVersionedPollingPublication",poll_result.stdout)
             with connection.cursor() as cursor:
                 cursor.execute("SELECT count(*),sum(units) FROM hookstride_data."
                                "event_plan_meter_receipts "
                                "WHERE workspace_id=%s",(workspace,))
-                self.assertEqual(cursor.fetchone(),(3,4))
+                self.assertEqual(cursor.fetchone(),(4,5))
         finally:
             with connection.cursor() as cursor:
                 for login in roles:

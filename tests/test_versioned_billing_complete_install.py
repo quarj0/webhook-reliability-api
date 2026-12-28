@@ -71,6 +71,7 @@ SQL_ORDER = (
     "versioned_paid_activation_configuration.sql",
     "versioned_paid_configuration_witness.sql",
     "versioned_paid_inbound_projection.sql",
+    "versioned_paid_polling_projection.sql",
 )
 EXPLICIT_TRANSACTIONS = frozenset(
     path for path in SQL_ORDER if path.startswith("experimental/")
@@ -195,7 +196,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 "custom_scope_publisher_runtime", "event_plan_meter_lots", "custom_period_grants",
                 "versioned_hold_expiry_notice", "event_plan_hold_runtime",
                 "versioned_mtls_inbound_binding", "versioned_paid_configuration_witness",
-                "versioned_paid_configuration_receipts",
+                "versioned_paid_configuration_receipts", "versioned_paid_owner_projection_witness",
             ):
                 cursor.execute(f"SELECT count(*) FROM hookstride_data.{relation}")
                 self.assertEqual(cursor.fetchone(), (0,), relation)

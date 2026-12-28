@@ -64,7 +64,11 @@ func TestVersionedNewProjectCommissionHTTPS(t *testing.T) {
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Idempotency-Key", "fixture-new-project")
+		key := "fixture-new-project"
+		if os.Getenv("HOOKSTRIDE_NEW_PROJECT_MODE") == "funded-polling" {
+			key = "fixture-new-project-polling"
+		}
+		req.Header.Set("Idempotency-Key", key)
 		response, err := client.Do(req)
 		if err != nil {
 			t.Fatal("fixture route failed")
