@@ -24,10 +24,10 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 
-from apps.billing.enterprise_contracts import active_enterprise_contract
 from apps.billing.ingress_capacity import require_ingress_slot
+from apps.billing.models import PortalDomainTerm
 from apps.billing.plan_policy import CUSTOMER_PORTAL_PLANS
-from apps.billing.workspace_entitlements import effective_resource_plan, lock_workspace
+from apps.billing.workspace_entitlements import commercial_plan, lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
@@ -48,7 +48,7 @@ LABEL = "_hookstride-portal."
 
 
 def plan(workspace):
-    return "custom" if active_enterprise_contract(workspace) else effective_resource_plan(workspace)
+    return commercial_plan(workspace)
 
 
 def require_portal(workspace):
@@ -58,12 +58,21 @@ def require_portal(workspace):
     return tier
 
 
+def domain_access(workspace, tier):
+    now = timezone.now()
+    return tier in ("team", "custom") or (
+        tier == "flex" and PortalDomainTerm.objects.filter(
+            workspace_id=workspace, valid_from__lte=now, valid_until__gt=now, revoked_at=None,
+        ).exists()
+    )
+
+
 def branding(workspace, tier):
     brand = PortalBrand.objects.filter(workspace_id=workspace).first()
     data = {**DEFAULT, "hostname": "", "verified": False}
     if brand and tier in CUSTOMER_PORTAL_PLANS:
         data.update(name=brand.name, accent=brand.accent, logo=brand.logo)
-        if tier in ("team", "custom") and brand.hostname:
+        if brand.hostname and domain_access(workspace, tier):
             data.update(
                 hostname=brand.hostname,
                 proof="hookstride-portal=" + str(brand.challenge),
@@ -224,6 +233,7 @@ class PortalAdmin(ControlPlaneAuthenticatedView):
         return Response(
             {
                 "plan": tier,
+                "domain_access": domain_access(project.account_id, tier),
                 "brand": branding(project.account_id, tier),
                 "destinations": [
                     {
@@ -246,7 +256,7 @@ class PortalAdmin(ControlPlaneAuthenticatedView):
         form = BrandingInput(data=request.data)
         form.is_valid(raise_exception=True)
         data = form.validated_data
-        if tier not in CUSTOMER_PORTAL_PLANS or (data["hostname"] and tier == "flex"):
+        if data["hostname"] and not domain_access(project.account_id, tier):
             raise PermissionDenied("Your current plan does not include this branding option.")
         brand, _ = PortalBrand.objects.get_or_create(workspace_id=project.account_id)
         if brand.hostname != data["hostname"]:
@@ -263,7 +273,8 @@ class PortalAdmin(ControlPlaneAuthenticatedView):
             raise ValidationError("Invalid request.")
         if request.data == {"action": "verify"}:
             brand = get_object_or_404(PortalBrand, workspace_id=project.account_id)
-            if plan(project.account_id) not in ("team", "custom") or not brand.hostname:
+            tier = plan(project.account_id)
+            if not brand.hostname or not domain_access(project.account_id, tier):
                 raise PermissionDenied()
             if not verified(brand.hostname, brand.challenge):
                 raise ValidationError({"detail": "TXT proof not found. Check DNS and retry."})

@@ -61,6 +61,15 @@ from config.billing_catalog import catalog_defaults, preserves_staging_legacy_se
 logger = logging.getLogger(__name__)
 
 
+def usd_checkout_scope():
+    return preserves_staging_legacy_settlement(
+        allowed_hosts=settings.ALLOWED_HOSTS,
+        frontend_origin=settings.HOOKSTRIDE_FRONTEND_ORIGIN,
+        paystack_key=settings.PAYSTACK_SECRET_KEY,
+        override=bool(os.getenv("BILLING_PLANS_JSON", "").strip()),
+    )
+
+
 def _plan_catalog(*, legacy_defaults=False):
     try:
         override = os.getenv("BILLING_PLANS_JSON", "").strip()
@@ -237,6 +246,8 @@ def paystack_checkout(request, project_id):
         return HttpResponseForbidden("Enable MFA before changing billing.")
     project = _project_for_owner(request.user, project_id)
     plan_code = request.POST.get("plan_code", "")
+    if plan_code in ("flex", "team") and usd_checkout_scope():
+        return HttpResponseForbidden("Request a current USD quote from Billing.")
     plan = _plan_catalog().get(plan_code)
     if not plan:
         return HttpResponseForbidden("Plan not available.")

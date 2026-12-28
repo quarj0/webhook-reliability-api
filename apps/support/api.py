@@ -167,6 +167,17 @@ class SupportRateLimitUnavailable(PermissionDenied):
     default_detail = "Support is temporarily unavailable."
 
 
+def support_tier(project):
+    from apps.billing.plan_policy import SUPPORT_TIERS
+    from apps.billing.workspace_entitlements import commercial_plan
+
+    return SUPPORT_TIERS[commercial_plan(project.account_id) if project else "free"]
+
+
+def priority_support(project):
+    return support_tier(project) == "priority"
+
+
 def bucket(request, *, purpose, limit, window=3600):
     """Atomic shared-cache throttle; fail closed when cache is unavailable."""
     user = request.user
@@ -454,6 +465,8 @@ def _human_handoff(request, data):
                     user=user, account_id=account_id, project_id=project_id, conversation=conv,
                     attached_project_ids=conversation_project_scope(conv),
                     in_app=True, transcript_shared=False, email=email,
+                    priority=(SupportTicket.Priority.HIGH if priority_support(project)
+                              else SupportTicket.Priority.NORMAL),
                     category=categories[topic], subject="Human support requested",
                     description=_handoff_context(
                         project, data.get("event_id"), topic=topic, price_summary=price_summary,
@@ -641,8 +654,11 @@ class SupportChatView(APIView):
             return _human_handoff(request, data)
         # Public requests share a trusted backend egress IP behind a Worker.
         # The global ceiling stays finite; per-conversation caps limit individuals.
-        bucket(request, purpose="chat", limit=60 if request.user.is_authenticated else 120)
         project = resolve_project(request, data.get("project_id"))
+        from apps.billing.plan_policy import CHAT_HOURLY_LIMITS
+
+        limit = CHAT_HOURLY_LIMITS[support_tier(project)]
+        bucket(request, purpose="chat", limit=limit if request.user.is_authenticated else 120)
         token = data.get("conversation")
         if token:
             conv = get_conversation(request, token, project=project)
@@ -1131,7 +1147,8 @@ class SupportTicketView(APIView):
                     SupportTicket.Priority.URGENT
                     if data["category"] == SupportTicket.Category.SECURITY
                     else SupportTicket.Priority.HIGH
-                    if data["category"] in ("refund", "dispute", "account")
+                    if (data["category"] in ("refund", "dispute", "account")
+                        or priority_support(project))
                     else SupportTicket.Priority.NORMAL
                 ),
             )
@@ -1177,7 +1194,16 @@ class StaffTicketsView(APIView):
     def get(self, request):
         if not request.user.is_authenticated or not request.user.is_staff:
             raise PermissionDenied("Support staff only.")
-        tickets = SupportTicket.objects.select_related("project").all()
+        from django.db.models import Case, When
+
+        tickets = SupportTicket.objects.select_related("project").order_by(
+            Case(
+                When(priority=SupportTicket.Priority.URGENT, then=0),
+                When(priority=SupportTicket.Priority.HIGH, then=1),
+                default=2,
+            ),
+            "-created_at", "-pk",
+        )
         state = request.query_params.get("status", "")
         category = request.query_params.get("category", "")
         if state:

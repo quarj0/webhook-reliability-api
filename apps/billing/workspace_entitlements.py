@@ -194,6 +194,35 @@ def effective_resource_plan(account_id):
     return "free"
 
 
+def commercial_plan(account_id):
+    """Exact activated paid plan; written agreements remain distinct."""
+    from apps.billing.enterprise_contracts import active_enterprise_contract
+
+    versioned = verified_versioned_resource_plan(account_id)
+    if versioned is not None:
+        if versioned[0] == "unavailable":
+            raise WorkspacePlanUnavailable()
+        return versioned[0]
+    contract = active_enterprise_contract(account_id)
+    if contract:
+        from .models import CustomWorkspacePeriod
+
+        if contract.reference.startswith("self-service-custom:") or (
+            CustomWorkspacePeriod.objects.filter(
+                workspace_id=account_id,contract_id=contract.pk,
+            ).exists()
+        ):
+            raise WorkspacePlanUnavailable()
+        return "custom"
+    return effective_resource_plan(account_id)
+
+
+def feature_tier(account_id):
+    """Custom includes Team features. Funding and resource slots remain separate."""
+    plan = commercial_plan(account_id)
+    return "team" if plan == "custom" else plan
+
+
 def plan_feature_available(account_id, feature):
     versioned=verified_versioned_resource_plan(account_id)
     if versioned is not None:
@@ -202,7 +231,7 @@ def plan_feature_available(account_id, feature):
         # A commissioned purchased plan needs no workspace/deployment enable
         # switch to receive its product features.
         return versioned[0] in FEATURE_PLANS[feature]
-    plan=effective_resource_plan(account_id)
+    plan=feature_tier(account_id)
     return not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED or plan in FEATURE_PLANS[feature]
 
 
@@ -214,7 +243,7 @@ def workspace_plan_features(account_id):
                     "available":False,"code":"WORKSPACE_PLAN_UNAVAILABLE"}
         plan=versioned[0]
     else:
-        plan=effective_resource_plan(account_id)
+        plan=commercial_plan(account_id)
         if not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
             return None
     return {

@@ -12,7 +12,7 @@ from apps.billing.plan_policy import (
     AUTO_REPLAY_WINDOW_HOURS,
     auto_replay_plan_limits,
 )
-from apps.billing.workspace_entitlements import effective_resource_plan
+from apps.billing.workspace_entitlements import feature_tier
 from apps.destinations.models import ProjectReplayRuntime
 
 AUTO_REPLAY_PLANS = frozenset(
@@ -65,7 +65,7 @@ def configured_auto_replay(endpoint, plan_code):
 
 def runtime_replay_receipt(project, plan_code=None):
     """A fresh project-scoped readback; mere desired config is not authority."""
-    plan_code = plan_code or effective_resource_plan(project.account_id)
+    plan_code = plan_code or feature_tier(project.account_id)
     if (
         plan_code not in AUTO_REPLAY_PLANS or not project.is_active
         or not project.account.is_active or project.environment != "production"

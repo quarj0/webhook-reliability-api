@@ -3,7 +3,7 @@
 from django.db import connection, transaction
 from django.utils import timezone
 
-from apps.billing.workspace_entitlements import effective_resource_plan
+from apps.billing.workspace_entitlements import feature_tier
 from apps.controlplane.go_project_sync import read_locked_configuration
 from apps.controlplane.go_scheduled_replay_snapshot import (
     publish_lease_replay_projection,
@@ -49,7 +49,7 @@ def publish_workspace_replay(target, publisher, workspace_id, delivery_key):
                 cursor.execute("SET LOCAL statement_timeout = '3s'")
                 publish_scheduled_replay_projection(cursor, project, row[0], policies)
                 publish_lease_replay_projection(cursor, project, row[0], policies)
-            plan = effective_resource_plan(project.account_id)
+            plan = feature_tier(project.account_id)
             if plan not in {"flex", "team"} or config.disabled_reason:
                 ProjectReplayRuntime.objects.filter(project=project).delete()
                 continue

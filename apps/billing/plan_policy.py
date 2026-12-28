@@ -92,6 +92,35 @@ FEATURE_PLANS = {
 }
 
 
+SUPPORT_TIERS = {"free": "limited", "flex": "standard", "team": "priority", "custom": "priority"}
+CHAT_HOURLY_LIMITS = {"limited": 60, "standard": 120, "priority": 180}
+
+
+def commercial_features(plan):
+    tier = "team" if plan == "custom" else plan
+    return {
+        **{key: tier in plans for key, plans in FEATURE_PLANS.items()},
+        "customer_portal": plan in CUSTOMER_PORTAL_PLANS,
+        "white_label_portal": plan in CUSTOMER_PORTAL_PLANS,
+        "automatic_replay": auto_replay_plan_limits(plan).max_replays_per_event > 0,
+        "scheduled_replay": AUTO_REPLAY_SCHEDULED in auto_replay_plan_limits(plan).triggers,
+        "mtls": tier in ("flex", "team"),
+        "saml_sso": tier == "team",
+        "audit_export": tier == "team",
+        "priority_support": SUPPORT_TIERS.get(plan) == "priority",
+        "manual_replay": True,
+        "signed_delivery": True,
+        "automatic_retries": True,
+        "delivery_logs": True,
+        "email_alerts": True,
+        "local_forwarding": True,
+        "polling_streams": True,
+        "team_invitations": tier in ("flex", "team"),
+        "custom_portal_domain": tier == "team",
+        "portal_domain_addon": tier == "flex",
+    }
+
+
 def plan_resource_limits(resource, setting_suffix):
     # Product defaults are not deployment variables. Explicit Django settings
     # remain usable by isolated policy regression fixtures.

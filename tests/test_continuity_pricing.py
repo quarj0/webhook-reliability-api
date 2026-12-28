@@ -241,7 +241,7 @@ def test_candidate_security_and_service_entitlement_packaging(plan, mtls, saml, 
     assert row["mfa"] is True
     assert row["google_sign_in"] is True
     assert row["custom_sla"] is False
-    assert row["priority_support"] is custom
+    assert row["priority_support"] is (custom or plan == "team")
     assert catalog["payment_available"] is False
     assert catalog["commercial_review_required"] is True
 

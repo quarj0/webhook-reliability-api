@@ -15,6 +15,7 @@ PROJECT_SCOPED_ROUTES = frozenset(
     {
         "control-api-key-scopes",
         "control-portal-sessions",
+        "control-billing-audit-export",
         "control-billing-capacity-quote",
         "control-billing-capacity-quote-verify",
         "control-billing-checkout",

@@ -8,7 +8,7 @@ from rest_framework import serializers
 
 from apps.billing.destination_capacity import require_destination_slot
 from apps.billing.plan_policy import polling_consumer_group_limit
-from apps.billing.workspace_entitlements import effective_resource_plan
+from apps.billing.workspace_entitlements import feature_tier
 from apps.destinations.polling_control_api import StrictInput
 from apps.destinations.polling_control_store import PollingControlStore, PollingControlUnavailable
 from apps.destinations.polling_scope import polling_scope
@@ -34,7 +34,7 @@ class PollingDestinationUpdate(PollingDestinationInput):
 def polling_destination_capability(project):
     if project.environment != Project.Environment.PRODUCTION or not project.django_admission_epoch:
         return 0
-    current_plan = polling_consumer_group_limit(effective_resource_plan(project.account_id))
+    current_plan = polling_consumer_group_limit(feature_tier(project.account_id))
     if not current_plan:
         return 0
     try:

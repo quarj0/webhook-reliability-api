@@ -20,10 +20,9 @@ from apps.alerts.entitlements import paid_alert_plan
 from apps.alerts.models import NotificationCreditPack
 from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.plan_policy import (
-    CUSTOMER_PORTAL_PLANS,
-    FEATURE_PLANS,
     UNLIMITED_CONNECTION_RESOURCES,
     active_project_limits,
+    commercial_features,
 )
 from apps.billing.purchase_terms import (
     FLEX_MAX_BUNDLES_PER_CHECKOUT,
@@ -40,8 +39,14 @@ from apps.billing.renewal import (
     reserve_checkout,
     workspace_team_change,
 )
-from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
+from apps.billing.views import (
+    _paystack,
+    _plan_catalog,
+    _reconcile_verified_payment,
+    usd_checkout_scope,
+)
 from apps.billing.workspace_entitlements import (
+    commercial_plan,
     flex_credits,
     lock_workspace,
     require_plan_feature,
@@ -54,7 +59,6 @@ from apps.controlplane.models import (
     BillingRefund,
     ProjectSubscription,
 )
-from apps.destinations.auto_replay import AUTO_REPLAY_PLANS
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.ingress.route_conditions import legacy_advanced_route_plan_available
 from apps.webhooks.allowances import usage_snapshot
@@ -212,18 +216,11 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                 "flex_max_bundles_per_checkout": flex_bundle_limit(plans.get("flex")),
                 "resource_limits": _resource_limits_catalog(),
                 "resource_limits_unlimited": sorted(UNLIMITED_CONNECTION_RESOURCES),
-                "plan_feature_catalog": {
-                    plan: {
-                        **{
-                            feature: plan in included
-                            for feature, included in FEATURE_PLANS.items()
-                        },
-                        "automatic_replay": plan in AUTO_REPLAY_PLANS,
-                        "customer_portal": plan in CUSTOMER_PORTAL_PLANS,
-                    }
-                    for plan in ("free", "flex", "team")
-                },
                 "plan_quote_verification": True,
+                "commercial_plan": commercial_plan(project.account_id),
+                "plan_feature_catalog": {
+                    plan: commercial_features(plan) for plan in ("free", "flex", "team", "custom")
+                },
                 "records": [
                     {
                         "reference": record.external_id,
@@ -275,6 +272,8 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             or "expected_amount_minor" in serializer.validated_data
         ):
             raise ValidationError({"detail": "Unexpected notification pack quote."})
+        if code in ("flex", "team") and usd_checkout_scope():
+            return Response({"detail": "Request a current USD checkout quote."}, status=409)
         plan = _plan_catalog().get(code)
         if not plan:
             raise ValidationError({"plan_code": "Unknown plan."})

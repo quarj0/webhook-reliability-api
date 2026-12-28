@@ -15,7 +15,7 @@ from apps.billing.usd_pricing import (
 
 @pytest.mark.parametrize(
     ("code", "bundles", "usd_cents", "pesewas"),
-    [("flex", 1, 299, 3558), ("flex", 2, 599, 7129), ("team", 1, 1699, 20220)],
+    [("flex", 1, 500, 5951), ("flex", 4, 1250, 14876), ("team", 1, 3500, 41654)],
 )
 def test_quote_uses_fixed_usd_price_and_rounds_the_order_once(code, bundles, usd_cents, pesewas):
     rate = Decimal("11.901")
@@ -26,8 +26,8 @@ def test_quote_uses_fixed_usd_price_and_rounds_the_order_once(code, bundles, usd
 
 def test_tie_rounds_up_independently_of_decimal_context():
     with localcontext(prec=2):
-        quote = quote_settlement("flex", ghs_per_usd=Decimal("12.5"))
-    assert quote.amount_minor == 3738
+        quote = quote_settlement("flex", ghs_per_usd=Decimal("12.501"))
+    assert quote.amount_minor == 6251
 
 
 @pytest.mark.parametrize("rate", [Decimal("NaN"), Decimal("Infinity"), Decimal("-1"), 11.9])
@@ -54,18 +54,17 @@ def configured_offers(credits=25_000):
 
 def test_usd_offers_preserve_flex_quantity_and_team_entitlements():
     *flex, team = configured_offers()
-    assert len(flex) == 20
+    assert len(flex) == 4
     assert all(offer.list_currency == "USD" for offer in (*flex, team))
-    assert [offer.bundles for offer in flex] == list(range(1, 21))
-    assert [offer.list_amount_minor for offer in flex[:4]] == [299, 599, 899, 1199]
-    assert [offer.list_amount_minor for offer in flex] == [300 * n - 1 for n in range(1, 21)]
-    assert [offer.credits_per_purchase for offer in flex] == [25_000 * n for n in range(1, 21)]
-    assert (team.list_amount_minor, team.monthly_event_quota) == (1699, 250_000)
+    assert [offer.bundles for offer in flex] == [1, 4, 10, 40]
+    assert [offer.list_amount_minor for offer in flex[:4]] == [500, 1250, 2450, 6200]
+    assert [offer.credits_per_purchase for offer in flex] == [25_000, 100_000, 250_000, 1_000_000]
+    assert (team.list_amount_minor, team.monthly_event_quota) == (3500, 250_000)
 
 
 def test_offer_count_respects_the_ledger_ceiling():
-    *flex, _ = configured_offers(1_000_000_000)
-    assert [offer.credits_per_purchase for offer in flex] == [1_000_000_000, 2_000_000_000]
+    with pytest.raises(ValueError):
+        configured_offers(1_000_000_000)
 
 
 def test_quote_offer_uses_preserved_list_price_and_rejects_stale_or_changed_terms():
@@ -73,7 +72,7 @@ def test_quote_offer_uses_preserved_list_price_and_rejects_stale_or_changed_term
     pack = configured_offers()[3]
     observation = RateObservation(Decimal("11.901"), now - timedelta(hours=3))
     quote = quote_offer(pack, observation, now=now)
-    assert (quote.list_amount_minor, quote.amount_minor, quote.currency) == (1199, 14269, "GHS")
+    assert (quote.list_amount_minor, quote.amount_minor, quote.currency) == (6200, 73786, "GHS")
     with pytest.raises(ValueError, match="offer changed"):
         quote_offer(replace(pack, list_amount_minor=299), observation, now=now)
     for offset in (timedelta(seconds=1), -timedelta(hours=37)):
