@@ -198,7 +198,7 @@ test("viewer sees verified usage but neither owner checkout nor payment history"
 
 
 for (const viewport of [{width: 1366, height: 768}, {width: 390, height: 844}, {width: 320, height: 740}]) {
-  test(`verified Billing keeps the dashboard plan cards and Flex builder at ${viewport.width}px`, async ({page, context}) => {
+  test(`verified Billing keeps the same plan cards and payment history at ${viewport.width}px`, async ({page, context}) => {
     await page.setViewportSize(viewport);
     await dashboardSession(context);
     await mountApis(page);
@@ -232,29 +232,23 @@ for (const viewport of [{width: 1366, height: 768}, {width: 390, height: 844}, {
       expect(boxes[0].y).toBeLessThan(boxes[2].y);
     }
     await expect(page.getByRole("navigation", {name: "Billing sections"})).toHaveCount(0);
-    const builder = page.getByRole("region", {name: "Purchase Prepaid Credits of Choice"});
+    await expect(page.getByRole("region", {name: "Purchase Prepaid Credits of Choice"})).toHaveCount(0);
+    await expect(page.getByRole("region", {name: "Workspace allowance"})).toHaveCount(0);
     const history = page.getByRole("region", {name: "Payment history table"});
-    await expect(builder).toBeVisible();
     await expect(history.getByText(receipt, {exact:true})).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width + 1);
     if (viewport.width <= 390) expect(await history.evaluate(node => node.scrollWidth)).toBeGreaterThan(await history.evaluate(node => node.clientWidth));
-    const allowance = page.getByRole("region", {name: "Workspace allowance"});
-    await expect(allowance).toContainText("50,000 of 50,000 events remaining");
-    await expect(allowance).toContainText("1,000 events of processing capacity allocated to Go");
-    await expect(allowance).not.toContainText(/already excluded|49,000/);
-    await builder.getByRole("button", {name:"50,000", exact:true}).click();
-    await expect(builder.getByLabel("Credits to buy")).toHaveValue("2");
-    const purchase = builder.getByRole("button", {name:/Purchase 50,000 credits/});
+    const purchase = plans.getByRole("button", {name: "Buy Flex credits"});
     await expect(purchase).toBeEnabled();
     page.once("dialog", dialog => {
-      expect(dialog.message()).toMatch(/118/);
+      expect(dialog.message()).toMatch(/59/);
       void dialog.accept();
     });
     await purchase.click();
-    await expect(builder.getByText("The current price has not been verified.", {exact:false})).toBeVisible();
+    await expect(page.getByText("The current price has not been verified.", {exact:false})).toBeVisible();
     await expect(purchase).toBeDisabled();
-    expect(posts).toEqual([{plan_code:"flex", auto_renew:false, expected_plan_amount_minor:11800,
-      expected_plan_currency:"GHS", flex_bundles:2, expected_flex_credits:50000}]);
+    expect(posts).toEqual([{plan_code:"flex", auto_renew:false, expected_plan_amount_minor:5900,
+      expected_plan_currency:"GHS", flex_bundles:1, expected_flex_credits:25000}]);
   });
 }
 
@@ -272,15 +266,14 @@ test("signed HTTPS Billing uses the real BFF and scoped TLS upstream for a fixtu
     });
     await page.goto(tlsSite + "/dashboard?mode=production&section=billing");
     await expect(page.getByText("Billing BFF fixture project", {exact:false}).last()).toBeVisible();
-    const builder = page.getByRole("region", {name:"Purchase Prepaid Credits of Choice"});
-    await builder.getByLabel("Credits to buy").selectOption("2");
+    const plans = page.getByRole("region", {name: "Billing plans"});
     page.once("dialog", dialog => {
-      expect(dialog.message()).toMatch(/118/);
+      expect(dialog.message()).toMatch(/59|118/);
       void dialog.accept();
     });
     const receipt = page.waitForResponse(res =>
       res.url() === tlsSite + "/api/control/projects/" + firstId + "/billing/flex-checkout" && res.request().method() === "POST");
-    await builder.getByRole("button", {name:/Purchase 50,000 credits/}).click();
+    await plans.getByRole("button", {name: /Buy Flex credits|Top up Flex credits/}).click();
     expect((await receipt).status()).toBe(200);
     await expect(page.getByRole("heading", {name:"Signed BFF checkout fixture only"})).toBeVisible();
   } finally {

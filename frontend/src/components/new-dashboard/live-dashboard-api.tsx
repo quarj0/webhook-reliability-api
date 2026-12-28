@@ -644,7 +644,7 @@ const noResources = Object.freeze({
 });
 const resourceSets = Object.freeze({
   alerts: ["destinations", "usage"],
-  overview: ["overview", "logs", "destinations", "recovery-settings"],
+  overview: ["overview", "destinations", "recovery-settings"],
   logs: ["logs", "replay-capabilities", "destinations", "usage"],
   dlq: ["logs", "replay-capabilities", "destinations", "recovery-settings", "usage"],
   sources: ["sources", "destinations", "usage"], // Native source setup needs active receiver choices.
@@ -792,7 +792,6 @@ function projectResourceDisplay(projectId, entries) {
 // Only the mounted, authenticated scope can use these short-lived in-memory
 // reads. A project/account/workspace/role change aborts and discards the data;
 // nothing writes session/local storage or permits an operation at the backend.
-const overviewWithReplay = [...resourceSets.overview, "replay-capabilities"];
 function sourcePage(pages, current, key) {
   const selection = JSON.parse(key);
   if (!selection || selection.page !== 1 || selection.provider === "All") return pages?.get(key);
@@ -809,7 +808,9 @@ function sourcePage(pages, current, key) {
 export function useLiveResources(enabled, projectId, nav, identity, durableIdentity, sourceSelection, cache, inspectingDelivery) {
   const sourceSelectionKey=JSON.stringify(sourceSelection??null);
   const scope = enabled && projectId && identity ? identity + ":" + projectId : "";
-  const needed = nav==="overview" && inspectingDelivery ? overviewWithReplay : resourceSets[nav] ?? quotaOnly;
+const needed = nav === "overview" && inspectingDelivery
+  ? [...resourceSets.overview, "logs", "replay-capabilities"]
+  : resourceSets[nav] ?? quotaOnly;
   const primary = primaryResource[nav];
   const runtime = useRef(null);
   const [snapshot, setSnapshot] = useState(() => {

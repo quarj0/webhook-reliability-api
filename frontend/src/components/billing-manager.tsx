@@ -19,7 +19,7 @@ import Link from "next/link";
 import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
 import { paystackDestination } from "@/lib/usd-checkout";
-import { formatAllowanceCountdown, nextUtcMonth } from "@/lib/workspace-allowance";
+import { nextUtcMonth } from "@/lib/workspace-allowance";
 import { isUnresolvedPayment, paymentStatusLabel, paymentReturnMessage, isFinalVerification, verifyReturnedPayment } from "@/lib/payment-status";
 
 const featureLabels = {
@@ -57,6 +57,7 @@ type BillingManagerProps = {
   reference?: string;
   projectLabel?: string;
   onRefresh: () => void;
+  usdCheckout: ReturnType<typeof useUsdCheckout>;
 };
 
 export function BillingManager(props: BillingManagerProps) {
@@ -74,6 +75,7 @@ function BillingManagerContent({
   reference,
   projectLabel,
   onRefresh,
+  usdCheckout,
 }: BillingManagerProps) {
   const { currency, rates } = useDisplayCurrency();
   const paymentHistory = initial.records.map((record) => ({
@@ -111,7 +113,6 @@ function BillingManagerContent({
     return () => window.removeEventListener("pageshow", refreshAfterCheckout);
   }, [checkoutReturnKey, onRefresh]);
   const base = "/api/control/projects/" + projectId + "/billing";
-  const usdCheckout = useUsdCheckout(base);
   const planCode = initial.subscription.plan_code;
   const credits = initial.subscription.flex_credits;
   const subscription = initial.subscription;
@@ -475,60 +476,6 @@ function BillingManagerContent({
             </div>
           </section>
         )}
-        <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3" aria-labelledby="workspace-allowance-heading">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 id="workspace-allowance-heading" className="text-sm font-semibold text-zinc-100">Workspace allowance</h2>
-            {allowance && <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-mono">{title(allowance.effective_plan)}</span>}
-          </div>
-          {allowance ? (
-            <>
-              {allowance.allowance_type === "monthly" && (
-                <>
-                  <p className="text-xs text-zinc-300">
-                    <strong className="font-mono text-base text-zinc-100">{allowance.events_remaining != null
-                      ? allowance.events_remaining.toLocaleString()
-                      : allowance.event_quota === null ? "Unlimited" : "Balance unavailable"}</strong>
-                    {allowance.events_remaining != null && (
-                      <> {allowance.event_quota != null && <>of {allowance.event_quota.toLocaleString()} </>}events remaining</>
-                    )}
-                  </p>
-                  {allowance.event_quota != null && allowance.event_quota > 0 && allowance.events_remaining != null && (
-                    <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden" role="meter" aria-label="Events remaining" aria-valuemin={0} aria-valuemax={allowance.event_quota} aria-valuenow={Math.min(allowance.events_remaining, allowance.event_quota)}>
-                      <div className="h-full bg-indigo-500 rounded-full" style={{ width: Math.min(100, Math.round((Math.min(allowance.events_remaining, allowance.event_quota) / allowance.event_quota) * 100)) + "%" }} />
-                    </div>
-                  )}
-                  {calendarAllowance && clock && (
-                    <p className="text-xs text-zinc-400" title={formatDashboardDate(new Date(clock.monthEnd).toISOString())}>
-                      Resets {formatAllowanceCountdown(clock.monthEnd, clock.now)}
-                    </p>
-                  )}
-                  {prepaid && (
-                    <div className="space-y-1">
-                      {(allowance.team_periods ?? []).map((period, index) => (
-                        <p className="text-xs text-zinc-400" key={period.start + ":" + index}>
-                          {period.remaining == null ? "Unlimited" : period.remaining.toLocaleString() + " remaining"} ·{" "}
-                          {clock ? (
-                            <span title={formatDashboardDate(period.end)}>
-                              {Date.parse(period.end) <= clock.now
-                                ? "Period ended"
-                                : "Period ends " + formatAllowanceCountdown(Date.parse(period.end), clock.now)}
-                            </span>
-                          ) : "Paid period"}
-                        </p>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-              {allowance.flex_credits_remaining != null && (
-                <p className="text-xs text-zinc-300"><strong className="font-mono text-zinc-100">{allowance.flex_credits_remaining.toLocaleString()}</strong> Flex credits remaining</p>
-              )}
-              {(allowance.workspace_go_events_reserved ?? 0) > 0 && (
-                <p className="text-xs text-zinc-400">{allowance.workspace_go_events_reserved!.toLocaleString()} events of processing capacity allocated to Go. This is not an extra charge or a count of delivered events.</p>
-              )}
-            </>
-          ) : <p className="text-xs text-zinc-400">Workspace allowance is unavailable. Check the project overview.</p>}
-        </section>
         {workspaceTeam && workspaceRenewalPanel && (
           <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3" aria-labelledby="workspace-team-renewal-heading">
             <div className="flex flex-wrap items-start justify-between gap-3">

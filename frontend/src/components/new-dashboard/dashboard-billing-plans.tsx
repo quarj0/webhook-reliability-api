@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CreditCard } from "lucide-react";
+import { Check } from "lucide-react";
 import type { ReactNode } from "react";
 import { DisplayPrice } from "@/components/display-currency";
 import { formatMoney } from "@/lib/display-currency";
@@ -18,7 +18,6 @@ const card = "min-w-0 p-5 rounded-xl bg-[#111113] border flex flex-col justify-b
 const button = "w-full py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
 const inactive = "w-full py-2 rounded-lg text-xs font-medium bg-zinc-900 text-zinc-400 border border-zinc-800 text-center";
 const badge = "px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-mono";
-const field = "w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100 focus:border-indigo-500/60";
 
 type Props = {
   snapshot: BillingResponse;
@@ -42,7 +41,7 @@ type Props = {
 };
 
 export function DashboardBillingPlans({
-  snapshot, allowance, features, flexMax, flexBundles, onSelectBundles, checkoutMode,
+  snapshot, allowance, features, flexBundles, checkoutMode,
   sandboxOffers, sandboxCheckout, checkoutBlocked, activeTeam, busy, needsFlexFirst, teamAction,
   onCheckout, priceTools, providerNotice, terms,
 }: Props) {
@@ -52,7 +51,6 @@ export function DashboardBillingPlans({
   const flex = snapshot.plans.flex;
   const flexUnit = flex?.credits_per_purchase;
   const flexCount = validUnits(flexUnit) && flexUnit > 0 ? flexUnit * flexBundles : null;
-  const quickPacks = [...new Set([1, 2, 4, 10].filter(count => count <= flexMax))];
   const buyFlex = checkoutMode === "legacy" && !activeTeam && flex && validUnits(flexCount);
   const flexAction = !buyFlex || checkoutBlocked || busy;
   const flexBuyLabel = effectivePlan === "flex" ? "Top up Flex credits" : "Buy Flex credits";
@@ -110,53 +108,11 @@ export function DashboardBillingPlans({
       })}
     </section>
 
-    <section className="p-5 rounded-xl bg-[#111113] border border-indigo-500/30 space-y-4 text-xs" aria-labelledby="flex-builder-title">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className={badge + " uppercase"}>Flex Credit Builder</span>
-            <h2 id="flex-builder-title" className="text-sm font-semibold text-zinc-100">Purchase Prepaid Credits of Choice</h2>
-          </div>
-          <p className="text-zinc-400 mt-1">Choose a pack the billing service offers. Unused credits carry forward.</p>
-        </div>
-        {validUnits(allowance?.flex_credits_remaining) && <div className="px-3 py-2 rounded-lg bg-[#09090b] border border-zinc-800 text-right">
-          <span className="text-[10px] font-mono uppercase text-zinc-400 block">Current Flex Balance</span>
-          <span className="font-mono text-sm font-semibold text-emerald-400">{allowance.flex_credits_remaining.toLocaleString()} credits</span>
-        </div>}
-      </div>
+    <div className="space-y-3 text-xs">
       {priceTools}
       {providerNotice}
       {checkoutMode === "sandbox" && <div id="dashboard-checkout-quote">{sandboxCheckout}</div>}
-      {buyFlex && <form className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-end" onSubmit={event => {
-        event.preventDefault();
-        if (!flexAction) onCheckout("flex");
-      }}>
-        <div className="space-y-1.5">
-          <span className="text-zinc-400 block">Quick Credit Packs</span>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-            {quickPacks.map(count => <button key={count} type="button" aria-pressed={count === flexBundles} disabled={busy}
-              className={"py-2 px-2 rounded-lg font-mono text-[11px] border " + (count === flexBundles
-                ? "bg-indigo-600/20 text-indigo-200 border-indigo-500/50" : "bg-[#09090b] text-zinc-400 border-zinc-800 hover:text-zinc-200")}
-              onClick={() => onSelectBundles(count)}>{(count * flex.credits_per_purchase).toLocaleString()}</button>)}
-          </div>
-        </div>
-        <label className="space-y-1.5">
-          <span className="text-zinc-400 block">Credits to buy</span>
-          <select className={field} value={flexBundles} disabled={busy} onChange={event => onSelectBundles(Number(event.target.value))}>
-            {Array.from({ length: flexMax }, (_, index) => index + 1).map(count => (
-              <option key={count} value={count}>{(count * flex.credits_per_purchase).toLocaleString()} credits</option>
-            ))}
-          </select>
-        </label>
-        <button type="submit" className={button + " min-h-10 px-3 flex flex-wrap items-center justify-center gap-2"} disabled={flexAction}>
-          <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />
-          Purchase {flexCount?.toLocaleString()} credits · <DisplayPrice amount={Math.round(flex.amount_major * 100) * flexBundles / 100} settlementCurrency={flex.currency} />
-        </button>
-      </form>}
-      {checkoutMode === "legacy" && !buyFlex && <p className="text-zinc-400">
-        {activeTeam ? "Flex event credit packs are not available as a Team add-on." : "No verified Flex pack is available for this project."}
-      </p>}
       {terms}
-    </section>
+    </div>
   </>;
 }

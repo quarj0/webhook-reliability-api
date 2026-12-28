@@ -29,6 +29,8 @@ export function ProductionAlerts({project,owner,endpoints}:Props) {
   const [recovery,setRecovery]=useState<Rules>();
   const [activity,setActivity]=useState<NotificationActivity>();
   const [recentRows,setRecentRows]=useState<RecentAlert[]>();
+  const [openFailure,setOpenFailure]=useState<string|null>(null);
+  const [openIssue,setOpenIssue]=useState<AlertIssue|null>(null);
   const [issueError,setIssueError]=useState(false);
   const [cursor,setCursor]=useState<number|null>(null);
   const [before,setBefore]=useState<number[]>([]);
@@ -48,7 +50,7 @@ export function ProductionAlerts({project,owner,endpoints}:Props) {
       if(error.status!==404)setNotice("Recovery preferences could not be refreshed.");
     });
     async function loadIssues(){
-      const [recent,mutes]=await Promise.all([
+      const [,mutes]=await Promise.all([
         get(root+"/activity/recent").then(data=>{
           if(!signal.aborted)setRecentRows(data.rows);
           return data;
@@ -61,19 +63,11 @@ export function ProductionAlerts({project,owner,endpoints}:Props) {
         grouped.set(id,{id,destination:row.destination_id,code:row.http_status,muted:true,
           date:row.state,path:root+"/issues/mutes/"+row.id});
       }
-      const failures:RecentAlert[]=recent.rows.filter((row:RecentAlert)=>row.type==="delivery_failed");
-      const details=await Promise.all(failures.map(async row=>{
-        try{return await get(root+"/issues/"+row.id) as AlertIssue;}
-        catch(error){if((error as {status?:number}).status!==404)failed();return null;}
-      }));
-      details.forEach((row,index)=>{
-        if(!row)return;
-        const id=row.destination_id+":"+row.http_status;
-        if(!grouped.has(id))grouped.set(id,{id,destination:row.destination_id,code:row.http_status,
-          muted:row.state!=="active",date:new Date(failures[index].created_at).toLocaleString(),
-          path:root+"/issues/"+row.notification_id});
-      });
-      if(!signal.aborted){setCursor(mutes.next_before??null);setIssues([...grouped.values()]);setIssueError(false);}
+      if (!signal.aborted) {
+        setCursor(mutes.next_before ?? null);
+        setIssues([...grouped.values()]);
+        setIssueError(false);
+      }
     }
     void loadIssues().catch(()=>{if(!signal.aborted)setIssueError(true);});
     return ()=>controller.abort();
@@ -95,7 +89,28 @@ export function ProductionAlerts({project,owner,endpoints}:Props) {
       setPendingPaths(new Set(pendingLock.current));
     }
   }
-  if(!owner)return <p className="text-xs text-zinc-400">Only the workspace owner can manage project alerts.</p>;
+  async function loadFailure(row: RecentAlert) {
+    if (row.type !== "delivery_failed") return;
+    setOpenFailure(row.id);
+    setOpenIssue(null);
+    try {
+      const detail = await liveRequest(root + "/issues/" + row.id) as AlertIssue;
+      setOpenIssue(detail);
+      setIssues(current => {
+        const id = detail.destination_id + ":" + detail.http_status;
+        const next = new Map((current ?? []).map(issue => [issue.id, issue]));
+        if (!next.has(id)) next.set(id, {
+          id, destination: detail.destination_id, code: detail.http_status,
+          muted: detail.state !== "active", date: new Date(row.created_at).toLocaleString(),
+          path: root + "/issues/" + detail.notification_id,
+        });
+        return [...next.values()];
+      });
+    } catch {
+      setNotice("Could not load that failure.");
+    }
+  }
+  if (!owner) return <p className="text-xs text-zinc-400">Only the workspace owner can manage project alerts.</p>;
   const rows=issues?.map(issue=>({...issue,firstSeen:issue.date,status:issue.muted?"Muted":"Active",
     destinationName:endpoints.find(ep=>ep.id===issue.destination)?.name??issue.destination,
     summary:"HTTP "+issue.code+" delivery failure"}))??[];
@@ -125,11 +140,15 @@ export function ProductionAlerts({project,owner,endpoints}:Props) {
     {recentRows && recentRows.length>0 && <section className="bg-[#111113] rounded-xl border border-zinc-800 overflow-hidden">
       <h2 className="p-4 text-sm font-semibold border-b border-zinc-800">Recent notifications</h2>
       <div className="divide-y divide-zinc-800 max-h-64 overflow-auto">
-        {recentRows.map(row=><div key={row.id} className="flex flex-wrap items-center gap-3 p-4 text-xs">
+        {recentRows.map(row=><div key={row.id} className="p-4 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
           <span className="capitalize font-medium">{row.type.replaceAll("_"," ")}</span>
           <span className="capitalize text-zinc-400">{row.channel??"—"}</span>
           <span className="ml-auto text-zinc-400"><DashboardDate value={row.sent_at??row.created_at}/></span>
           <span className={"rounded px-2 py-1 capitalize font-mono "+(row.status==="sent"?"text-emerald-400 bg-emerald-500/10":row.status==="exhausted"?"text-rose-400 bg-rose-500/10":"text-zinc-300 bg-zinc-800")}>{row.status}</span>
+          {row.type==="delivery_failed" && <button type="button" className="text-indigo-300" onClick={()=>void loadFailure(row)}>Details</button>}
+          </div>
+          {openFailure===row.id && <p className="mt-2 text-zinc-400">{openIssue ? "HTTP " + openIssue.http_status + " · " + openIssue.state : "Loading this failure…"}</p>}
         </div>)}
       </div>
     </section>}

@@ -14,6 +14,10 @@ type Capability =
 export function useUsdCheckout(base: string): Capability {
   const [capability, setCapability] = useState<Capability>({ state: "checking" });
   useEffect(() => {
+    if (!base) {
+      setCapability({ state: "legacy" });
+      return;
+    }
     const controller = new AbortController();
     setCapability({ state: "checking" });
     const timeout = window.setTimeout(() => {

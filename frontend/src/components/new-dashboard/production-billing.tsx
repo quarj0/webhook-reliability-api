@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BillingManager } from "@/components/billing-manager";
+import { useUsdCheckout } from "@/components/usd-sandbox-checkout";
 import { billingProject, checkoutReference } from "@/lib/dashboard-billing-return";
 import type { BillingResponse } from "@/lib/console-entities";
 import { loadBillingAllowance } from "@/lib/workspace-allowance";
@@ -42,10 +43,15 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
   const refresh = useCallback(() => setVersion(value => value + 1), []);
   const visibleProject = billingProject(projectId) !== null && project?.id === projectId;
   const owner = visibleProject && project?.role === "owner";
+  const usdCheckout = useUsdCheckout(owner ? "/api/control/projects/" + projectId + "/billing" : "");
 
   useEffect(() => {
     if (!owner) return;
     const controller = new AbortController();
+    const allowanceRequest = fetch(
+      "/api/dashboard/live?" + new URLSearchParams({ section: "billing", project: projectId }),
+      { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(2500)]), cache: "no-store" },
+    );
     void fetch("/api/control/projects/" + projectId + "/billing", {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(7000)]),
       cache: "no-store",
@@ -53,11 +59,7 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
       if (!response.ok) throw new Error();
       const data: unknown = await response.json();
       if (!validSnapshot(data)) throw new Error();
-      const allowance = await loadBillingAllowance(data, signal => fetch(
-        "/api/dashboard/live?" + new URLSearchParams({ section: "billing", project: projectId }), {
-          signal: AbortSignal.any([controller.signal, signal]), cache: "no-store",
-        },
-      ));
+      const allowance = await loadBillingAllowance(data, () => allowanceRequest);
       if (!controller.signal.aborted) {
         setSnapshot({ projectId, data, allowance });
         setFailedProject(null);
@@ -86,6 +88,7 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
       </p> : !data ? <p role="status">Loading payment history and offers…</p>
       : <BillingManager key={projectId + ":" + (reference ?? "")} projectId={projectId}
         initial={data} allowance={snapshot?.allowance} onRefresh={refresh} projectLabel={project?.name}
+        usdCheckout={usdCheckout}
         reference={checkoutReference(reference) ?? undefined} />}
   </section>;
 }
