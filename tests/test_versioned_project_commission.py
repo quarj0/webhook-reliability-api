@@ -876,9 +876,15 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 "custom_period_meter.sql","event_plan_outbound_acceptance.sql","event_plan_funded_retention.sql",
                 "event_plan_inbound_acceptance.sql","custom_inbound_meter.sql","event_plan_inbound_holds.sql",
                 "custom_held_meter.sql","custom_financial_reconciliation.sql",
-                "custom_scope_publisher.sql",
+                "custom_scope_publisher.sql","custom_delivery_authority.sql",
                 "versioned_billing_router.sql","versioned_billing_role_heartbeat.sql",
                 "versioned_billing_connection_identity.sql","versioned_delivery_project_commission.sql",
+                "experimental/scheduled_replay_reservation.sql",
+                "experimental/scheduled_replay_publication.sql",
+                "experimental/scheduled_replay_due.sql",
+                "experimental/lease_replay_recovery.sql",
+                "experimental/lease_replay_publication.sql",
+                "versioned_auto_replay_authority.sql",
                 "versioned_polling_publication.sql","versioned_polling_group_scope.sql",
                 "versioned_inbound_scope_publisher.sql",
                 "inbound_mtls_bound.sql","inbound_mtls_publish.sql","delivery_mtls_authority.sql",
@@ -888,6 +894,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 "versioned_paid_activation_configuration.sql",
                 "versioned_paid_configuration_witness.sql","versioned_paid_inbound_projection.sql",
                 "versioned_paid_polling_projection.sql","versioned_paid_mtls_projection.sql",
+                "versioned_paid_replay_projection.sql",
             ):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
             cursor.execute(
@@ -918,7 +925,8 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                    WHERE d.datname=current_database()""",(base_login,self.target,"b"*64),
             )
             for login in (base_login,router_login,outbound_login,scope_login,inbound_login,
-                          poll_runtime,poll_publisher,poll_control,mtls_publisher,mtls_inbound):
+                          poll_runtime,poll_publisher,poll_control,mtls_publisher,mtls_inbound,
+                          worker,publisher):
                 cursor.execute(
                     "GRANT EXECUTE ON FUNCTION hookstride_data."
                     f"versioned_billing_connection_identity() TO {login}",
@@ -952,6 +960,14 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 (outbound_login,self.target,"b"*64),
             )
             for login,signatures in (
+                (worker,("refresh_versioned_replay_worker()",
+                         "reserve_scheduled_replay(uuid,uuid)",
+                         "advance_lease_replay(uuid,uuid,integer)",
+                         "due_scheduled_replay_destinations(uuid,integer)",
+                         "staging_replay_dispatch_allowed(uuid,uuid)",
+                         "custom_dispatch_authorize(uuid,uuid,uuid,uuid)")),
+                (publisher,("publish_scheduled_replay(uuid,bigint,jsonb)",
+                            "publish_recovery_replay(uuid,bigint,jsonb)")),
                 (scope_login,("publish_versioned_inbound_source(uuid,text,uuid,uuid)",)),
                 (mtls_publisher,("publish_versioned_mtls_delivery(uuid,text,uuid,bigint)",)),
                 (mtls_inbound,("publish_versioned_mtls_inbound(uuid,text,uuid,bigint)",
@@ -986,7 +1002,8 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             for kind,login in (("inbound_scope",scope_login),("inbound",inbound_login),
                                ("polling_runtime",poll_runtime),("polling_publisher",poll_publisher),
                                ("polling_control",poll_control),("mtls_publisher",mtls_publisher),
-                               ("mtls_inbound_publisher",mtls_inbound)):
+                               ("mtls_inbound_publisher",mtls_inbound),
+                               ("replay_worker",worker),("replay_publisher",publisher)):
                 cursor.execute(
                     """INSERT INTO hookstride_data.versioned_billing_role_commission
                        VALUES(%s,%s::regrole::oid,%s,%s,clock_timestamp()+interval '1 hour')""",
@@ -1004,6 +1021,11 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             project.save(update_fields=["django_admission_epoch"])
             endpoint=Endpoint.objects.create(
                 project=project,name="Paid transition receiver",url="https://example.com/paid",
+            )
+            scheduled_endpoint=Endpoint.objects.create(
+                project=project,name="Paid scheduled recovery",url="https://example.com/scheduled",
+                auto_replay_preference=True,auto_replay_trigger="scheduled_sweeps",
+                auto_replay_max_replays=10,
             )
             _,raw=APIKey.issue(project=project,name="Paid transition original key")
             month=timezone.now().astimezone(UTC).date().replace(day=1)
@@ -1198,9 +1220,69 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                         self.assertEqual(control.execute(
                             "SELECT hookstride_data.polling_control_ready(%s)",(self.target,),
                         ).fetchone(),(True,))
+                    with (
+                        patch(gate,return_value=True),
+                        self.assertRaisesMessage(
+                            DatabaseError,"paid replay actual worker not ready",
+                        ),
+                    ):
+                        activate_paid_event_plan(**args,prepare_delivery=prepare)
+                    original_free_intact()
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT delivery_authority_epoch FROM hookstride_data.projects "
+                            "WHERE id=%s",(project.pk,),
+                        )
+                        worker_epoch=cursor.fetchone()[0]
+                    with connect(tls(worker),autocommit=True) as actual_worker:
+                        actual_worker.execute(
+                            "SELECT set_config('hookstride.delivery_epoch',%s,false)",
+                            (str(worker_epoch),),
+                        )
+                        self.assertEqual(actual_worker.execute(
+                            "SELECT hookstride_data.refresh_versioned_replay_worker()",
+                        ).fetchone(),(True,))
+                    with (
+                        patch(gate,return_value=True),
+                        self.assertRaisesMessage(
+                            DatabaseError,"actual paid scope publisher not ready",
+                        ),
+                    ):
+                        activate_paid_event_plan(**args,prepare_delivery=prepare)
+                    original_free_intact()
+                    with connect(tls(publisher),autocommit=True) as actual_publisher:
+                        actual_publisher.execute(
+                            "SELECT * FROM hookstride_data.versioned_billing_connection_identity()",
+                        )
                     with patch(gate,return_value=True):
                         purchase=activate_paid_event_plan(**args,prepare_delivery=prepare)
             self.assertIsNotNone(purchase.activated_at)
+            from apps.destinations.auto_replay import runtime_replay_receipt
+
+            project.refresh_from_db()
+            receipt=runtime_replay_receipt(project,"team")
+            self.assertIsNotNone(receipt)
+            self.assertEqual(set(receipt.policies),{str(endpoint.pk),str(scheduled_endpoint.pk)})
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT cap FROM hookstride_data.scheduled_replay_projection "
+                    "WHERE project_id=%s AND destination_id=%s",
+                    (project.pk,scheduled_endpoint.pk),
+                )
+                self.assertEqual(cursor.fetchone(),(10,))
+                cursor.execute(
+                    "SELECT cap,plan FROM hookstride_data.recovery_replay_projection "
+                    "WHERE project_id=%s AND destination_id=%s",
+                    (project.pk,endpoint.pk),
+                )
+                self.assertEqual(cursor.fetchone(),(1,"team"))
+            with (
+                self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "SELECT hookstride_data.publish_scheduled_replay(%s,%s,'[]'::jsonb)",
+                    (project.pk,receipt.versioned_generation),
+                )
             self.assertEqual(purchase.period_ends_at-purchase.period_starts_at,timedelta(hours=720))
             old.refresh_from_db()
             self.assertEqual(old.consumed,3)

@@ -15,6 +15,7 @@ on:
       - review/dev-versioned-paid-inbound-atomic-20261228
       - review/dev-versioned-paid-polling-atomic-20261228
       - review/dev-versioned-paid-mtls-atomic-20261228
+      - review/dev-versioned-paid-replay-atomic-20261228
       - review/dev-versioned-normal-hold-runtime-20261228
       - review/dev-versioned-billing-live-dev-parity-20261228
       - review/dev-versioned-free-calendar-lifecycle-20261227

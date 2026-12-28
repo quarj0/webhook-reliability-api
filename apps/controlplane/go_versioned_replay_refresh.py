@@ -241,3 +241,54 @@ def publish_versioned_workspace_replay(
             except (DatabaseError, Error, GoEscrowConflict, Project.DoesNotExist):
                 ProjectReplayRuntime.objects.filter(project_id=project_id).delete()
         last = batch[-1]
+
+
+def mirror_atomic_paid_replay(cursor, workspace_id, target_id, manifest):
+    """Mirror exact already-published readback in the current paid source transaction."""
+    if not connection.in_atomic_block:
+        raise GoEscrowConflict("Paid replay readback requires the source transaction.")
+    projects = Project.objects.select_for_update(nowait=True).filter(
+        account_id=workspace_id, account__is_active=True,
+        is_active=True, environment=Project.Environment.PRODUCTION,
+    ).order_by("pk")[:51]
+    projects = list(projects)
+    if len(projects) > 50:
+        raise GoEscrowConflict("Paid replay project inventory exceeds bounds.")
+    for project in projects:
+        cursor.execute(
+            """SELECT plan,generation,handoff,scheduled,recovery,verified_until
+               FROM hookstride_data.versioned_paid_replay_snapshot(%s,%s,%s,%s)""",
+            (project.pk, workspace_id, target_id, manifest),
+        )
+        row = cursor.fetchone()
+        if row is None or row[2] != project.django_admission_epoch:
+            raise GoEscrowConflict("Paid replay source scope differs.")
+        plan, generation, handoff, scheduled, recovery, expires = row
+        cursor.execute(
+            "SELECT hookstride_data.versioned_paid_replay_scope_ready(%s,%s,%s,%s)",
+            (project.pk, workspace_id, target_id, manifest),
+        )
+        if cursor.fetchone() != (True,):
+            raise GoEscrowConflict("Exact paid replay readback unavailable.")
+        destination_ids = {item["destination_id"] for item in [*scheduled, *recovery]}
+        if len(destination_ids) != len(scheduled) + len(recovery):
+            raise GoEscrowConflict("Paid replay snapshot is ambiguous.")
+        if not destination_ids:
+            ProjectReplayRuntime.objects.filter(project_id=project.pk).delete()
+            continue
+        identities = {
+            str(endpoint.pk): replay_policy_identity(endpoint)
+            for endpoint in project.endpoints.filter(
+                pk__in=destination_ids, is_active=True, transport="http",
+            ).select_related("delivery_contract")
+        }
+        if set(identities) != destination_ids or expires is None or expires <= timezone.now():
+            raise GoEscrowConflict("Paid replay source scope unavailable.")
+        ProjectReplayRuntime.objects.update_or_create(
+            project_id=project.pk,
+            defaults={
+                "handoff_epoch": handoff, "plan": plan, "verified_until": expires,
+                "policies": identities, "versioned_target_id": target_id,
+                "versioned_generation": generation, "versioned_manifest_digest": manifest,
+            },
+        )
