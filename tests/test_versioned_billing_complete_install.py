@@ -290,8 +290,10 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
             _,raw=APIKey.issue(project=project,name="Disposable full QA write")
             with connection.cursor() as cursor:
                 cursor.execute(
-                    """INSERT INTO hookstride_data.projects(id,active,environment)
-                       VALUES(%s,false,'production')""",(project.pk,),
+                    """INSERT INTO hookstride_data.projects
+                       (id,active,environment,monthly_limit,config_expires_at)
+                       VALUES(%s,false,'production',0,TIMESTAMPTZ '1970-01-01 00:00:00+00')""",
+                    (project.pk,),
                 )
             self.assertFalse(free_period_runtime_ready(workspace,qa.target,manifest))
             qa.observe_roles()
