@@ -115,12 +115,8 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
   if (request.method === "GET" && request.headers.authorization === "Bearer whrctl_fixture_delivery_security") {
     const project = "11111111-1111-1111-1111-111111111111";
     const workspace = "22222222-2222-2222-2222-222222222222";
-    if (request.url === "/control/v2/projects/?environment=hookstride_invalid_environment") {
-      response.statusCode = 400;
-      response.end(JSON.stringify({environment:["Invalid environment"]}));
-      return;
-    }
     if (request.url === "/control/v2/projects/?environment=production") {
+      response.setHeader("X-Hookstride-Project-Environment", "v1:production");
       response.end(JSON.stringify([{id:project,account_id:workspace,name:"Fixture",slug:"fixture",environment:"production",role:"viewer",is_active:true}]));
       return;
     }

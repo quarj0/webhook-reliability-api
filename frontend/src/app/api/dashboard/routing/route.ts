@@ -41,7 +41,7 @@ function conditions(value:unknown):boolean{
 async function read(token:string,path:string){
   try{
     const response=await djangoFetch(path,{signal:AbortSignal.timeout(7000)},token);
-    return {status:response.status,data:await response.json().catch(()=>null) as unknown};
+    return {status:response.status,data:await response.json().catch(()=>null) as unknown,environmentReceipt:response.headers.get("X-Hookstride-Project-Environment")};
   }catch{return {status:503,data:null};}
 }
 async function allowedMethods(token:string,path:string){
@@ -56,14 +56,11 @@ async function allowed(token:string,path:string,method:string){
 async function access(projectId:string){
   const token=await sessionToken();
   if(!token)return {error:fail(401)};
-  // Both reads are scoped to the same authenticated actor, and no resource
-  // request is sent until the exact Production inventory has been verified.
-  const [gate, inventory]=await Promise.all([
-    read(token,"/control/v2/projects/?environment=hookstride_invalid_environment"),
-    read(token,"/control/v2/projects/?environment=production"),
-  ]);
-  if(gate.status!==400||!record(gate.data)||!Array.isArray(gate.data.environment))return {error:fail(gate.status===401?401:409)};
+  // Verify the exact version and environment on the same authenticated,
+  // uncached inventory; no project-resource request may precede that receipt.
+  const inventory=await read(token,"/control/v2/projects/?environment=production");
   if(inventory.status!==200)return {error:fail(inventory.status)};
+  if(inventory.environmentReceipt!=="v1:production")return {error:fail(409)};
   if(!Array.isArray(inventory.data)||!inventory.data.every(p=>record(p)&&uuid(p.id)&&uuid(p.account_id)&&p.environment==="production"&&p.is_active===true))return {error:fail(502)};
   const project=inventory.data.find(p=>p.id===projectId);
   if(!project)return {error:fail(404)};

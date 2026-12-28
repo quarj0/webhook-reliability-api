@@ -19,32 +19,68 @@ async function session(context:BrowserContext, scenario:string) {
   await context.addCookies([{name:"hookstride_web_session",value:fixtureSession(scenario),url:site,httpOnly:true}]);
 }
 
-test("signed bootstrap and overview launch independent authenticated preflight reads together", async({request})=>{
-  // The actual TLS fixture waits to see both independent preflight requests
-  // (all three including /me for bootstrap) before responding. No wall-clock
-  // speed assertion or browser network mock can hide a serialized regression.
-  const initial=await request.get(endpoint,{headers:signedHeaders("bootstrap")});
+test("signed bootstrap and overview use only one receipt-bearing inventory per preflight", async({request})=>{
+  // The actual TLS fixture waits for both profile and inventory in bootstrap,
+  // rejects all invalid-environment probes and flags repeated inventory reads.
+  // No wall-clock assertion or browser request mock can hide an extra lookup.
+  const bootstrapHeaders=signedHeaders("bootstrap");
+  const initial=await request.get(endpoint,{headers:bootstrapHeaders});
   expect(initial.status()).toBe(200);
   expect(initial.headers()["cache-control"]).toContain("no-store");
   expect((await initial.json()).projects.map((p:{id:string})=>p.id)).toEqual([project]);
-  const overview=await request.get(endpoint+"?section=overview&project="+project,{headers:signedHeaders("overview")});
+  expect((await request.get("/api/dashboard/account?page=1",{headers:bootstrapHeaders})).status()).toBe(200);
+  const headers=signedHeaders("overview");
+  const overview=await request.get(endpoint+"?section=overview&project="+project,{headers});
   expect(overview.status()).toBe(200);
   expect((await overview.json()).usage.allowance.events_remaining).toBe(37);
+  expect((await request.get("/api/dashboard/account?page=1",{headers})).status()).toBe(200);
+  const routeHeaders=signedHeaders("routing");
+  const routing=await request.get("/api/dashboard/routing?project="+project,{headers:routeHeaders});
+  expect(routing.status()).toBe(200);
+  expect(await routing.json()).toMatchObject({sources:[], routes:[], destinations:[]});
+  expect((await request.get("/api/dashboard/account?page=1",{headers:routeHeaders})).status()).toBe(200);
 });
 
-test("parallel preflight preserves failures and never accesses a project on denial", async({request})=>{
+test("receipt preflight preserves denials and rejects missing, wrong or duplicate scope", async({request})=>{
   for(const [scenario,status,target] of [
-    ["legacy",409,project],["gate401",401,project],["gate403",403,project],["gate410",410,project],
+    ["legacy",409,project],["wrongmode",409,project],["unknownversion",409,project],
+    ["duplicate",409,project],["testingrow",503,project],["inventory401",401,project],
     ["inventory403",403,project],["inventory410",410,project],["foreign",404,foreign],
   ] as const) {
-    const headers=signedHeaders(scenario);
-    const result=await request.get(endpoint+"?section=overview&project="+target,{headers});
-    expect(result.status(),scenario).toBe(status);
-    expect(result.headers()["cache-control"]).toContain("no-store");
-    // The isolated backend records any forbidden premature project-resource
-    // call and fails the subsequent same-actor profile request if one occurred.
-    const audit=await request.get("/api/dashboard/account?page=1",{headers});
-    expect(audit.status(),"No premature resource read for "+scenario).toBe(200);
+    for(const path of [endpoint+"?section=overview&project="+target,"/api/dashboard/routing?project="+target]) {
+      const headers={...signedHeaders(scenario),"X-Hookstride-Project-Environment":"v1:production"};
+      const result=await request.get(path,{headers});
+      // Routing retains its existing unavailable-resource mapping for 410.
+      const expected=path.startsWith("/api/dashboard/routing")&&status===410?503:status;
+      expect(result.status(),scenario+" "+path).toBe(expected);
+      expect(result.headers()["cache-control"]).toContain("no-store");
+      // The synthetic TLS backend records any invalid probe, repeated
+      // inventory or forbidden project resource call. Audit on the same token.
+      const audit=await request.get("/api/dashboard/account?page=1",{headers});
+      expect(audit.status(),"No unauthorized resource read for "+scenario).toBe(200);
+    }
+  }
+});
+
+test("same-origin signed mutations check the same inventory receipt and role", async({request})=>{
+  const tls="https://127.0.0.1:3215";
+  const source="55555555-5555-4555-8555-555555555555";
+  for(const [scenario,status,target] of [
+    ["legacy",409,project],["wrongmode",409,project],["duplicate",409,project],
+    ["testingrow",503,project],["viewer",403,project],["foreign",404,foreign],
+    ["mutation",204,project],
+  ] as const) {
+    for(const operation of ["project-delete","source-toggle"] as const) {
+      const headers={...signedHeaders(scenario),Origin:tls,"Content-Type":"application/json"};
+      const result=operation==="project-delete"?
+        await request.delete(tls+endpoint,{headers,ignoreHTTPSErrors:true,data:{project_id:target,confirmation_name:"Scope fixture"}}):
+        await request.post(tls+"/api/dashboard/routing",{headers,ignoreHTTPSErrors:true,
+          data:{action:"source_toggle",project_id:target,source_id:source,is_active:false}});
+      expect(result.status(),scenario+" "+operation).toBe(scenario==="mutation"&&operation==="source-toggle"?200:status);
+      expect(result.headers()["cache-control"]).toContain("no-store");
+      if(scenario==="mutation"&&operation==="source-toggle")expect(await result.json()).toMatchObject({state:"paused",is_active:false,acknowledged:true});
+      expect((await request.get("/api/dashboard/account?page=1",{headers})).status()).toBe(200);
+    }
   }
 });
 

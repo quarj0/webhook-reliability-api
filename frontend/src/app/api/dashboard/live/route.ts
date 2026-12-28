@@ -29,7 +29,7 @@ async function read(token: string, path: string, signal?: AbortSignal, headers?:
   try {
     const timeout = AbortSignal.timeout(5000);
     const response = await djangoFetch(path, { headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, token);
-    return { status: response.status, data: await response.json().catch(() => null) as unknown, keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", studioTest: response.headers.get("X-Hookstride-Test-Studio") === "v1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
+    return { status: response.status, data: await response.json().catch(() => null) as unknown, environmentReceipt: response.headers.get("X-Hookstride-Project-Environment"), keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", studioTest: response.headers.get("X-Hookstride-Test-Studio") === "v1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
       pollingGroupLimit: [1,3,10].includes(Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")))
         ? Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")) : 0 };
   } catch { return { status: 503, data: null }; }
@@ -75,13 +75,12 @@ function productionProjects(value: unknown): Row[] | null {
   return value;
 }
 
-// An invalid environment must be rejected by the deployed backend. A legacy
-// backend silently ignores this query parameter, so even an empty list alone
-// is not sufficient evidence that environment-qualified writes are supported.
-async function environmentGate(token: string, signal?: AbortSignal) {
-  const probe = await read(token, "/control/v2/projects/?environment=hookstride_invalid_environment", signal);
-  if (probe.status === 400 && record(probe.data) && Array.isArray(probe.data.environment)) return null;
-  if ([401, 403, 410, 429, 503].includes(probe.status)) return failure(probe.status);
+// Require the explicit version and environment receipt on the SAME trusted,
+// uncached, authenticated inventory response, including empty inventories.
+// Legacy deployments without it fail closed without issuing an invalid request.
+function environmentGate(inventory: Awaited<ReturnType<typeof read>>) {
+  if (inventory.status !== 200) return failure(inventory.status);
+  if (inventory.environmentReceipt === "v1:production") return null;
   return reply({ detail: "This backend has not enabled the environment-qualified project contract. Production integration is unavailable." }, 409);
 }
 
@@ -95,16 +94,14 @@ async function supportsMethod(token: string, path: string, method: string) {
 export async function GET(request: NextRequest) {
   const token = await sessionToken();
   if (!token) return failure(401);
-  // Start only same-authenticated-user, unscoped preflight reads together.
-  // No project resource is read until BOTH the deployed environment contract
-  // and the fresh project membership inventory have succeeded. No cache.
-  const gatePromise = environmentGate(token, request.signal);
-  const invalid = async () => (await gatePromise) ?? failure(400);
-  const preflight = (report = false) => Promise.all([
-    gatePromise,
-    read(token, "/control/v2/projects/?environment=production", request.signal,
-      report ? { "X-Hookstride-Project-Report": "1" } : undefined),
-  ]);
+  // No project resource is read until the trusted, fresh inventory and
+  // its exact Production receipt both succeed. No cache or synthetic probe.
+  const invalid = () => failure(400);
+  const preflight = async (report = false) => {
+    const inventory = await read(token, "/control/v2/projects/?environment=production", request.signal,
+      report ? { "X-Hookstride-Project-Report": "1" } : undefined);
+    return [environmentGate(inventory), inventory] as const;
+  };
   const query = request.nextUrl.searchParams;
   const section = query.get("section");
   const projectId = query.get("project");
@@ -366,8 +363,10 @@ export async function POST(request: NextRequest) {
   if (!record(body) || typeof body.account_id !== "string" || !uuid.test(body.account_id) ||
     typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120 ||
     Object.keys(body).some(k => k !== "account_id" && k !== "name")) return failure(400);
-  const gate = await environmentGate(token);
+  const inventory = await read(token, "/control/v2/projects/?environment=production");
+  const gate = environmentGate(inventory);
   if (gate) return gate;
+  if (!productionProjects(inventory.data)) return failure(502);
   if (!await supportsMethod(token, "/control/v2/projects/", "POST")) return failure(405);
   try {
     // Membership, quota and uniqueness are authoritative on the backend.
@@ -393,10 +392,9 @@ export async function DELETE(request: NextRequest) {
   if (!record(body) || typeof body.project_id !== "string" || !uuid.test(body.project_id) ||
       typeof body.confirmation_name !== "string" ||
       Object.keys(body).some(k => k !== "project_id" && k !== "confirmation_name")) return failure(400);
-  const gate = await environmentGate(token);
-  if (gate) return gate;
   const inventory = await read(token, "/control/v2/projects/?environment=production");
-  if (inventory.status !== 200) return failure(inventory.status);
+  const gate = environmentGate(inventory);
+  if (gate) return gate;
   const projects = productionProjects(inventory.data);
   if (!projects) return failure(502);
   const project = projects.find(p => p.id === body.project_id);
@@ -432,10 +430,9 @@ async function keyMutation(token: string, body: Row) {
       (body.name !== undefined && !shortString(body.name,120)) ||
       (body.expires_days !== undefined && (typeof body.expires_days !== "number" || !Number.isInteger(body.expires_days) || body.expires_days < 1 || body.expires_days > 3650)))) return failure(400);
   if (action === "delete" && typeof body.confirmation_name !== "string") return failure(400);
-  const gate = await environmentGate(token);
-  if (gate) return gate;
   const inventory = await read(token, "/control/v2/projects/?environment=production");
-  if (inventory.status !== 200) return failure(inventory.status);
+  const gate = environmentGate(inventory);
+  if (gate) return gate;
   const projects = productionProjects(inventory.data);
   if (!projects) return failure(502);
   const project = projects.find(p => p.id === projectId);
@@ -526,10 +523,9 @@ async function dashboardManualReplay(token:string,body:Row) {
       eventIDs.length<1 || eventIDs.length>25 || (action==="single"&&eventIDs.length!==1) ||
       !eventIDs.every((id:unknown)=>typeof id==="string"&&uuid.test(id)&&id===id.toLowerCase()) ||
       new Set(eventIDs).size!==eventIDs.length) return failure(400);
-  const gate=await environmentGate(token);
-  if(gate)return gate;
   const inventory=await read(token,"/control/v2/projects/?environment=production");
-  if(inventory.status!==200)return failure(inventory.status);
+  const gate=environmentGate(inventory);
+  if(gate)return gate;
   const projects=productionProjects(inventory.data);
   if(!projects)return failure(502);
   const project=projects.find(p=>p.id===projectId);
@@ -566,10 +562,9 @@ async function configureRecovery(token: string, body: Row) {
       typeof projectId !== "string" || !uuid.test(projectId) || typeof destinationId !== "string" ||
       !uuid.test(destinationId) || (trigger !== "successful_delivery" && trigger !== "scheduled_sweeps") ||
       typeof cap !== "number" || !Number.isSafeInteger(cap) || cap < 1 || cap > 10) return failure(400);
-  const gate = await environmentGate(token);
-  if (gate) return gate;
   const inventory = await read(token, "/control/v2/projects/?environment=production");
-  if (inventory.status !== 200) return failure(inventory.status);
+  const gate = environmentGate(inventory);
+  if (gate) return gate;
   const projects = productionProjects(inventory.data);
   if (!projects) return failure(502);
   const project = projects.find(p => p.id === projectId);
@@ -623,10 +618,9 @@ async function destinationMutation(token: string, body: Row) {
   if (action === "status" && typeof body.is_active !== "boolean") return failure(400);
   if (action === "auto_replay" && typeof body.auto_replay_enabled !== "boolean") return failure(400);
   if (action === "delete" && typeof body.confirmation_name !== "string") return failure(400);
-  const gate = await environmentGate(token);
-  if (gate) return gate;
   const inventory = await read(token, "/control/v2/projects/?environment=production");
-  if (inventory.status !== 200) return failure(inventory.status);
+  const gate = environmentGate(inventory);
+  if (gate) return gate;
   const projects = productionProjects(inventory.data);
   if (!projects) return failure(502);
   const project = projects.find(p => p.id === projectId);
@@ -857,10 +851,9 @@ async function ingressMutation(token:string, body:Row) {
        !shortString(body.event_pattern,160)))return failure(400);
     if(action==="create_condition_route"&&!validConditions(body.conditions))return reply({detail:"Use a valid all/any condition set with 1–5 equality or existence rules."},400);
   }
-  const gate=await environmentGate(token);
-  if(gate)return gate;
   const inventory=await read(token,"/control/v2/projects/?environment=production");
-  if(inventory.status!==200)return failure(inventory.status);
+  const gate=environmentGate(inventory);
+  if(gate)return gate;
   const projects=productionProjects(inventory.data);
   if(!projects)return failure(502);
   const project=projects.find(p=>p.id===projectId);
@@ -944,7 +937,8 @@ function fieldMapValid(format:unknown, value:unknown): boolean {
 }
 async function contractAccess(token:string, projectId:string, destination:string, scopedInventory?: Awaited<ReturnType<typeof read>>) {
   const inventory=scopedInventory ?? await read(token,"/control/v2/projects/?environment=production");
-  if(inventory.status!==200)return {error:failure(inventory.status)};
+  const gate=environmentGate(inventory);
+  if(gate)return {error:gate};
   const projects=productionProjects(inventory.data);
   if(!projects)return {error:failure(502)};
   const project=projects.find(p=>p.id===projectId);
@@ -984,8 +978,6 @@ async function deliveryContractMutation(token:string,body:Row) {
     if(!shortString(body.event_type,160)||typeof body.payload_json!=="string"||new TextEncoder().encode(body.payload_json).length>16384)return failure(400);
     try{JSON.parse(body.payload_json);}catch{return failure(400);}
   }
-  const gate=await environmentGate(token);
-  if(gate)return gate;
   const access=await contractAccess(token,project,destination);
   if(access.error)return access.error;
   if(!access.canManage)return failure(403);
@@ -1118,7 +1110,8 @@ function validRegistrationKey(v:unknown):v is Row & {id:string;source:string;end
 }
 async function referenceAccess(token:string,projectId:string,scopedInventory?: Awaited<ReturnType<typeof read>>){
   const inventory=scopedInventory ?? await read(token,"/control/v2/projects/?environment=production");
-  if(inventory.status!==200)return {error:failure(inventory.status)};
+  const gate=environmentGate(inventory);
+  if(gate)return {error:gate};
   const projects=productionProjects(inventory.data);
   if(!projects)return {error:failure(502)};
   const project=projects.find(p=>p.id===projectId);
@@ -1178,7 +1171,6 @@ async function referenceMutation(token:string,body:Row){
     if(action==="bind"&&!shortString(body.reference,255))return failure(400);
     if(action==="issue"&&(!shortString(body.name,120)||typeof body.expires_days!=="number"||!Number.isInteger(body.expires_days)||body.expires_days<1||body.expires_days>365))return failure(400);
   }
-  const gate=await environmentGate(token);if(gate)return gate;
   const access=await referenceAccess(token,projectId);
   if(access.error)return access.error;if(!access.canManage)return failure(403);
   const root=access.root!;
@@ -1228,7 +1220,6 @@ async function referenceMutation(token:string,body:Row){
 async function deleteReferenceBinding(token:string,projectId:string,body:Row) {
   if(Object.keys(body).some(key=>!["reference_action","project_id","binding_id","confirmation_reference"].includes(key))||
      typeof body.binding_id!=="string"||!uuid.test(body.binding_id)||!shortString(body.confirmation_reference,255))return failure(400);
-  const gate=await environmentGate(token);if(gate)return gate;
   const access=await referenceAccess(token,projectId);
   if(access.error)return access.error;
   if(!access.canManage)return failure(403);

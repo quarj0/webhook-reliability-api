@@ -39,11 +39,11 @@ export function analyticsFixture(request, response) {
   const scenario = match[1], url = new URL(request.url, 'https://fixture.invalid');
   const plan = scenario === 'customfree' ? 'free' : ['free','flex','custom'].includes(scenario) ? scenario : 'team';
   if (request.method === 'GET' && url.pathname === '/control/v2/me/') { send(response, 200, { user, memberships: [{ account_id: analyticsWorkspace, account_name: 'Verified workspace', role: 'owner' }] }); return true; }
-  if (request.method === 'GET' && request.url === '/control/v2/projects/?environment=hookstride_invalid_environment') { send(response, scenario === 'legacy' ? 200 : 400, { environment: ['Invalid environment'] }); return true; }
   if (request.method === 'GET' && request.url === '/control/v2/projects/?environment=production') {
     const projects = [analyticsProject, analyticsOtherProject].map((id, i) => ({ id, account_id: analyticsWorkspace, account_name: 'Verified workspace', name: i === 0 ? 'Measured project' : 'Second project', slug: `project-${i}`, environment: scenario === 'testing' ? 'testing' : 'production', role: scenario === 'norole' ? 'unknown' : scenario === 'viewer' ? 'viewer' : scenario === 'contributor' ? 'contributor' : 'owner', is_active: true,
       workspace_plan_features: { version: 1, plan, included: { advanced_analytics: plan === 'team' || plan === 'custom' } } }));
-    send(response, 200, scenario === 'foreign' ? [] : projects); return true;
+    send(response, 200, scenario === 'foreign' ? [] : projects,
+      scenario === 'legacy' ? {} : {'X-Hookstride-Project-Environment':'v1:production'}); return true;
   }
   if (request.method === 'OPTIONS') { send(response, 200, {}, { Allow: 'GET, POST, DELETE' }); return true; }
   const analytics = /^\/control\/v2\/projects\/([0-9a-f-]+)\/advanced-analytics\/$/.exec(url.pathname);
