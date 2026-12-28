@@ -53,6 +53,14 @@ func (r *commissionedBillingRuntime) Close() {
 
 func (r *commissionedBillingRuntime) refresh(ctx context.Context) error {
 	var result error
+	// Even an idle base reader is an actual pinned service, not inferred
+	// from the router or writer credentials. Probe its physical connection
+	// independently of the three mandatory writer heartbeat renewals.
+	baseCtx, cancelBase := context.WithTimeout(ctx, 3*time.Second)
+	if r.legacy == nil || r.legacy.Ping(baseCtx) != nil {
+		result = errors.New("versioned billing base receipt unavailable")
+	}
+	cancelBase()
 	for _, entry := range []struct{
 		db *pgxpool.Pool
 		kind string

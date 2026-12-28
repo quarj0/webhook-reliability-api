@@ -3519,6 +3519,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 "event_plan_scope_publisher.sql",
                 "versioned_billing_router.sql","versioned_billing_role_heartbeat.sql",
                 "versioned_billing_connection_identity.sql",
+                "versioned_billing_operational_readiness.sql",
             ):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
             cursor.execute(
@@ -3592,7 +3593,58 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             )
 
         dsn=billing_dsn(role,password)
+        # Physical connection evidence is recorded only on a real authenticated
+        # restricted TLS session, never by owner configuration or a fake heartbeat.
+        def observation_matrix(requested_target=self.target, manifest="b"*64):
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT * FROM hookstride_data."
+                    "versioned_billing_connection_observations(%s,%s)",
+                    (requested_target,manifest),
+                )
+                return dict(cursor.fetchall())
+        matrix=observation_matrix()
+        self.assertEqual(len(matrix),17)
+        self.assertFalse(any(matrix.values()))
+        with (
+            self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                """INSERT INTO hookstride_data.versioned_billing_service_observation
+                   SELECT 'base','billing_base_fixture'::regrole::oid,%s,%s,
+                          clock_timestamp(),clock_timestamp()+interval '1 minute'""",
+                (self.target,"b"*64),
+            )
+        base_dsn=billing_dsn("billing_base_fixture","synthetic-billing-base")
+        with connect(base_dsn,autocommit=True) as base:
+            base.execute("BEGIN READ ONLY")
+            # Existing physical identity locks its pin, so a read-only
+            # transaction cannot manufacture a durable service observation.
+            with self.assertRaises(Error):
+                base.execute(
+                    "SELECT * FROM hookstride_data.versioned_billing_connection_identity()",
+                )
+            base.execute("ROLLBACK")
+            self.assertFalse(observation_matrix()["base"])
+            base.execute("SELECT * FROM hookstride_data.versioned_billing_connection_identity()")
+            self.assertTrue(observation_matrix()["base"])
+            with self.assertRaises(Error):
+                base.execute("SELECT * FROM hookstride_data.versioned_billing_service_observation")
         with connect(dsn,autocommit=True) as router:
+            router.execute("SELECT * FROM hookstride_data.versioned_billing_connection_identity()")
+            matrix=observation_matrix()
+            self.assertEqual(
+                {kind for kind,observed in matrix.items() if observed},{"base","router"},
+            )
+            self.assertFalse(any(observation_matrix(uuid4()).values()))
+            self.assertFalse(any(observation_matrix(manifest="c"*64).values()))
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE hookstride_data.versioned_billing_router_runtime "
+                               "SET commissioning_until=clock_timestamp()+interval '1 second'")
+            self.assertFalse(observation_matrix()["router"])
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE hookstride_data.versioned_billing_router_runtime "
+                               "SET commissioning_until=clock_timestamp()+interval '1 hour'")
             router.execute(
                 "SELECT hookstride_data.versioned_billing_router_heartbeat(%s,%s)",
                 (self.target,"b"*64),

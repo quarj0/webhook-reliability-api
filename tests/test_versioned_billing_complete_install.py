@@ -65,6 +65,7 @@ SQL_ORDER = (
     "versioned_mtls_client_ingress.sql",
     "versioned_mtls_client_readiness.sql",
     "versioned_hold_worker_runtime.sql",
+    "versioned_billing_operational_readiness.sql",
 )
 EXPLICIT_TRANSACTIONS = frozenset(
     path for path in SQL_ORDER if path.startswith("experimental/")
@@ -183,6 +184,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
             self.assertEqual(cursor.fetchone(), (True,))
             for relation in (
                 "versioned_billing_connection_pin", "versioned_billing_role_commission",
+                "versioned_billing_service_observation",
                 "versioned_billing_router_runtime", "event_plan_outbound_runtime",
                 "event_plan_inbound_runtime", "event_plan_scope_publisher_runtime",
                 "custom_scope_publisher_runtime", "event_plan_meter_lots", "custom_period_grants",
