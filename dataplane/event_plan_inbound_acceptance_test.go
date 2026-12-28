@@ -87,7 +87,7 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 		sequence++
 		req.Header.Set("Content-Type", "application/json")
 		switch provider {
-		case "shopify", "checkout", "sumsub", "gitbucket", "github", "lemon_squeezy":
+		case "shopify", "checkout", "sumsub", "gitbucket", "github", "lemon_squeezy", "gocardless":
 			mac := hmac.New(sha256.New, []byte(secret))
 			mac.Write([]byte(body))
 			if !valid {
@@ -109,6 +109,8 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 				req.Header.Set("X-Github-Event", "unsigned.topic."+strconv.Itoa(sequence))
 			case "lemon_squeezy":
 				req.Header.Set("X-Signature", hex.EncodeToString(mac.Sum(nil)))
+			case "gocardless":
+				req.Header.Set("Webhook-Signature",hex.EncodeToString(mac.Sum(nil)))
 			}
 		case "paystack", "monnify":
 			mac := hmac.New(sha512.New, []byte(secret))
@@ -116,6 +118,12 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 			header := "X-Paystack-Signature"
 			if provider == "monnify" { header = "monnify-signature" }
 			req.Header.Set(header, hex.EncodeToString(mac.Sum(nil)))
+		case "hubspot":
+			timestamp := strconv.FormatInt(time.Now().UnixMilli(),10)
+			mac := hmac.New(sha256.New, []byte(secret))
+			if valid { mac.Write([]byte(http.MethodPost+req.URL.String()+body+timestamp)) } else { mac.Write([]byte("wrong-body")) }
+			req.Header.Set("X-HubSpot-Request-Timestamp",timestamp)
+			req.Header.Set("X-HubSpot-Signature-v3",base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 		case "stripe":
 			mac := hmac.New(sha256.New, []byte(secret))
 			if valid { mac.Write([]byte(timestamp+"."+body)) } else { mac.Write([]byte("wrong-body")) }
@@ -189,6 +197,52 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 		}
 		return
 	}
+	if provider=="gocardless" || provider=="hubspot" {
+		record := func(id, event, n string, attempt int) string {
+			if provider=="gocardless" {
+				return `{"id":"`+id+`","resource_type":"fixture","action":"`+event+`","n":`+n+`}`
+			}
+			return `{"eventId":7,"source":"`+id+`","subscriptionType":"fixture.`+event+`","attemptNumber":`+
+				strconv.Itoa(attempt)+`,"n":`+n+`}`
+		}
+		envelope := func(items ...string) string {
+			list := "["+strings.Join(items,",")+"]"
+			if provider=="gocardless" { return `{"events":`+list+`}` }
+			return list
+		}
+		readBatch := func(data []byte) []inboundResult {
+			t.Helper()
+			var batch struct{ Events []inboundResult `json:"events"` }
+			if json.Unmarshal(data,&batch)!=nil || len(batch.Events)!=2 {
+				t.Fatal("invalid batch receipts")
+			}
+			for _, x:=range batch.Events {
+				if !uuidPattern.MatchString(x.ID) { t.Fatal("incorrect batch receipt identity") }
+			}
+			return batch.Events
+		}
+		// UseNumber must preserve 1.0e+2 rather than normalizing to 100.
+		small:=record("one","fanout","1.0e+2",1)
+		first:=record("one","fanout",strings.Repeat(" ",65537-len(small))+"1.0e+2",1)
+		zero:=record("two","unmatched","2",1)
+		body:=envelope(first,zero)
+		send(source,body,false,401)
+		send(foreign,body,true,404)
+		initial:=readBatch(send(source,body,true,200))
+		if initial[0].Routed!=2 || initial[1].Routed!=0 || initial[0].Duplicate || initial[1].Duplicate {
+			t.Fatal("incorrect fanout/zero-route batch")
+		}
+		retry:=readBatch(send(source,envelope(record("one","fanout","1.0e+2",9),record("two","unmatched","2",9)),true,200))
+		for index,x:=range retry {
+			if !x.Duplicate || x.ID!=initial[index].ID { t.Fatal("canonical retry receipt changed") }
+		}
+		if provider=="gocardless" {
+			// Earlier new record in this transaction must roll back with the
+			// later conflicting existing provider ID, including meter/outbox.
+			send(source,envelope(record("rollback-first","fanout","3",1),record("one","fanout","4",1)),true,409)
+		}
+		return
+	}
 	if strings.HasPrefix(mode, "provider-") {
 		providerBody := func(id, event, n string) string {
 			// Include distinct signed provider paths, but keep a competing
@@ -222,6 +276,23 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 			}
 			next := parse(send(source, providerBody("zero-route","fixture.unmatched","2"), true, 200),0,false)
 			if next.ID == first.ID { t.Fatal("distinct zero-route provider notification lost identity") }
+		}
+		return
+	}
+	if mode == "advanced" {
+		prefix := `{"id":"typed-one","type":"fixture.fanout","nullable":null,"n":`
+		body := prefix + strings.Repeat(" ", 65537-len(prefix)-2) + "1}"
+		send(source, body, false, 401)
+		send(foreign, body, true, 404)
+		first := parse(send(source,body,true,200),1,false)
+		if parse(send(source,body,true,200),1,true).ID != first.ID {
+			t.Fatal("typed route duplicate changed")
+		}
+		send(source,`{"id":"typed-one","type":"fixture.fanout","nullable":null,"n":2}`,true,409)
+		second := parse(send(source,`{"id":"typed-two","type":"fixture.fanout","nullable":null,"n":2}`,true,200),1,false)
+		zero := parse(send(source,`{"id":"typed-zero","type":"fixture.fanout","n":1}`,true,200),0,false)
+		if second.ID==first.ID || zero.ID==first.ID || zero.ID==second.ID {
+			t.Fatal("typed route distinct receipts merged")
 		}
 		return
 	}

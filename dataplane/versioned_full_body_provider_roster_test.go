@@ -30,7 +30,13 @@ func TestVersionedSingleBodyProviderRosterMatchesActualRegistry(t *testing.T) {
 		delete(sqlRoster,spec.Slug)
 	}
 	if len(sqlRoster)!=0 { t.Fatal("SQL contains unknown registry providers") }
+	for _, provider := range []string{"gocardless","hubspot"} {
+		if !versionedBatchProvider(provider) { t.Fatal("authenticated batch provider absent",provider) }
+	}
 	for _, unsupported := range []string{"braintree","hubspot","gocardless","okta","twilio","mailgun","unknown"} {
-		if versionedManagedProvider(unsupported) { t.Fatal("unsafe raw shape became billable",unsupported) }
+		if versionedManagedProvider(unsupported) { t.Fatal("unsafe single shape became billable",unsupported) }
+		if unsupported!="hubspot" && unsupported!="gocardless" && versionedBatchProvider(unsupported) {
+			t.Fatal("unsafe batch shape became billable",unsupported)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -40,30 +41,64 @@ func newEventPlanManagedInbound(db *pgxpool.Pool, encodedKey string) (*managedIn
 	return managed, nil
 }
 
-func (s eventPlanInboundStore) acceptInbound(ctx context.Context, source inboundSource, msg inboundMessage) (inboundResult, error) {
+type versionedInboundQueryer interface {
+	QueryRow(context.Context,string,...any) pgx.Row
+}
+
+func (s eventPlanInboundStore) acceptInbound(ctx context.Context, source inboundSource, msg inboundMessage) (inboundResult,error) {
+	if isInboundBatchProvider(source.Provider) {
+		return inboundResult{}, errors.New("versioned batch requires atomic admission")
+	}
+	return s.acceptMeasured(ctx,s.db,source,msg,false)
+}
+
+func (s eventPlanInboundStore) acceptInboundBatch(ctx context.Context,source inboundSource,messages []inboundMessage) ([]inboundResult,error) {
+	if !versionedBatchProvider(source.Provider) || len(messages)==0 || len(messages)>inboundBatchLimit(source.Provider) {
+		return nil,errors.New("versioned batch authority unavailable")
+	}
+	total:=0
+	for _, msg:=range messages {
+		total+=len(msg.Body)
+		if total>maxPayload { return nil,errors.New("versioned batch exceeds payload bound") }
+	}
+	tx,err:=s.db.BeginTx(ctx,pgx.TxOptions{})
+	if err!=nil { return nil,err }
+	defer tx.Rollback(ctx)
+	results:=make([]inboundResult,0,len(messages))
+	for _, msg:=range messages {
+		result,err:=s.acceptMeasured(ctx,tx,source,msg,true)
+		if err!=nil { return nil,err }
+		results=append(results,result)
+	}
+	if err:=tx.Commit(ctx); err!=nil { return nil,err }
+	return results,nil
+}
+
+func (s eventPlanInboundStore) acceptMeasured(ctx context.Context,db versionedInboundQueryer,source inboundSource,msg inboundMessage,batch bool) (inboundResult,error) {
 	// The commissioned shapes are fully body-bound managed JSON with
-	// basic rule routing only. Do not silently bill partial/form/multipart
-	// receipts or reference/advanced/transformed routes.
-	if !versionedManagedProvider(source.Provider) || source.ReferenceRouting || len(source.Transforms) != 0 ||
+	// basic and paid typed routing. Do not silently bill partial/form/multipart
+	// receipts or reference/transformed routes.
+	if (!batch && !versionedManagedProvider(source.Provider)) || (batch && !versionedBatchProvider(source.Provider)) || source.ReferenceRouting || len(source.Transforms) != 0 ||
 		len(msg.Transformed) != 0 || !uuidPattern.MatchString(source.ID) ||
 		!uuidPattern.MatchString(source.Project) || !uuidPattern.MatchString(source.activation) ||
 		len(source.snapshot) == 0 || len(msg.Destinations) > maxFanout {
 		return inboundResult{}, errors.New("versioned inbound authority unavailable")
 	}
 	for _, route := range source.Routes {
-		if route.Reference != "" || len(route.Conditions) != 0 || route.TypedConditions != nil {
+		if route.Reference != "" || len(route.Conditions) != 0 || !route.validConditions() {
 			return inboundResult{}, errors.New("versioned inbound route unavailable")
 		}
 	}
 	_, eligible := msg.rawPayloadSize.proposedPayloadUnits()
-	if !eligible || msg.rawPayloadSize.origin != rawInboundJSON ||
-		msg.rawPayloadSize.bytes != len(msg.Body) || msg.Fingerprint != sha256.Sum256(msg.Body) {
+	if !eligible || msg.rawPayloadSize.bytes != len(msg.Body) ||
+		(!batch && (msg.rawPayloadSize.origin!=rawInboundJSON || msg.Fingerprint!=sha256.Sum256(msg.Body))) ||
+		(batch && msg.rawPayloadSize.origin!=rawInboundBatchRecord) {
 		return inboundResult{}, errors.New("versioned inbound body evidence unavailable")
 	}
 	snapshotDigest := sha256.Sum256(source.snapshot)
 	destinations := append([]string{}, msg.Destinations...)
 	var data []byte
-	err := s.db.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 	    SELECT result FROM hookstride_data.event_plan_accept_inbound(
 	        $1::uuid,$2::uuid,$3::uuid,$4::bytea,$5::text,$6::text,$7::text,$8::text[])`,
 		source.ID, source.Project, source.activation, snapshotDigest[:],
@@ -110,4 +145,12 @@ func versionedManagedProvider(provider string) bool {
 		inboundRawPayloadOrigin(provider, "application/json", false) == rawInboundJSON
 }
 
+func versionedBatchProvider(provider string) bool {
+	spec,ok:=defaultSourceReg.Get(provider)
+	return ok && spec.Slug==provider && spec.Verified &&
+		(provider=="gocardless" || provider=="hubspot") &&
+		inboundRawPayloadOrigin(provider,"application/json",true)==rawInboundBatchRecord
+}
+
 var _ inboundAcceptor = eventPlanInboundStore{}
+var _ inboundBatchAcceptor = eventPlanInboundStore{}
