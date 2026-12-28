@@ -2,14 +2,17 @@
 
 import os
 from contextlib import ExitStack
+from datetime import UTC
 from uuid import UUID
 
 import psycopg
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
+from django.utils import timezone
 from psycopg.conninfo import conninfo_to_dict
 
-from apps.billing.go_escrow import GoEscrowConflict, _target_identity
+from apps.billing.go_escrow import GoEscrowConflict, _target_identity, reconcile_open_usage
+from apps.billing.models import WorkspaceGoAllocation
 from apps.controlplane.go_delivery_sync import delivery_config_key
 from apps.controlplane.go_fleet_commission import _require_guards, commission_workspace
 from apps.controlplane.go_inbound_sync import inbound_config_key
@@ -41,6 +44,16 @@ def sync_studio_verifier(target, expected_target):
                    public_key=EXCLUDED.public_key, expires_at=EXCLUDED.expires_at""",
             (bytes(public), expected_target),
         )
+
+
+def refresh_usage(target, workspace, target_id):
+    # Observe cumulative admissions without settling or debiting the grant again.
+    month = timezone.now().astimezone(UTC).date().replace(day=1)
+    allocation_id = WorkspaceGoAllocation.objects.filter(
+        workspace_id=workspace, target_id=target_id, month=month, consumed__isnull=True,
+    ).values_list("pk", flat=True).first()
+    if allocation_id is not None:
+        reconcile_open_usage(target, workspace_id=workspace, allocation_id=allocation_id)
 
 
 def active_workspace_ids():
@@ -221,6 +234,11 @@ class Command(BaseCommand):
             except (DatabaseError, psycopg.Error):
                 self.stderr.write("Studio verifier sync unavailable. Existing trust will expire.")
             for workspace in active_workspace_ids():
+                try:
+                    refresh_usage(target, workspace, options["expected_target_id"])
+                except (GoEscrowConflict, DatabaseError, psycopg.Error,
+                        WorkspaceGoAllocation.DoesNotExist):
+                    self.stderr.write(f"Workspace {workspace} usage refresh failed.")
                 try:
                     state = commission_workspace(
                         target,

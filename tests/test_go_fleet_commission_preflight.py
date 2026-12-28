@@ -119,3 +119,57 @@ def test_apply_materializes_bounded_scope_without_server_side_cursor(preflight, 
     ):
         Command().handle(check=False, apply=True, expected_target_id=TARGET)
     assert seen == sorted(account.pk for account in accounts[:3])
+
+
+@pytest.mark.django_db
+def test_apply_observes_usage_even_when_previous_workspace_observation_failed(preflight):
+    _, _, commission, _, _ = preflight
+    commission.return_value = "refreshed"
+    workspaces = [UUID(int=1), UUID(int=2)]
+    with (
+        patch(f"{MODULE}.active_workspace_ids", return_value=workspaces),
+        patch(f"{MODULE}.WorkspaceGoAllocation.objects.filter") as query,
+        patch(f"{MODULE}.reconcile_open_usage", side_effect=[psycopg.Error(), None]) as observe,
+    ):
+        query.return_value.values_list.return_value.first.return_value = UUID(int=3)
+        Command().handle(check=False, apply=True, expected_target_id=TARGET)
+    assert commission.call_count == 2
+    assert [call.kwargs["workspace_id"] for call in observe.call_args_list] == workspaces
+    assert all(call.kwargs["allocation_id"] == UUID(int=3) for call in observe.call_args_list)
+    assert all(call.kwargs["target_id"] == TARGET and call.kwargs["consumed__isnull"]
+               for call in query.call_args_list)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_refresh_reports_cumulative_go_sends_once():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.billing.go_escrow import _publish_open_usage
+    from apps.billing.models import WorkspaceGoAllocation
+    from apps.controlplane.management.commands.commission_go_fleet import refresh_usage
+    from apps.webhooks.allowances import usage_snapshot
+
+    workspace = Account.objects.create(name="Usage", slug="usage")
+    project = Project.objects.create(account=workspace, name="Production", slug="prod")
+    now = timezone.now()
+    WorkspaceGoAllocation.objects.create(
+        workspace=workspace, epoch=1, target_id=TARGET, month=now.date().replace(day=1),
+        source="free", expires_at=now + timedelta(days=1), units=100,
+        project_ids=[str(project.pk)],
+    )
+    before = usage_snapshot(project)["events_remaining"]
+    with patch(f"{MODULE}.reconcile_open_usage") as observe:
+        for count in (1, 1, 3):
+            def publish(target, *, workspace_id, allocation_id, accepted=count):
+                return _publish_open_usage(
+                    workspace_id, allocation_id, accepted, {str(project.pk): accepted}, now,
+                )
+
+            observe.side_effect = publish
+            refresh_usage(None, workspace.pk, TARGET)
+            snapshot = usage_snapshot(project)
+            assert snapshot["events_accepted"] == count
+            assert snapshot["workspace_monthly_events"] == count
+            assert snapshot["events_remaining"] == before - count
