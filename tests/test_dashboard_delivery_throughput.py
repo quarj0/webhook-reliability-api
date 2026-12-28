@@ -92,3 +92,26 @@ class DashboardDeliveryThroughputTests(TestCase):
     def test_long_window_keeps_existing_plan_gate(self):
         response = self.client.get(self.path(self.project), {"window": "30d"})
         self.assertEqual(response.status_code, 403)
+
+    @override_settings(HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=True)
+    def test_retention_is_independent_of_advanced_reports(self):
+        from apps.billing.models import WorkspaceEnterpriseContract
+        from apps.billing.workspace_entitlements import workspace_plan_features
+
+        path = self.path(self.project)
+        for plan, days in (("flex", 30), ("team", 90)):
+            with patch("apps.billing.workspace_entitlements.effective_resource_plan",
+                       return_value=plan):
+                self.assertEqual(self.client.get(path, {"window": f"{days}d"}).status_code, 200)
+                self.assertEqual(self.client.get(path, {"window": f"{days+1}d"}).status_code, 403)
+        now = timezone.now()
+        contract = WorkspaceEnterpriseContract.objects.create(
+            workspace=self.project.account, reference="custom-history",
+            valid_from=now, valid_until=now + timedelta(days=30), retention_days=135,
+        )
+        self.assertEqual(workspace_plan_features(self.project.account_id)["retention_days"], 135)
+        self.assertEqual(self.client.get(path, {"window": "135d"}).status_code, 200)
+        self.assertEqual(self.client.get(path, {"window": "136d"}).status_code, 403)
+        contract.status = "revoked"
+        contract.save()
+        self.assertEqual(self.client.get(path, {"window": "135d"}).status_code, 403)

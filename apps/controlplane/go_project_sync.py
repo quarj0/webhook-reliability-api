@@ -9,7 +9,7 @@ from django.db import connection, transaction
 from apps.api_keys.capabilities import scoped_go_digest, scoped_issuance_configured
 from apps.api_keys.scopes import issuable_project_scopes
 from apps.billing.plan_policy import FEATURE_PLANS
-from apps.billing.workspace_entitlements import feature_tier, workspace_entitlement
+from apps.billing.workspace_entitlements import feature_tier, history_days, workspace_entitlement
 from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
 from apps.controlplane.go_history_key import sync_history_key
 from apps.controlplane.go_inbound_sync import seal_managed_source_projection, sync_inbound_sources
@@ -40,6 +40,7 @@ class IntakeConfiguration:
     environment: str = Project.Environment.PRODUCTION
     key_scopes: dict[bytes, list[str] | None] = field(default_factory=dict)
     mtls: MTLSConfiguration = field(default_factory=MTLSConfiguration)
+    retention_days: int = settings.WEBHOOK_FREE_LOG_RETENTION_DAYS
 
 
 class ProjectSyncConflict(Exception):
@@ -149,6 +150,7 @@ def read_locked_configuration(
         return IntakeConfiguration(
             limit=limit,
             keys=active_keys,
+        retention_days=history_days(project.account_id) if not fleet else None,
             destinations=destination_names,
             polling_destinations=polling_destinations,
             environment=project.environment,
@@ -233,6 +235,7 @@ def read_locked_configuration(
     return IntakeConfiguration(
         limit=limit,
         keys=active_keys,
+        retention_days=history_days(project.account_id) if not fleet else None,
         destinations=destination_names,
         polling_destinations=polling_destinations,
         delivery=delivery,
@@ -294,7 +297,7 @@ def sync_project(
                WHERE projects.config_expires_at IS NOT NULL
                  AND projects.environment = EXCLUDED.environment""",
             (
-                project_id, config.limit, settings.WEBHOOK_FREE_LOG_RETENTION_DAYS,
+                project_id, config.limit, config.retention_days,
                 config.environment,
             ),
         )

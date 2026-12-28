@@ -73,18 +73,18 @@ func (a api) advancedAnalytics(w http.ResponseWriter, r *http.Request) {
 	}
 	params, parseErr := url.ParseQuery(r.URL.RawQuery)
 	if parseErr != nil {
-		writeError(w, http.StatusBadRequest, "choose 1h, 24h, 7d or 30d")
+		writeError(w, http.StatusBadRequest, "invalid analytics window")
 		return
 	}
 	window := "7d"
 	if len(params) == 1 && len(params["window"]) == 1 {
 		window = params.Get("window")
 	} else if len(params) > 0 {
-		writeError(w, http.StatusBadRequest, "choose 1h, 24h, 7d or 30d")
+		writeError(w, http.StatusBadRequest, "invalid analytics window")
 		return
 	}
 	if _, ok := throughputWindows[window]; !ok {
-		writeError(w, http.StatusBadRequest, "choose 1h, 24h, 7d or 30d")
+		writeError(w, http.StatusBadRequest, "invalid analytics window")
 		return
 	}
 	if a.analyticsReader == nil {

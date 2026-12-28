@@ -6,7 +6,6 @@ from pathlib import Path
 from threading import BoundedSemaphore
 from uuid import UUID
 
-from django.conf import settings
 from django.db import DatabaseError, connection, transaction
 from django.http import Http404
 from django.utils import timezone
@@ -17,7 +16,7 @@ from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, Va
 from rest_framework.response import Response
 
 from apps.billing.enterprise_contracts import active_enterprise_contract
-from apps.billing.workspace_entitlements import effective_resource_plan
+from apps.billing.workspace_entitlements import effective_resource_plan, history_days
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.base import ControlPlaneAuthenticatedView
@@ -281,13 +280,7 @@ def authorize(user, project_id):
                 "feature": "advanced_analytics",
             }
         )
-    # Use the actual legacy prune policy; do not claim negotiated retention
-    # before Custom retention has been commissioned.
-    retention = {
-        "team": settings.WEBHOOK_TEAM_LOG_RETENTION_DAYS,
-        "flex": settings.WEBHOOK_EVENT_RETENTION_DAYS,
-        "free": settings.WEBHOOK_FREE_LOG_RETENTION_DAYS,
-    }.get(plan, settings.WEBHOOK_FREE_LOG_RETENTION_DAYS)
+    retention = history_days(project.account_id, plan)
     return project, retention
 
 
@@ -336,7 +329,9 @@ class ProjectAdvancedAnalyticsView(ControlPlaneAuthenticatedView):
         params = request.query_params
         window = params.get("window", "7d")
         if set(params) - {"window"} or len(params.getlist("window")) > 1 or window not in WINDOWS:
-            raise ValidationError({"window": "Choose 1h, 24h, 7d or 30d."})
+            raise ValidationError({"window": "Choose 1h, 24h or 7–360 days."})
+        if window.endswith("d") and int(window[:-1]) > retention:
+            raise PermissionDenied("Range exceeds retained history.")
         uses_go = go_history.uses_go_history(project)
         epoch = project.django_admission_epoch
         if uses_go:

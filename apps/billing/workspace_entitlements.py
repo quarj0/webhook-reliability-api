@@ -155,6 +155,21 @@ def plan_feature_available(account_id, feature):
     )
 
 
+def history_days(account_id, plan=None):
+    from apps.billing.enterprise_contracts import active_enterprise_contract
+
+    contract = active_enterprise_contract(account_id)
+    if contract and contract.retention_days:
+        return contract.retention_days
+    if plan is None or plan == "custom":
+        plan = effective_resource_plan(account_id)
+    return {
+        "free": settings.WEBHOOK_FREE_LOG_RETENTION_DAYS,
+        "flex": settings.WEBHOOK_EVENT_RETENTION_DAYS,
+        "team": settings.WEBHOOK_TEAM_LOG_RETENTION_DAYS,
+    }[plan]
+
+
 def workspace_plan_features(account_id):
     if not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
         return None
@@ -163,6 +178,7 @@ def workspace_plan_features(account_id):
     return {
         "version": POLICY_VERSION,
         "plan": plan,
+        "retention_days": history_days(account_id, plan),
         "included": {feature: tier in plans for feature, plans in FEATURE_PLANS.items()},
     }
 

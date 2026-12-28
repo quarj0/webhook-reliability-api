@@ -38,10 +38,12 @@ class CanonicalPlanLimitsTests(SimpleTestCase):
 
         self.assertEqual(plan_resource_limits("active_sources", "ACTIVE_SOURCE_LIMIT"),
                          {"free": None, "flex": None, "team": None})
-        result = capacity_selection(capacity_catalog(), resources={"project_sources": 105},
-                                    enterprise_features=[])
+        result = capacity_selection(
+            capacity_catalog(), resources={"project_sources": 105, "project_api_keys": 50},
+            enterprise_features=[],
+        )
         self.assertEqual(result["standard_fit"], "free")
-        self.assertEqual(result["unlimited_resources"], ["project_sources"])
+        self.assertEqual(result["unlimited_resources"], ["project_api_keys", "project_sources"])
         self.assertIs(result["payment_available"], False)
 
     @override_settings(

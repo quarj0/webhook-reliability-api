@@ -7,7 +7,7 @@ from django.conf import settings
 POLICY_VERSION = 1
 
 # Source connections do not consume a commercial resource-count allowance.
-UNLIMITED_CONNECTION_RESOURCES = frozenset({"active_sources"})
+UNLIMITED_CONNECTION_RESOURCES = frozenset({"active_sources", "active_api_keys"})
 
 AUTO_REPLAY_ON_RECOVERY = "successful_delivery"
 AUTO_REPLAY_SCHEDULED = "scheduled_sweeps"
@@ -51,7 +51,7 @@ def polling_consumer_group_limit(plan_code):
 RESOURCE_LIMITS = {
     "free": {
         "active_projects": 1,
-        "active_api_keys": 3,
+        "active_api_keys": None,
         "active_destinations": 3,
         "active_sources": None,
         "active_routes": 5,
@@ -60,7 +60,7 @@ RESOURCE_LIMITS = {
     },
     "flex": {
         "active_projects": 3,
-        "active_api_keys": 10,
+        "active_api_keys": None,
         "active_destinations": 10,
         "active_sources": None,
         "active_routes": 25,
@@ -69,7 +69,7 @@ RESOURCE_LIMITS = {
     },
     "team": {
         "active_projects": 10,
-        "active_api_keys": 25,
+        "active_api_keys": None,
         "active_destinations": 25,
         "active_sources": None,
         "active_routes": 100,
