@@ -17,3 +17,98 @@ A split-database deployment remains fail-closed until an independently designed 
 ## Full dormant schema composition fixture
 
 The actual same-database PostgreSQL test installs every reviewed current target authority SQL file in one transaction in a disposable GitHub-hosted database. It verifies the full rollback inventory and absence of any operational pin/paid source/grant. Its schema digest is not a deployment or runtime approval. The separate Compose topology proof remains non-activating; no owner-dev website is wired to it until all provider/routing/session/readiness/payment gates are complete.
+
+
+## Reviewed owner-local contract and readiness commands
+
+On the exact reviewed checkout, the following command **only renders** the
+canonical ordered source hashes, runtime manifest and 19 distinct database
+role interface requirements; it does not connect to PostgreSQL, execute SQL,
+generate credentials, grant anything or contact a payment provider.
+
+```sh
+python manage.py render_versioned_billing_qa_contract
+```
+
+Use an independently approved isolated QA database name beginning with
+`hookstride_billing_qa`. Once the owner has separately authorized and
+commissioned that actual isolated environment, the following is a read-only
+scope check against its exact named database, synthetic workspace, target UUID,
+and source manifest. It refuses other database names and mismatched physical
+pins. It reports missing evidence rather than activating anything.
+
+```sh
+python manage.py inspect_versioned_billing_qa_readiness \
+  --database-name <exact-isolated-database> \
+  --workspace <synthetic-workspace-uuid> \
+  --target <commissioned-target-uuid> \
+  --runtime-manifest <exact-generated-digest>
+```
+
+The role list describes required versioned execute interfaces. It is not a
+grant script: the separate base/API compatibility connection and delivery
+worker must retain their individually reviewed pre-existing restricted
+capabilities. Every connection must use the exact pinned physical database,
+TLS verify-full, distinct scoped login and actual service observations. The
+manifest is not an installation receipt. The full isolated fixture checks
+these interfaces and the independent hold-notice, private control wire and
+client-mTLS edge wire evidence before payment readiness.
+
+The disposable full same-database PostgreSQL/Go HTTPS harness proves
+owner-approved synthetic FX and provider receipts, with no external provider
+calls: Free bootstrap; $5 Flex25k, $35 Team250k, and Custom3M / 15 projects /
+120 days / 100 deliveries per second ($212.50), exact quote consent,
+wrong-mode refusal, one payment intent, pending-before-activation, actual
+target publication, a real HTTPS receipt and duplicate, exact usage/balance,
+paid clock and credit rollover. The current review also exercises actual
+refund reconciliation and residual Flex without silently restoring a legacy
+allowance. This is not an actual Paystack sandbox receipt from the owner's
+account. Before an isolated dev-site checkout, the owner must separately
+approve the exact integration/FX/tax policy and verify a previously paid
+disposable test transaction with the existing
+`verify_versioned_payment_sandbox` command. That action cannot enable a
+live integration or charge a customer.
+
+## Source provider compatibility and ordinary TLS boundary
+
+The current source registry has 102 entries. The reviewed new meter supports
+81 raw-body-bound or explicitly handled batch provider contracts, not all
+catalog entries. The owner-only database guard prevents a new active
+incompatible source, source routing change or project reactivation from
+stranding an already metered workspace. Never-versioned legacy sources and
+paused source setup are unchanged; there is no source-count quota.
+
+Remaining contracts are not claimed to be metered-ready:
+
+* Braintree is catalog-only/unverified.
+* Header/credential-only registry schemes: Chargebee, Flutterwave, Cloudflare,
+  Datadog, DigitalOcean, GitLab (legacy token), Freshdesk, Postmark, Telegram,
+  Auth0, Okta, Contentful (legacy header), and Salesforce.
+* Different/partial body binding: Mercado Pago manifest, PayPal CRC32-based
+  verification, Mailgun timestamp/token, Twilio canonical form, Figma passcode,
+  Dropbox Sign event hash, and Monday JWT. Their existing legacy handling is
+  not permission to bill arbitrary unsigned raw bytes.
+
+Telegram's official Bot API documents an HTTPS secret-token header and unique
+`update_id`:
+https://core.telegram.org/bots/api#setwebhook .
+Chargebee documents HTTPS Basic authentication and a unique event identifier:
+https://www.chargebee.com/docs/billing/2.0/site-configuration/webhook_settings .
+Their bearer authentication is not a body signature. The ordinary Go
+HTTP listener currently receives traffic after TLS termination. A trusted
+direct TLS connection or a separately reviewed origin-attested method/path/
+source/raw-body hash and freshness proof is necessary before these bearer
+contracts can be metered. Never trust a caller-provided forwarded-protocol
+header. Auth0's official log stream supports several body formats and an
+Authorization token, so an exact log-event/batch identity contract is separate:
+https://auth0.com/docs/customize/log-streams/custom-log-streams .
+
+Modern GitLab signing tokens use the Standard Webhooks protocol
+(https://docs.gitlab.com/user/project/integrations/webhooks/); customers can
+use the existing verified Standard Webhooks source rather than reinterpreting
+the legacy GitLab secret token. Modern Contentful request verification
+(https://www.contentful.com/developers/docs/extensibility/webhooks/request-verification/)
+has distinct signed method/path/header/body semantics and needs its own exact
+provider credential profile. Existing header-only source credentials are not
+silently upgraded or relabeled. Complete actual provider and edge proof is a
+release prerequisite for claiming those native shapes compatible.

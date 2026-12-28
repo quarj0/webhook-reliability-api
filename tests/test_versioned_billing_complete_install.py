@@ -1,116 +1,21 @@
 """Actual disposable same-database authority installation; never deploys or commissions."""
 
-import hashlib
 import json
 import os
 import subprocess
+from io import StringIO
 from pathlib import Path
 from unittest import skipUnless
 
+from django.core.management import call_command
 from django.db import connection, transaction
 from django.test import TransactionTestCase
 from psycopg.conninfo import make_conninfo
 
+from apps.billing.operational_readiness import REQUIRED_COMPONENTS
+from apps.billing.runtime_install_manifest import SQL_ORDER, atomic_sql, dormant_schema_digest
+
 ROOT = Path(__file__).resolve().parents[1]
-SQL_ORDER = (
-    "paid_pending_publisher_draft.sql",
-    "delivery_claim_authority_draft.sql",
-    "delivery_retention_authority.sql",
-    "event_plan_meter.sql",
-    "event_plan_financial_reconciliation.sql",
-    "custom_period_foundation.sql",
-    "custom_scope_roster.sql",
-    "versioned_outbound_acceptance_witness.sql",
-    "polling_control_authority.sql",
-    "polling_runtime_authority.sql",
-    "polling_role_readiness.sql",
-    "polling_lease_schema.sql",
-    "polling_leases.sql",
-    "polling_projection.sql",
-    "event_plan_polling.sql",
-    "event_plan_holds.sql",
-    "custom_period_meter.sql",
-    "event_plan_outbound_acceptance.sql",
-    "event_plan_funded_retention.sql",
-    "event_plan_inbound_acceptance.sql",
-    "custom_inbound_meter.sql",
-    "event_plan_inbound_holds.sql",
-    "custom_held_meter.sql",
-    "custom_financial_reconciliation.sql",
-    "event_plan_scope_publisher.sql",
-    "custom_scope_publisher.sql",
-    "custom_delivery_authority.sql",
-    "common_versioned_delivery_prune.sql",
-    "custom_billing_router_witness.sql",
-    "versioned_billing_router.sql",
-    "versioned_billing_role_heartbeat.sql",
-    "versioned_billing_connection_identity.sql",
-    "versioned_delivery_project_commission.sql",
-    "experimental/scheduled_replay_reservation.sql",
-    "experimental/scheduled_replay_publication.sql",
-    "experimental/scheduled_replay_due.sql",
-    "experimental/lease_replay_recovery.sql",
-    "experimental/lease_replay_publication.sql",
-    "versioned_auto_replay_authority.sql",
-    "versioned_polling_publication.sql",
-    "versioned_polling_group_scope.sql",
-    "versioned_inbound_scope_publisher.sql",
-    "versioned_reference_owner.sql",
-    "versioned_hold_expiry_notice.sql",
-    "inbound_mtls_bound.sql",
-    "inbound_mtls_publish.sql",
-    "delivery_mtls_authority.sql",
-    "versioned_mtls_delivery_publication.sql",
-    "versioned_mtls_funded_continuity.sql",
-    "versioned_mtls_client_ingress.sql",
-    "versioned_mtls_client_readiness.sql",
-    "versioned_hold_worker_runtime.sql",
-    "versioned_billing_operational_readiness.sql",
-    "versioned_saml_commercial_authority.sql",
-    "versioned_billing_operational_status.sql",
-    "versioned_paid_activation_configuration.sql",
-    "versioned_paid_configuration_witness.sql",
-    "versioned_paid_inbound_projection.sql",
-    "versioned_paid_polling_projection.sql",
-    "versioned_paid_mtls_projection.sql",
-    "versioned_paid_replay_projection.sql",
-    "versioned_private_control_source.sql",
-    "versioned_private_control_proof.sql",
-    "versioned_private_control_wire_readiness.sql",
-)
-EXPLICIT_TRANSACTIONS = frozenset(
-    path for path in SQL_ORDER if path.startswith("experimental/")
-)
-
-
-def dormant_schema_digest():
-    entries = []
-    for path in SQL_ORDER:
-        content = (ROOT / "dataplane" / path).read_bytes()
-        entries.append({"path": path, "sha256": hashlib.sha256(content).hexdigest()})
-    canonical = json.dumps(
-        {"format": "review-versioned-billing-schema-v1", "entries": entries},
-        sort_keys=True, separators=(",", ":"), allow_nan=False,
-    ).encode()
-    return hashlib.sha256(canonical).hexdigest()
-
-
-def atomic_sql(path):
-    source = (ROOT / "dataplane" / path).read_text(encoding="utf-8")
-    boundaries = [
-        line.strip() for line in source.splitlines()
-        if line.strip() in {"BEGIN;", "COMMIT;"}
-    ]
-    expected = ["BEGIN;", "COMMIT;"] if path in EXPLICIT_TRANSACTIONS else []
-    if boundaries != expected:
-        raise RuntimeError("Unexpected transaction boundary in reviewed SQL.")
-    if expected:
-        source = "\n".join(
-            line for line in source.splitlines() if line.strip() not in {"BEGIN;", "COMMIT;"}
-        )
-    return source
-
-
 @skipUnless(os.environ.get("HOOKSTRIDE_TEST_EVENT_PLAN_METER") == "1", "Disposable real PG only")
 class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
     def setUp(self):
@@ -175,6 +80,21 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
 
     def test_actual_complete_dormant_schema_single_transaction(self):
         baseline = self.inventory()
+        out = StringIO()
+        call_command(
+            "render_versioned_billing_qa_contract",
+            expected_manifest=dormant_schema_digest(),stdout=out,
+        )
+        contract = json.loads(out.getvalue())
+        self.assertTrue(contract["review_only"])
+        self.assertFalse(contract["paid_activation"])
+        self.assertEqual(contract["runtime_manifest_digest"],dormant_schema_digest())
+        self.assertEqual([entry["path"] for entry in contract["ordered_sql"]],list(SQL_ORDER))
+        self.assertEqual(
+            {row["kind"] for row in contract["roles"]} | set(contract["separate_current_evidence"]),
+            REQUIRED_COMPONENTS,
+        )
+        self.assertEqual(self.inventory(),baseline)
         with transaction.atomic(durable=True), connection.cursor() as cursor:
             for path in SQL_ORDER[:3]:
                 cursor.execute(atomic_sql(path))
@@ -334,6 +254,18 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
             evidence=operational_evidence(workspace,qa.target,manifest)
             self.assertTrue(evidence.role_and_source_ready,evidence.missing)
             self.assertTrue(free_period_runtime_ready(workspace,qa.target,manifest))
+            output=StringIO()
+            call_command(
+                "inspect_versioned_billing_qa_readiness",
+                database_name=connection.settings_dict["NAME"],
+                workspace=str(workspace),target=str(qa.target),
+                runtime_manifest=manifest,stdout=output,
+            )
+            inspected=json.loads(output.getvalue())
+            self.assertTrue(inspected["role_and_source_ready"])
+            self.assertTrue(inspected["free_preflight_ready"])
+            self.assertFalse(inspected["paid_activation"])
+            self.assertEqual(inspected["missing_components"],[])
             cfg=connection.settings_dict
             owner_dsn=make_conninfo(
                 host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
