@@ -584,3 +584,55 @@ def test_paid_team_signed_session_preserves_renewal_but_never_revives_after_laps
     assert not WorkspaceSAMLBinding.objects.filter(configuration=configuration).exists()
     assert not WorkspaceSAMLDomain.objects.filter(configuration=configuration).exists()
     assert client.get("/control/v2/me/", secure=True).status_code == 401
+
+
+@pytest.mark.parametrize("configured", ["team"], indirect=True)
+def test_real_saml_downgrade_rechecks_exact_current_binding(configured, tmp_path, monkeypatch):
+    from apps.billing.workspace_downgrade import lock_workspace
+    from apps.controlplane.models import ProjectSubscription
+    from apps.security.models import WorkspaceSAMLBinding
+
+    workspace, _, own, other, owner, *_ = configured
+    subscription = ProjectSubscription.objects.get(project=own)
+    subscription.metadata = {"renewal_token": "fixture-only"}
+    subscription.save(update_fields=["metadata"])
+    client, acs, payload = _start_and_sign(configured, tmp_path)
+    accepted = client.post(
+        acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True,
+    )
+    assert accepted.status_code == 302, accepted.content
+    challenge = parse_qs(urlsplit(accepted["Location"]).fragment)["challenge"][0]
+    completed = _complete(client, challenge)
+    assert completed.status_code == 200, completed.content
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {completed.data['token']}")
+    data = {
+        "target_plan": "free", "expected_paid_until": subscription.current_period_end.isoformat(),
+        "confirm": True,
+    }
+    route = f"/control/v2/projects/{own.pk}/billing/workspace-downgrade/"
+    foreign = f"/control/v2/projects/{other.pk}/billing/workspace-downgrade/"
+    assert client.post(foreign, data, format="json", secure=True).status_code == 403
+    result = client.post(route, data, format="json", secure=True)
+    assert result.status_code == 200, result.content
+    assert result.data["workspace_downgrade"]["state"] == "nonrenewing"
+    subscription.refresh_from_db()
+    assert subscription.plan_code == "team" and subscription.metadata == {}
+
+    # Authenticate before revocation and then let the real write guard see
+    # the invalidated binding under its own locks.
+    subscription.metadata = {"renewal_token": "fixture-second"}
+    subscription.save(update_fields=["metadata"])
+
+    def revoke_binding_then_lock(*args, **kwargs):
+        WorkspaceSAMLBinding.objects.filter(membership=owner).update(
+            invalidated_at=timezone.now(),
+        )
+        return lock_workspace(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "apps.billing.workspace_downgrade.lock_workspace", revoke_binding_then_lock,
+    )
+    result = client.post(route, data, format="json", secure=True)
+    assert result.status_code in {401, 403}, result.content
+    subscription.refresh_from_db()
+    assert subscription.metadata == {"renewal_token": "fixture-second"}
