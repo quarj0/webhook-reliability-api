@@ -855,7 +855,9 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
         router_login="event_plan_router_fixture"
         outbound_login="event_plan_outbound_fixture"
         base_login="versioned_inbound_base_fixture"
-        roles=(worker,legacy,publisher,router_login,outbound_login,base_login)
+        scope_login="versioned_inbound_scope_fixture"
+        inbound_login="event_plan_inbound_fixture"
+        roles=(worker,legacy,publisher,router_login,outbound_login,base_login,scope_login,inbound_login)
         with connection.cursor() as cursor:
             for filename in (
                 "paid_pending_publisher_draft.sql","delivery_claim_authority_draft.sql",
@@ -867,8 +869,10 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 "event_plan_inbound_acceptance.sql","event_plan_inbound_holds.sql",
                 "versioned_billing_router.sql","versioned_billing_role_heartbeat.sql",
                 "versioned_billing_connection_identity.sql","versioned_delivery_project_commission.sql",
+                "versioned_inbound_scope_publisher.sql",
                 "versioned_billing_operational_readiness.sql","versioned_billing_operational_status.sql",
                 "versioned_paid_activation_configuration.sql",
+                "versioned_paid_configuration_witness.sql","versioned_paid_inbound_projection.sql",
             ):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
             for login in roles:
@@ -892,7 +896,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                    FROM pg_database d CROSS JOIN pg_control_system() c
                    WHERE d.datname=current_database()""",(base_login,self.target,"b"*64),
             )
-            for login in (base_login,router_login,outbound_login):
+            for login in (base_login,router_login,outbound_login,scope_login,inbound_login):
                 cursor.execute(
                     "GRANT EXECUTE ON FUNCTION hookstride_data."
                     f"versioned_billing_connection_identity() TO {login}",
@@ -924,6 +928,29 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 """INSERT INTO hookstride_data.event_plan_outbound_runtime
                    VALUES(true,%s::regrole::oid,%s,%s,clock_timestamp()-interval '1 second')""",
                 (outbound_login,self.target,"b"*64),
+            )
+            for login,signatures in (
+                (scope_login,("publish_versioned_inbound_source(uuid,text,uuid,uuid)",)),
+                (inbound_login,(
+                    "event_plan_inbound_snapshot(uuid,uuid)",
+                    "event_plan_accept_inbound(uuid,uuid,uuid,bytea,text,text,text,text[])",
+                    "versioned_billing_role_heartbeat(text,uuid,text)",
+                )),
+            ):
+                for signature in signatures:
+                    cursor.execute(
+                        f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} TO {login}",
+                    )
+            for kind,login in (("inbound_scope",scope_login),("inbound",inbound_login)):
+                cursor.execute(
+                    """INSERT INTO hookstride_data.versioned_billing_role_commission
+                       VALUES(%s,%s::regrole::oid,%s,%s,clock_timestamp()+interval '1 hour')""",
+                    (kind,login,self.target,"b"*64),
+                )
+            cursor.execute(
+                """INSERT INTO hookstride_data.event_plan_inbound_runtime
+                   VALUES(true,%s::regrole::oid,%s,%s,clock_timestamp()-interval '1 second')""",
+                (inbound_login,self.target,"b"*64),
             )
         try:
             project=self.project
@@ -999,6 +1026,16 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                         "WHERE project_id=%s",(project.pk,),
                     )
                     self.assertEqual(cursor.fetchone(),(0,))
+                    cursor.execute(
+                        "SELECT versioned_activation_xid FROM public.billing_eventplanpurchase "
+                        "WHERE id=%s",(purchase.pk,),
+                    )
+                    self.assertEqual(cursor.fetchone(),(None,))
+                    for relation in (
+                        "versioned_paid_configuration_witness","versioned_paid_configuration_receipts",
+                    ):
+                        cursor.execute(f"SELECT count(*) FROM hookstride_data.{relation}")
+                        self.assertEqual(cursor.fetchone(),(0,))
 
             with patch(gate,return_value=True),self.assertRaises(GoEscrowConflict):
                 activate_paid_event_plan(**args)
@@ -1006,13 +1043,18 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             cfg=connection.settings_dict
             owner_dsn=make_conninfo(host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
                                     user=cfg["USER"],password=cfg["PASSWORD"],sslmode="disable")
+            ca=os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"]
+            def tls(login):
+                query=urlencode({"sslmode":"verify-full","sslrootcert":ca})
+                return (f"postgresql://{login}:synthetic-new-project@{cfg['HOST']}:{cfg['PORT']}/"
+                        f"{quote(cfg['NAME'],safe='')}?{query}")
             with connect(owner_dsn,autocommit=True) as target:
                 def prepare(workspace_id,target_id,manifest):
                     self.assertEqual((workspace_id,target_id,manifest),(workspace,self.target,"b"*64))
                     _prepare_versioned_workspace_configuration_locked(
                         target,workspace_id=workspace_id,expected_target_id=target_id,
                         worker_login=worker,legacy_login=legacy,publisher_login=publisher,
-                        delivery_key=b"d"*32,inbound_key=b"i"*32,
+                        delivery_key=b"d"*32,inbound_key=b"b"*32,
                     )
 
                 def interrupted(*values):
@@ -1036,8 +1078,52 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                         activate_paid_event_plan(**args,prepare_delivery=prepare)
                     original_free_intact()
                     unsupported.delete()
-                with patch(gate,return_value=True):
-                    purchase=activate_paid_event_plan(**args,prepare_delivery=prepare)
+                with override_settings(
+                    WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(b"b"*32).decode(),
+                    WEBHOOK_INGRESS_ENABLED=True,
+                ):
+                    source=IncomingSource.objects.create(
+                        project=project,name="Actual atomic paid source",provider="custom",
+                        signing_secret="synthetic-versioned-custom-source-secret",go_managed=True,
+                    )
+                    EventRoute.objects.create(
+                        source=source,endpoint=endpoint,event_pattern="fixture.fanout",
+                    )
+                    # A configured but unobserved scoped publisher cannot be
+                    # impersonated by the paid source owner.
+                    with patch(gate,return_value=True),self.assertRaises(DatabaseError):
+                        activate_paid_event_plan(**args,prepare_delivery=prepare)
+                    original_free_intact()
+                    with (
+                        connect(tls(scope_login),autocommit=True) as scope,
+                        connect(tls(inbound_login),autocommit=True) as inbound,
+                        connect(tls(router_login),autocommit=True) as router,
+                        connect(tls(outbound_login),autocommit=True) as outbound,
+                    ):
+                        scope.execute(
+                            "SELECT * FROM hookstride_data.versioned_billing_connection_identity()",
+                        )
+                        with self.assertRaises(Error):
+                            scope.execute(
+                                "SELECT * FROM hookstride_data."
+                                "versioned_paid_configuration_witness",
+                            )
+                        inbound.execute(
+                            "SELECT hookstride_data."
+                            "versioned_billing_role_heartbeat('inbound',%s,%s)",
+                            (self.target,"b"*64),
+                        )
+                        router.execute(
+                            "SELECT hookstride_data.versioned_billing_router_heartbeat(%s,%s)",
+                            (self.target,"b"*64),
+                        )
+                        outbound.execute(
+                            "SELECT hookstride_data."
+                            "versioned_billing_role_heartbeat('outbound',%s,%s)",
+                            (self.target,"b"*64),
+                        )
+                    with patch(gate,return_value=True):
+                        purchase=activate_paid_event_plan(**args,prepare_delivery=prepare)
             self.assertIsNotNone(purchase.activated_at)
             self.assertEqual(purchase.period_ends_at-purchase.period_starts_at,timedelta(hours=720))
             old.refresh_from_db()
@@ -1050,11 +1136,20 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                     (workspace,self.target,"b"*64),
                 )
                 self.assertEqual(cursor.fetchone(),(True,))
-            ca=os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"]
-            def tls(login):
-                query=urlencode({"sslmode":"verify-full","sslrootcert":ca})
-                return (f"postgresql://{login}:synthetic-new-project@{cfg['HOST']}:{cfg['PORT']}/"
-                        f"{quote(cfg['NAME'],safe='')}?{query}")
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT c.activation_xid=p.versioned_activation_xid,
+                              c.activation_digest=p.activation_digest,c.completed_at>=p.activated_at
+                       FROM hookstride_data.versioned_paid_configuration_receipts c
+                       JOIN public.billing_eventplanpurchase p ON p.id=c.source_id
+                       WHERE c.family='event_plan' AND p.id=%s""",(purchase.pk,),
+                )
+                self.assertEqual(cursor.fetchone(),(True,True,True))
+            with (
+                self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor,
+            ):
+                cursor.execute("SELECT hookstride_data.begin_paid_configuration(%s,%s,%s)",
+                               (workspace,self.target,"b"*64))
             with (
                 connect(tls(router_login),autocommit=True) as router,
                 connect(tls(outbound_login),autocommit=True) as outbound,
@@ -1080,11 +1175,26 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             )
             self.assertEqual(result.returncode,0,result.stdout[-3000:])
             self.assertIn("--- PASS: TestVersionedNewProjectCommissionHTTPS",result.stdout)
+            inbound_result=subprocess.run(
+                [os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"],
+                 "-test.run","^TestVersionedInboundRestrictedHTTPS$","-test.v"],
+                timeout=40,check=False,capture_output=True,text=True,
+                env={
+                    "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                    "HOOKSTRIDE_VERSIONED_INBOUND_TEST_DSN":tls(inbound_login),
+                    "HOOKSTRIDE_VERSIONED_INBOUND_SOURCE":str(source.pk),
+                    "HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_SOURCE":str(uuid4()),
+                    "HOOKSTRIDE_VERSIONED_INBOUND_FOREIGN_DESTINATION":str(uuid4()),
+                    "HOOKSTRIDE_VERSIONED_INBOUND_MODE":"paid-atomic",
+                },
+            )
+            self.assertEqual(inbound_result.returncode,0,inbound_result.stdout[-3000:])
+            self.assertIn("--- PASS: TestVersionedInboundRestrictedHTTPS",inbound_result.stdout)
             with connection.cursor() as cursor:
                 cursor.execute("SELECT count(*),sum(units) FROM hookstride_data."
                                "event_plan_meter_receipts "
                                "WHERE workspace_id=%s",(workspace,))
-                self.assertEqual(cursor.fetchone(),(1,1))
+                self.assertEqual(cursor.fetchone(),(3,4))
         finally:
             with connection.cursor() as cursor:
                 for login in roles:

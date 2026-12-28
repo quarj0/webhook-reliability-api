@@ -35,10 +35,34 @@ def finish_paid_activation_configuration(
         raise GoEscrowConflict(
             "Existing source configuration is not supported by the paid runtime."
         )
+    cursor.execute("""
+        SELECT to_regprocedure('hookstride_data.begin_paid_configuration(uuid,uuid,text)'),
+               to_regprocedure('hookstride_data.finish_paid_configuration(uuid,uuid,text)'),
+               to_regprocedure('hookstride_data.publish_atomic_paid_inbound_sources(uuid,uuid,text)')
+    """)
+    witnesses = cursor.fetchone()
+    if any(witnesses) and not all(witnesses):
+        raise GoEscrowConflict("Paid transport configuration authority is incomplete.")
+    current_witness = all(witnesses)
+    if current_witness:
+        cursor.execute(
+            "SELECT hookstride_data.begin_paid_configuration(%s,%s,%s)",
+            (workspace_id, target_id, manifest),
+        )
     prepare_delivery(workspace_id, target_id, manifest)
+    if current_witness:
+        cursor.execute(
+            "SELECT hookstride_data.publish_atomic_paid_inbound_sources(%s,%s,%s)",
+            (workspace_id, target_id, manifest),
+        )
     cursor.execute(
         "SELECT hookstride_data.versioned_paid_activation_configuration_ready(%s,%s,%s)",
         (workspace_id, target_id, manifest),
     )
     if cursor.fetchone() != (True,):
         raise GoEscrowConflict("Exact paid delivery configuration is not ready.")
+    if current_witness:
+        cursor.execute(
+            "SELECT hookstride_data.finish_paid_configuration(%s,%s,%s)",
+            (workspace_id, target_id, manifest),
+        )
