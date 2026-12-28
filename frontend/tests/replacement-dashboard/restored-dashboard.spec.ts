@@ -1443,8 +1443,17 @@ test("Team Free card uses explicit scoped nonrenewal and never changes paid acce
   try {
     const button=free.getByRole("button",{name:"Downgrade to Free"});
     await expect(button).toBeVisible();
-    await expect(free).toContainText("27 Jan 2027");
-    await expect(free).toContainText("1 Feb 2027");
+    await expect(free).not.toContainText("27 Jan 2027");
+    await expect(free).not.toContainText("1 Feb 2027");
+    await expect(free).not.toContainText("Free event capacity may not restore");
+    await expect(renewal.getByText(/Team access is paid through/)).toHaveCount(1);
+    await expect(renewal.getByText(/Free event capacity may not restore until/)).toHaveCount(1);
+    await expect(renewal).toContainText("27 Jan 2027");
+    await expect(renewal).toContainText("1 Feb 2027");
+    await expect(renewal).toContainText("Running out of credits does not end your paid period");
+    await expect(renewal).toContainText("Funded deliveries continue");
+    await expect(renewal).toContainText("up to 24 hours when credit holding is available");
+    await expect(renewal).toContainText("retryable response");
     await expect(renewal).not.toContainText("UTC UTC");
     page.once("dialog",async dialog=>{
       expect(dialog.message()).toContain("Team access remains paid through");
@@ -1456,7 +1465,11 @@ test("Team Free card uses explicit scoped nonrenewal and never changes paid acce
     page.once("dialog",dialog=>dialog.accept());
     await button.click();
     await expect(free.getByRole("button",{name:"Downgrade scheduled"})).toBeDisabled();
-    await expect(free).toContainText("Team access remains paid");
+    await expect(free).not.toContainText("Team access remains paid");
+    await expect(free).not.toContainText("27 Jan 2027");
+    await expect(renewal).toContainText("Future Team renewals are off");
+    await expect(renewal.getByText(/Team access is paid through/)).toHaveCount(1);
+    await expect(renewal.getByText(/Free event capacity may not restore until/)).toHaveCount(1);
     await expect(page.getByTestId("billing-plan-grid").locator("article").filter({
       has:page.getByRole("heading",{name:"Team",exact:true}),
     })).toContainText("Current Plan");
@@ -1487,7 +1500,13 @@ test("Compact Team Disable confirms existing authority; already-off sandbox Enab
   const off=await teamBillingBrowser(browser,"nonrenewing",true);
   try{
     await expect(off.free.getByRole("button",{name:"Downgrade scheduled"})).toBeDisabled();
-    await expect(off.free).toContainText("Future Team renewals are off");
+    await expect(off.free).not.toContainText("Future Team renewals are off");
+    await expect(off.free).not.toContainText("27 Jan 2027");
+    await expect(off.free).not.toContainText("1 Feb 2027");
+    await expect(off.renewal).toContainText("Future Team renewals are off");
+    await expect(off.renewal.getByText(/Team access is paid through/)).toHaveCount(1);
+    await expect(off.renewal.getByText(/Free event capacity may not restore until/)).toHaveCount(1);
+    await expect(off.renewal).toContainText("up to 24 hours when credit holding is available");
     await expect(off.free.getByRole("button",{name:"Downgrade to Free"})).toHaveCount(0);
     await off.renewal.getByRole("button",{name:"Enable",exact:true}).click();
     await expect(off.renewal).toContainText("Automatic renewal is not supported by the current USD checkout");
@@ -1532,9 +1551,14 @@ for(const [scenario,message] of [
   ["reconciliation","Free allowance awaiting reconciliation"],
   ["custom","Your Custom agreement is managed separately"],
 ] as const)test("Free card does not forge an available downgrade for "+scenario,async({browser})=>{
-  const {context,free,mutations}=await teamBillingBrowser(browser,scenario);
+  const {context,free,renewal,mutations}=await teamBillingBrowser(browser,scenario);
   try{
     await expect(free).toContainText(message);
+    if(scenario==="reconciliation"){
+      await expect(free).not.toContainText("1 Feb 2027");
+      await expect(renewal.getByText(/Free event capacity may not restore until/)).toHaveCount(1);
+      await expect(renewal).toContainText("1 Feb 2027");
+    }
     await expect(free.getByRole("button",{name:"Downgrade to Free"})).toHaveCount(0);
     expect(mutations).toEqual([]);
   }finally{await context.close();}

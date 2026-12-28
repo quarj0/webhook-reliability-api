@@ -166,6 +166,7 @@ function BillingManagerContent({
   const consentPending = subscription.renewal_consent_pending === true;
   const canOptIn = subscription.auto_renew_available === true && !renewalPending && !consentPending;
   const workspaceRenewalPanel = workspaceTeam?.active || renewalConfigured ||
+    downgrade?.state === "reconciliation_pending" ||
     (workspaceTeam && effectivePlan === "free" && canOptIn);
   const canEnableAtCheckout = usdCheckout.state === "legacy" && canOptIn && !activeTeam &&
     effectivePlan === "free" && Boolean(initial.plans.team) && quoteVerified && !quoteStale &&
@@ -377,25 +378,19 @@ function BillingManagerContent({
     Free event capacity may not restore until <DashboardDate value={downgrade.possible_go_wait_until} /> after existing usage is reconciled.
   </p>;
   const freeAction = downgrade && downgrade.state !== "current_free" ? <div className="space-y-2 min-w-0">
-    {downgrade.state === "available" ? <>
+    {downgrade.state === "available" ?
       <button type="button" disabled={busy} onClick={() => void downgradeToFree()}
         className="w-full py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50">
         Downgrade to Free
       </button>
-      <p className="text-xs text-zinc-400">Keep Team access through <DashboardDate value={downgrade.paid_until} />.</p>
-      {fallbackWait}
-    </> : downgrade.state === "nonrenewing" ? <>
-      <button type="button" disabled aria-describedby="free-downgrade-scheduled"
+    : downgrade.state === "nonrenewing" ?
+      <button type="button" disabled
         className="w-full py-2 rounded-lg text-xs font-medium bg-zinc-900 text-zinc-400 border border-zinc-800 cursor-not-allowed">
         Downgrade scheduled
       </button>
-      <p id="free-downgrade-scheduled" role="status" className="text-xs text-zinc-300">Future Team renewals are off.</p>
-      <p className="text-xs text-zinc-400">Team access remains paid through <DashboardDate value={downgrade.paid_until} />.</p>
-      {fallbackWait}
-    </> : downgrade.state === "reconciliation_pending" ? <>
+    : downgrade.state === "reconciliation_pending" ?
       <p role="status" className="text-xs text-zinc-300">Free allowance awaiting reconciliation</p>
-      {fallbackWait}
-    </> : <p className="text-xs text-zinc-400">{
+    : <p className="text-xs text-zinc-400">{
       downgrade.state === "retain_flex" ? "Your Flex credits stay intact. Free is not scheduled." :
       downgrade.state === "flex_reconciliation_required" ? "Existing Flex history needs billing reconciliation before Free." :
       downgrade.state === "payment_pending" ? "Payment verification or billing review is pending. Free is not confirmed." :
@@ -578,8 +573,9 @@ function BillingManagerContent({
                 <h2 id="workspace-team-renewal-heading" className="text-sm font-semibold text-zinc-100">Workspace Team renewal</h2>
                 <p className="text-xs text-zinc-300" role="status">{workspaceRenewalStatus}</p>
                 {teamPaidUntil && <p className="text-xs text-zinc-400">Team access is paid through <DashboardDate value={workspaceTeam.paid_until} />.</p>}
-                {downgrade?.state === "nonrenewing" && <p className="text-xs text-zinc-400">Future renewals are off. Free fallback follows the paid period and allowance reconciliation.</p>}
+                {downgrade?.state === "nonrenewing" && <p className="text-xs text-zinc-400">Future Team renewals are off. Free fallback follows the paid period{fallbackWait ? "." : " and allowance reconciliation."}</p>}
                 {fallbackWait}
+                {workspaceTeam.active && <p className="text-xs text-zinc-400">Running out of credits does not end your paid period. Funded deliveries continue. Eligible new events may be held for up to 24 hours when credit holding is available; otherwise new intake may receive a retryable response.</p>}
                 {downgrade?.state === "retain_flex" && <p className="text-xs text-zinc-400">Existing Flex credits stay intact.</p>}
                 {workspaceTeam.payment_pending && (
                   <p className="text-xs text-zinc-400">A Team payment is still awaiting verification and may extend access.</p>
