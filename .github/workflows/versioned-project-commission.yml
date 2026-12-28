@@ -140,20 +140,7 @@ jobs:
           set -euo pipefail
           export HOOKSTRIDE_EVENT_PLAN_TEST_GO_BINARY="$RUNNER_TEMP/event-plan-go-fixture"
           export HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY="$RUNNER_TEMP/event-plan-outbound-test"
-          "$HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY" -test.run '^TestVersionedControlCommandExactEnvelope -q -rs -s tests/test_versioned_project_commission.py::VersionedProjectCommissionTests::test_actual_new_project_config_then_roster_and_mixed_https tests/test_versioned_project_commission.py::VersionedProjectCommissionTests::test_actual_active_legacy_free_paid_configuration_atomic --junitxml="$RUNNER_TEMP/new-project.xml"
-          python3 - "$RUNNER_TEMP/new-project.xml" <<'PY'
-          import sys
-          from xml.etree import ElementTree
-          rows = ElementTree.parse(sys.argv[1]).findall(".//testcase")
-          assert len(rows) == 2
-          assert {row.attrib["name"] for row in rows} == {
-              "test_actual_new_project_config_then_roster_and_mixed_https",
-              "test_actual_active_legacy_free_paid_configuration_atomic",
-          }
-          assert not any(list(row) for row in rows)
-          PY
-
- -test.v | tee "$RUNNER_TEMP/private-control-parser.log"
+          "$HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY" -test.run '^TestVersionedControlCommandExactEnvelope$' -test.v | tee "$RUNNER_TEMP/private-control-parser.log"
           grep -F -- '--- PASS: TestVersionedControlCommandExactEnvelope' "$RUNNER_TEMP/private-control-parser.log"
           uv run pytest -q -rs -s tests/test_versioned_project_commission.py::VersionedProjectCommissionTests::test_actual_new_project_config_then_roster_and_mixed_https tests/test_versioned_project_commission.py::VersionedProjectCommissionTests::test_actual_active_legacy_free_paid_configuration_atomic --junitxml="$RUNNER_TEMP/new-project.xml"
           python3 - "$RUNNER_TEMP/new-project.xml" <<'PY'
