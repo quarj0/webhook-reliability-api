@@ -596,7 +596,15 @@ def test_real_saml_downgrade_rechecks_exact_current_binding(configured, tmp_path
     subscription = ProjectSubscription.objects.get(project=own)
     subscription.metadata = {"renewal_token": "fixture-only"}
     subscription.save(update_fields=["metadata"])
-    client, acs, payload = _start_and_sign(configured, tmp_path)
+    manager = configured[-2]
+    domain = f"/control/v2/workspaces/{workspace.pk}/saml/domain/"
+    assert (
+        manager.put(domain, {"domain": "example.com"}, format="json", secure=True).status_code
+        == 200
+    )
+    monkeypatch.setattr("apps.security.saml_domains._proof_present", lambda *a: True)
+    assert manager.post(domain, {}, format="json", secure=True).status_code == 200
+    client, acs, payload = _start_and_sign(configured, tmp_path, discovery=True)
     accepted = client.post(
         acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True,
     )
