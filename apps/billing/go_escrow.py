@@ -52,6 +52,10 @@ def _next_month(now):
     return now.date().replace(month=now.month + 1, day=1)
 
 
+def _calendar_end(month):
+    return datetime.combine(_next_month(datetime.combine(month, time.min, UTC)), time.min, UTC)
+
+
 def _paid_balance(subscription, now):
     """Use exactly the same authoritative balance for manual and fleet reservation."""
     if refunds_requiring_review().filter(
@@ -431,6 +435,16 @@ def _validate_grant_identity(allocation, identity, *, allow_flex_lag=False):
     if identity == (allocation.pk, allocation.epoch, allocation.units, allocation.expires_at):
         return
     grant_id, epoch, units, expiry = identity
+    # A refund or expiry must also be able to fence the exact pre-upgrade
+    # grant if Django committed but target publication was interrupted.
+    if (
+        allow_flex_lag and allocation.source == "team" and allocation.pending_free_units
+        and (grant_id, epoch, units) == (
+            allocation.pk, allocation.epoch, allocation.pending_free_units,
+        )
+        and expiry == _calendar_end(allocation.month)
+    ):
+        return
     # A committed source-side top-up may not have reached Go yet. Only the
     # monotone fleet Flex path permits a smaller target capacity; identity,
     # expiry, and all manual/Team/Free grants remain strict.
@@ -555,7 +569,7 @@ def _target_usage(cursor, workspace_id, month):
 
 def _usage_matches_grant(allocation, consumed, usage):
     return (
-        0 <= consumed <= allocation.units
+        allocation.free_consumed <= consumed <= allocation.units
         and sum(usage.values()) == consumed
         and not (usage.keys() - set(allocation.project_ids))
     )
@@ -886,3 +900,98 @@ def _settle_locked(workspace_id, allocation_id, consumed, usage, *, observed_at)
         update_fields=["consumed", "observed_consumed", "usage_observed_at", "project_usage"],
     )
     return allocation
+
+
+def upgrade_free_to_team(target, *, workspace_id, allocation_id, scope):
+    """Keep the monthly grant identity and meter only new consumption against Team.
+
+    Reserve in Django before committing the target increase. A failed target
+    commit can retry only from the exact old Free grant or the new Team grant.
+    """
+    identity = _target_identity(target)
+    with target.transaction(), target.cursor() as cursor:
+        _lock_target_workspace(cursor, workspace_id)
+        with transaction.atomic(durable=True):
+            lock_workspace(workspace_id, require_active=True)
+            allocation = _read_allocation(workspace_id, allocation_id)
+            now = timezone.now().astimezone(UTC)
+            end = datetime.combine(_next_month(now), time.min, UTC)
+            if (
+                allocation.target_id != identity
+                or allocation.pk != uuid5(
+                    FLEET_ALLOCATION_NAMESPACE, f"{workspace_id}:{allocation.month}",
+                )
+                or allocation.month != now.date().replace(day=1)
+                or allocation.consumed is not None or allocation.refund_seal_requested_at
+                or allocation.expires_at <= now
+                or set(allocation.project_ids) != {str(pk) for pk in scope}
+            ):
+                raise GoEscrowConflict("Team upgrade requires the current open fleet grant.")
+            require_direct_billing_scope(workspace_id)
+            subscriptions = list(active_paid_subscriptions(workspace_id, now=now)[:2])
+            if len(subscriptions) != 1 or subscriptions[0].plan_code != "team":
+                raise GoEscrowConflict("Team upgrade requires one active Team subscription.")
+            subscription = subscriptions[0]
+            cursor.execute(
+                """SELECT allocated, expires_at, consumed
+                   FROM hookstride_data.workspace_intake_grants
+                   WHERE workspace_id=%s AND month=%s AND allocation_id=%s AND allocation_epoch=%s
+                     AND sealed_at IS NULL AND expires_at > clock_timestamp() FOR UPDATE""",
+                (workspace_id, allocation.month, allocation.pk, allocation.epoch),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise GoEscrowConflict("Missing open target grant for Team upgrade.")
+            units, expiry, consumed = row
+            usage = _target_usage(cursor, workspace_id, allocation.month)
+            if not _usage_matches_grant(allocation, consumed, usage) or any(
+                usage.get(key, 0) < value for key, value in (allocation.project_usage or {}).items()
+            ):
+                raise GoEscrowConflict("Team upgrade usage counters do not match.")
+            if allocation.source == "free":
+                if units != allocation.units or expiry != end or allocation.expires_at != end:
+                    raise GoEscrowConflict("Free grant changed before Team upgrade.")
+                available, start, deadline = _paid_balance(subscription, now)
+                if available <= 0 or available + consumed < units:
+                    raise GoEscrowConflict("Team budget cannot cover the existing grant.")
+                allocation.pending_free_units = units
+                allocation.free_consumed = consumed
+                allocation.units = consumed + available
+                allocation.source = "team"
+                allocation.subscription = subscription
+                allocation.period_start = start
+                allocation.expires_at = deadline
+                _record_project_usage(allocation, usage)
+                allocation.observed_consumed = consumed
+                allocation.usage_observed_at = now
+                allocation.project_usage = usage
+                allocation.save()
+            elif (
+                allocation.source != "team" or allocation.subscription_id != subscription.pk
+                or (units, expiry) not in {
+                    (allocation.pending_free_units, end), (allocation.units, allocation.expires_at),
+                }
+            ):
+                raise GoEscrowConflict("Team upgrade identity changed.")
+            else:
+                _, start, deadline = _paid_balance(subscription, now)
+                if (start, deadline) != (allocation.period_start, allocation.expires_at):
+                    raise GoEscrowConflict("Team period changed during upgrade.")
+        _publish_team_upgrade(cursor, allocation)
+    # Clear the retry marker only after both independent commits succeeded.
+    WorkspaceGoAllocation.objects.filter(pk=allocation.pk, workspace_id=workspace_id).update(
+        pending_free_units=None,
+    )
+    allocation.pending_free_units = None
+    return allocation
+
+
+def _publish_team_upgrade(cursor, allocation):
+    cursor.execute(
+        """UPDATE hookstride_data.workspace_intake_grants SET allocated=%s, expires_at=%s
+           WHERE allocation_id=%s AND sealed_at IS NULL
+             AND expires_at > clock_timestamp()""",
+        (allocation.units, allocation.expires_at, allocation.pk),
+    )
+    if cursor.rowcount != 1:
+        raise GoEscrowConflict("Team upgrade lost its target grant.")

@@ -471,6 +471,46 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                 ).fetchone()[0]
                 self.assertIsNotNone(result)
 
+    def test_free_to_team_preserves_go_history_without_spending_team_twice(self):
+        self.subscription.delete()
+        grant = reserve_remaining_free(
+            workspace_id=self.owner.pk, target_id=go_escrow._target_identity(self.target),
+        )
+        args = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        provision(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.projects SET active=true WHERE id=ANY(%s)",
+                ([self.project.pk, self.sibling.pk],),
+            )
+        self.charge_go(self.project, 2)
+        sub = ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="team",
+            current_period_end=timezone.now() + timedelta(days=30),
+            metadata={"team_period_start": timezone.now().isoformat(), "team_period_used": 0},
+        )
+        scope = [self.project.pk, self.sibling.pk]
+        with (
+            patch.object(go_escrow, "_publish_team_upgrade", side_effect=RuntimeError),
+            self.assertRaises(RuntimeError),
+        ):
+            go_escrow.upgrade_free_to_team(self.target, scope=scope, **args)
+        grant.refresh_from_db()
+        self.assertEqual((grant.pending_free_units, grant.units), (10, 12))
+        for _ in range(2):
+            current = go_escrow.upgrade_free_to_team(self.target, scope=scope, **args)
+            self.assertEqual((current.units, current.free_consumed), (12, 2))
+            self.assertEqual(current.subscription_id, sub.pk)
+        self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["used"], 0)
+        self.charge_go(self.sibling, 1)
+        reconcile_open_usage(self.target, **args)
+        self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["used"], 1)
+        settled = seal_and_reconcile(self.target, **args)
+        self.assertEqual(settled.consumed, 3)
+        self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["used"], 1)
+        with self.assertRaises(GoEscrowConflict):
+            go_escrow.upgrade_free_to_team(self.target, scope=scope, **args)
+
     def test_flex_topup_preserves_consumption_and_retries_after_target_failure(self):
         with self.target.transaction():
             identity = self.target.execute(

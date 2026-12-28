@@ -6,7 +6,7 @@ from django.utils import timezone
 
 
 class WorkspaceGoAllocation(models.Model):
-    """Source-side reservation; only fleet Flex capacity may grow monotonically."""
+    """Source-side reservation; Free upgrades preserve cumulative target usage."""
 
     class Source(models.TextChoices):
         FREE = "free", "Free calendar month"
@@ -28,6 +28,9 @@ class WorkspaceGoAllocation(models.Model):
     project_ids = models.JSONField()
     refund_seal_requested_at = models.DateTimeField(null=True)
     consumed = models.PositiveBigIntegerField(null=True)
+    # Calendar counters remain cumulative across an in-month Free to Team upgrade.
+    free_consumed = models.PositiveBigIntegerField(default=0, db_default=0)
+    pending_free_units = models.PositiveBigIntegerField(null=True)
     observed_consumed = models.PositiveBigIntegerField(null=True)
     usage_observed_at = models.DateTimeField(null=True)
     project_usage = models.JSONField(null=True)
