@@ -237,11 +237,17 @@ def validate_server_material(cert_file, key_file):
         "Unsupported dedicated server private key type.",
     )
     now = datetime.now(UTC)
+    # Ubuntu 24.04 ships cryptography 41. Its naive certificate times are UTC.
+    if hasattr(cert, "not_valid_before_utc"):
+        start, end = cert.not_valid_before_utc, cert.not_valid_after_utc
+    else:
+        start = cert.not_valid_before.replace(tzinfo=UTC)
+        end = cert.not_valid_after.replace(tzinfo=UTC)
     names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
     require(PUBLIC_HOST in names.get_values_for_type(x509.DNSName)
             and ExtendedKeyUsageOID.SERVER_AUTH in eku
-            and cert.not_valid_before_utc <= now < cert.not_valid_after_utc,
+            and start <= now < end,
             "Public server certificate is not valid for the exact dedicated DEV hostname.")
     try:
         basic = cert.extensions.get_extension_for_class(x509.BasicConstraints).value
