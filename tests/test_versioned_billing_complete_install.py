@@ -236,21 +236,52 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
         self.assertFalse(custom_ready(None, None, None))
         self.assertFalse(event_ready(None, None, None))
         self.assertFalse(free_period_runtime_ready(None, None, dormant_schema_digest()))
-        self._exercise_actual_full_runtime_and_synthetic_flex_checkout()
+        self._exercise_actual_full_runtime_and_synthetic_paid_checkouts()
 
-    def _exercise_actual_full_runtime_and_synthetic_flex_checkout(self):
+    def _exercise_actual_full_runtime_and_synthetic_paid_checkouts(self):
+        from django.test import override_settings
+
+        from tests.versioned_billing_qa_fixture import FullBillingQA
+
+        # Reuse the exact committed schema from the preceding installation assertion.
+        manifest=dormant_schema_digest()
+        with override_settings(
+            SECRET_KEY="synthetic-full-qa-signing-root-"+"x"*64,
+            PAYSTACK_SECRET_KEY="sk_test_synthetic_full_qa_123456789",
+            PAYSTACK_WEBHOOK_SECRET="",
+            HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED=False,
+            HOOKSTRIDE_FRONTEND_ORIGIN="https://dashboard.example.invalid",
+        ):
+            qa=FullBillingQA(self,manifest)
+            cases=(
+                ("flex",{"plan":"flex","event_units":25000},500,451234),
+                ("team",{"plan":"team","event_units":250000},3500,451235),
+                ("custom",{
+                    "plan":"custom","event_units":3000000,"workspace_projects":15,
+                    "retention_days":120,"delivery_capacity_per_second":100,
+                },21250,451236),
+            )
+            for plan,selection,usd_cents,provider_id in cases:
+                self._exercise_full_paid_family(
+                    qa,manifest,plan,selection,usd_cents,provider_id,
+                )
+
+    def _exercise_full_paid_family(self,qa,manifest,plan,selection,usd_cents,provider_id):
         from datetime import timedelta
         from decimal import Decimal
         from unittest.mock import patch
         from uuid import uuid4
 
-        from django.test import override_settings
         from django.utils import timezone
         from psycopg import connect
 
+        from apps.billing.custom_runtime import activate_paid_custom_period
         from apps.billing.event_plan_free import free_period_runtime_ready
         from apps.billing.event_plan_runtime import activate_paid_event_plan
         from apps.billing.models import (
+            CustomCheckoutPolicy,
+            CustomCheckoutQuote,
+            CustomWorkspacePeriod,
             EventPlanCheckoutPolicy,
             EventPlanCheckoutQuote,
             EventPlanFreePeriod,
@@ -268,181 +299,214 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
             bootstrap_pristine_versioned_free,
         )
         from apps.controlplane.models import BillingRecord
+        from apps.controlplane.passwordless import verified_user
         from apps.webhooks.models import APIKey, Endpoint
-        from tests.test_billing_payment_intents import client_for, create_fixture, initialize
-        from tests.versioned_billing_qa_fixture import FullBillingQA
+        from tests.project_fixtures import create_test_project
+        from tests.test_billing_payment_intents import client_for, initialize
 
-        # Reuse the exact committed schema from the preceding installation assertion.
-        manifest=dormant_schema_digest()
-        with override_settings(
-            SECRET_KEY="synthetic-full-qa-signing-root-"+"x"*64,
-            PAYSTACK_SECRET_KEY="sk_test_synthetic_full_qa_123456789",
-            PAYSTACK_WEBHOOK_SECRET="",
-            HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED=False,
-            HOOKSTRIDE_FRONTEND_ORIGIN="https://dashboard.example.invalid",
-        ):
-            qa=FullBillingQA(self,manifest)
-            owner,project=create_fixture()
-            workspace=project.account_id
-            endpoint=Endpoint.objects.create(
-                project=project,name="Disposable full QA receiver",url="https://example.com/full-qa",
+        owner=verified_user(
+            email=f"full-billing-{plan}@example.invalid",workspace_name=f"Full QA {plan}",
+        )
+        project=create_test_project(owner)
+        workspace=project.account_id
+        endpoint=Endpoint.objects.create(
+            project=project,name="Disposable full QA receiver",url="https://example.com/full-qa",
+        )
+        _,raw=APIKey.issue(project=project,name="Disposable full QA write")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.projects
+                   (id,active,environment,monthly_limit,config_expires_at)
+                   VALUES(%s,false,'production',0,TIMESTAMPTZ '1970-01-01 00:00:00+00')""",
+                (project.pk,),
             )
-            _,raw=APIKey.issue(project=project,name="Disposable full QA write")
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """INSERT INTO hookstride_data.projects
-                       (id,active,environment,monthly_limit,config_expires_at)
-                       VALUES(%s,false,'production',0,TIMESTAMPTZ '1970-01-01 00:00:00+00')""",
-                    (project.pk,),
-                )
+        if plan=="flex":
             self.assertFalse(free_period_runtime_ready(workspace,qa.target,manifest))
-            qa.observe_roles()
-            qa.observe_private_wire()
-            qa.observe_hold_notice()
-            with qa.observed_mtls_edge():
-                evidence=operational_evidence(workspace,qa.target,manifest)
-                self.assertTrue(evidence.role_and_source_ready,evidence.missing)
-                self.assertTrue(free_period_runtime_ready(workspace,qa.target,manifest))
-                cfg=connection.settings_dict
-                owner_dsn=make_conninfo(
-                    host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
-                    user=cfg["USER"],password=cfg["PASSWORD"],sslmode="disable",
-                )
-                with connect(owner_dsn,autocommit=True) as target:
-                    role_args={
-                        "worker_login":qa.roles["replay_worker"],"legacy_login":qa.legacy,
-                        "publisher_login":qa.roles["replay_publisher"],
-                        "delivery_key":b"d"*32,"inbound_key":b"i"*32,
-                    }
-                    self.assertEqual(bootstrap_pristine_versioned_free(
-                        target,workspace_id=workspace,expected_target_id=qa.target,
-                        runtime_manifest_digest=manifest,**role_args,
-                    ),"activated")
-                    free=EventPlanFreePeriod.objects.get(workspace_id=workspace)
-                    self.assertEqual(free.units,50000)
-                    env={
-                        "HOOKSTRIDE_NEW_PROJECT_ROUTER_DSN":qa.dsn("router"),
-                        "HOOKSTRIDE_NEW_PROJECT_OUTBOUND_DSN":qa.dsn("outbound"),
-                        "HOOKSTRIDE_NEW_PROJECT_TOKEN":raw,
-                        "HOOKSTRIDE_NEW_PROJECT_DESTINATION":str(endpoint.pk),
-                    }
-                    qa.go_test("TestVersionedNewProjectCommissionHTTPS",env)
-                    with connection.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT consumed FROM hookstride_data.event_plan_meter_lots "
-                            "WHERE free_period_id=%s",(free.pk,),
-                        )
-                        self.assertEqual(cursor.fetchone(),(1,))
-                    # Real owner/API consent and provider verification flow;
-                    # only bounded synthetic FX and external provider I/O are mocked.
-                    sandbox_reference="synthetic-full-runtime-qa-sandbox-20261228"
-                    sandbox_payment={
-                        "reference":sandbox_reference,"id":451234,"status":"success",
-                        "domain":"test","amount":5000,"currency":"GHS",
-                        "paid_at":(timezone.now()-timedelta(minutes=1)).isoformat(),
-                    }
-                    with patch(
-                        "apps.billing.payment_sandbox_evidence._fetch_test_payment",
-                        return_value=sandbox_payment,
-                    ):
-                        sandbox=verify_existing_sandbox_payment(sandbox_reference,5000,manifest)
-                    now=timezone.now()
-                    EventPlanCheckoutPolicy.objects.create(
-                        plan_code="flex",revision=1,approval_reference="synthetic-full-runtime-qa",
-                        approved_at=now,effective_from=now,effective_until=now+timedelta(hours=1),
-                        catalog_revision=pricing_catalog_revision(),terms_version="full-runtime-qa",
-                        settlement_currency="GHS",fx_source=FX_NAME,tax_mode="included_as_quoted",
-                        integration_identity=checkout_integration_identity(),
-                        runtime_manifest_digest=manifest,gateway_domain="test",sandbox_evidence=sandbox,
+        qa.observe_roles()
+        qa.observe_private_wire()
+        qa.observe_hold_notice()
+        with qa.observed_mtls_edge():
+            evidence=operational_evidence(workspace,qa.target,manifest)
+            self.assertTrue(evidence.role_and_source_ready,evidence.missing)
+            self.assertTrue(free_period_runtime_ready(workspace,qa.target,manifest))
+            cfg=connection.settings_dict
+            owner_dsn=make_conninfo(
+                host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+                user=cfg["USER"],password=cfg["PASSWORD"],sslmode="disable",
+            )
+            with connect(owner_dsn,autocommit=True) as target:
+                role_args={
+                    "worker_login":qa.roles["replay_worker"],"legacy_login":qa.legacy,
+                    "publisher_login":qa.roles["replay_publisher"],
+                    "delivery_key":b"d"*32,"inbound_key":b"i"*32,
+                }
+                self.assertEqual(bootstrap_pristine_versioned_free(
+                    target,workspace_id=workspace,expected_target_id=qa.target,
+                    runtime_manifest_digest=manifest,**role_args,
+                ),"activated")
+                free=EventPlanFreePeriod.objects.get(workspace_id=workspace)
+                self.assertEqual(free.units,50000)
+                env={
+                    "HOOKSTRIDE_NEW_PROJECT_ROUTER_DSN":qa.dsn("router"),
+                    "HOOKSTRIDE_NEW_PROJECT_OUTBOUND_DSN":qa.dsn("outbound"),
+                    "HOOKSTRIDE_NEW_PROJECT_TOKEN":raw,
+                    "HOOKSTRIDE_NEW_PROJECT_DESTINATION":str(endpoint.pk),
+                }
+                qa.go_test("TestVersionedNewProjectCommissionHTTPS",env)
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT consumed FROM hookstride_data.event_plan_meter_lots "
+                        "WHERE free_period_id=%s",(free.pk,),
                     )
-                    client=client_for(owner)
-                    prefix=f"/control/v2/projects/{project.pk}/billing/"
-                    preview=client.post(
-                        prefix+"pricing-preview/",{"plan":"flex","event_units":25000},
+                    self.assertEqual(cursor.fetchone(),(1,))
+                # Real owner/API consent and provider verification flow;
+                # only bounded synthetic FX and external provider I/O are mocked.
+                sandbox_reference=f"synthetic-full-runtime-qa-sandbox-{plan}-20261228"
+                sandbox_payment={
+                    "reference":sandbox_reference,"id":provider_id,"status":"success",
+                    "domain":"test","amount":usd_cents*10,"currency":"GHS",
+                    "paid_at":(timezone.now()-timedelta(minutes=1)).isoformat(),
+                }
+                with patch(
+                    "apps.billing.payment_sandbox_evidence._fetch_test_payment",
+                    return_value=sandbox_payment,
+                ):
+                    sandbox=verify_existing_sandbox_payment(sandbox_reference,usd_cents*10,manifest)
+                now=timezone.now()
+                policy_model=CustomCheckoutPolicy if plan=="custom" else EventPlanCheckoutPolicy
+                policy_model.objects.create(
+                    **({} if plan=="custom" else {"plan_code":plan}),
+                    revision=1,approval_reference=f"synthetic-full-runtime-qa-{plan}",
+                    approved_at=now,effective_from=now,effective_until=now+timedelta(hours=1),
+                    catalog_revision=pricing_catalog_revision(),terms_version="full-runtime-qa",
+                    settlement_currency="GHS",fx_source=FX_NAME,tax_mode="included_as_quoted",
+                    integration_identity=checkout_integration_identity(),
+                    runtime_manifest_digest=manifest,gateway_domain="test",sandbox_evidence=sandbox,
+                )
+                client=client_for(owner)
+                prefix=f"/control/v2/projects/{project.pk}/billing/"
+                preview=client.post(
+                    prefix+"pricing-preview/",selection,
+                    format="json",secure=True,
+                )
+                self.assertEqual(preview.status_code,200,preview.data)
+                api_module="custom_checkout_api" if plan=="custom" else "event_plan_api"
+                checkout_path="custom/" if plan=="custom" else "event-plans/"
+                with (
+                    patch(f"apps.billing.{api_module}.observed_rate",
+                          return_value=RateObservation(Decimal("10"),timezone.now())),
+                    patch(f"apps.billing.{api_module}._paystack",
+                          side_effect=initialize) as provider,
+                ):
+                    quote=client.post(
+                        prefix+checkout_path+"quote/",{"preview_quote":preview.data["quote"]},
                         format="json",secure=True,
                     )
-                    self.assertEqual(preview.status_code,200,preview.data)
-                    with (
-                        patch("apps.billing.event_plan_api.observed_rate",
-                              return_value=RateObservation(Decimal("10"),timezone.now())),
-                        patch("apps.billing.event_plan_api._paystack",
-                              side_effect=initialize) as provider,
-                    ):
-                        quote=client.post(
-                            prefix+"event-plans/quote/",{"preview_quote":preview.data["quote"]},
-                            format="json",secure=True,
-                        )
-                        self.assertEqual(quote.status_code,201,quote.data)
-                        self.assertEqual(quote.data["amount_usd_cents"],500)
-                        self.assertEqual(quote.data["amount_minor"],5000)
-                        self.assertEqual(quote.data["gateway_domain"],"test")
-                        consent={
-                            "quote_id":quote.data["quote_id"],"terms_digest":quote.data["terms_digest"],
-                            "terms_version":quote.data["terms_version"],"expected_amount_minor":5000,
-                            "currency":"GHS","accepted":True,
-                        }
-                        key=str(uuid4())
-                        initial=client.post(
-                            prefix+"event-plans/payment-intent/",consent,format="json",secure=True,
-                            HTTP_IDEMPOTENCY_KEY=key,
-                        )
-                        self.assertEqual(initial.status_code,201,initial.data)
-                        duplicate=client.post(
-                            prefix+"event-plans/payment-intent/",consent,format="json",secure=True,
-                            HTTP_IDEMPOTENCY_KEY=key,
-                        )
-                        self.assertEqual(duplicate.data,initial.data)
-                        provider.assert_called_once()
-                    charge=BillingRecord.objects.get(external_id=initial.data["reference"])
-                    quote=EventPlanCheckoutQuote.objects.get(intent__charge=charge)
-                    payment={
-                        "reference":charge.external_id,"amount":charge.amount_minor,
-                        "currency":charge.currency,"status":"success","domain":"test",
-                        "paid_at":quote.intent.created_at.isoformat(),
+                    self.assertEqual(quote.status_code,201,quote.data)
+                    self.assertEqual(quote.data["amount_usd_cents"],usd_cents)
+                    self.assertEqual(quote.data["amount_minor"],usd_cents*10)
+                    self.assertEqual(quote.data["gateway_domain"],"test")
+                    consent={
+                        "quote_id":quote.data["quote_id"],"terms_digest":quote.data["terms_digest"],
+                        "terms_version":quote.data["terms_version"],
+                        "expected_amount_minor":usd_cents*10,
+                        "currency":"GHS","accepted":True,
                     }
-                    prior_status=charge.status
-                    with patch(
-                        "apps.billing.views._paystack",return_value=dict(payment,domain="live"),
-                    ):
-                        self.assertEqual(_reconcile_verified_payment(charge.external_id),"mismatch")
-                    charge.refresh_from_db()
-                    self.assertEqual(charge.status,prior_status)
-                    with patch("apps.billing.views._paystack",return_value=payment):
-                        self.assertEqual(_reconcile_verified_payment(charge.external_id),"succeeded")
-                        self.assertEqual(_reconcile_verified_payment(charge.external_id),"already")
-                    purchase=EventPlanPurchase.objects.get(record=charge)
-                    self.assertIsNone(purchase.activated_at)
-                    self.assertEqual(purchase.credit_units,25000)
+                    key=str(uuid4())
+                    initial=client.post(
+                        prefix+checkout_path+"payment-intent/",consent,format="json",secure=True,
+                        HTTP_IDEMPOTENCY_KEY=key,
+                    )
+                    self.assertEqual(initial.status_code,201,initial.data)
+                    duplicate=client.post(
+                        prefix+checkout_path+"payment-intent/",consent,format="json",secure=True,
+                        HTTP_IDEMPOTENCY_KEY=key,
+                    )
+                    self.assertEqual(duplicate.data,initial.data)
+                    provider.assert_called_once()
+                charge=BillingRecord.objects.get(external_id=initial.data["reference"])
+                quote_model=CustomCheckoutQuote if plan=="custom" else EventPlanCheckoutQuote
+                quote=quote_model.objects.get(intent__charge=charge)
+                payment={
+                    "reference":charge.external_id,"amount":charge.amount_minor,
+                    "currency":charge.currency,"status":"success","domain":"test",
+                    "paid_at":quote.intent.created_at.isoformat(),
+                }
+                prior_status=charge.status
+                with patch(
+                    "apps.billing.views._paystack",return_value=dict(payment,domain="live"),
+                ):
+                    self.assertEqual(_reconcile_verified_payment(charge.external_id),"mismatch")
+                charge.refresh_from_db()
+                self.assertEqual(charge.status,prior_status)
+                with patch("apps.billing.views._paystack",return_value=payment):
+                    self.assertEqual(_reconcile_verified_payment(charge.external_id),"succeeded")
+                    self.assertEqual(_reconcile_verified_payment(charge.external_id),"already")
+                purchase_model=CustomWorkspacePeriod if plan=="custom" else EventPlanPurchase
+                purchase=purchase_model.objects.get(record=charge)
+                self.assertIsNone(purchase.starts_at if plan=="custom" else purchase.activated_at)
+                self.assertEqual(purchase.credit_units,selection["event_units"])
 
-                    def prepare(wid,tid,expected_manifest):
-                        self.assertEqual((wid,tid,expected_manifest),(workspace,qa.target,manifest))
-                        _prepare_versioned_workspace_configuration_locked(
-                            target,workspace_id=wid,expected_target_id=tid,**role_args,
-                        )
+                def prepare(wid,tid,expected_manifest):
+                    self.assertEqual((wid,tid,expected_manifest),(workspace,qa.target,manifest))
+                    _prepare_versioned_workspace_configuration_locked(
+                        target,workspace_id=wid,expected_target_id=tid,**role_args,
+                    )
 
+                if plan=="custom":
+                    activate_paid_custom_period(
+                        workspace_id=workspace,period_id=purchase.pk,target_id=qa.target,
+                        prepare_delivery=prepare,
+                    )
+                    purchase.refresh_from_db()
+                    self.assertIsNotNone(purchase.starts_at)
+                    self.assertEqual(purchase.ends_at-purchase.starts_at,timedelta(days=30))
+                else:
                     purchase=activate_paid_event_plan(
                         workspace_id=workspace,purchase_id=purchase.pk,target_id=qa.target,
                         prepare_delivery=prepare,
                     )
                     self.assertIsNotNone(purchase.activated_at)
-                    self.assertIsNone(purchase.period_ends_at)
-                    qa.go_test("TestVersionedNewProjectCommissionHTTPS",{
-                        **env,"HOOKSTRIDE_NEW_PROJECT_MODE":"funded-flex",
-                    })
-                    with connection.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT consumed,sealed_at IS NOT NULL FROM "
-                            "hookstride_data.event_plan_meter_lots "
-                            "WHERE free_period_id=%s",(free.pk,),
+                    if plan=="team":
+                        self.assertEqual(
+                            purchase.period_ends_at-purchase.activated_at,timedelta(days=30),
                         )
-                        self.assertEqual(cursor.fetchone(),(1,True))
+                    else:
+                        self.assertIsNone(purchase.period_ends_at)
+                qa.go_test("TestVersionedNewProjectCommissionHTTPS",{
+                    **env,"HOOKSTRIDE_NEW_PROJECT_MODE":"funded-flex",
+                })
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT consumed,sealed_at IS NOT NULL FROM "
+                        "hookstride_data.event_plan_meter_lots "
+                        "WHERE free_period_id=%s",(free.pk,),
+                    )
+                    self.assertEqual(cursor.fetchone(),(1,True))
+                    if plan=="custom":
+                        cursor.execute(
+                            "SELECT allocated,consumed FROM hookstride_data.custom_period_grants "
+                            "WHERE period_id=%s",(purchase.pk,),
+                        )
+                    else:
                         cursor.execute(
                             "SELECT allocated,consumed FROM hookstride_data.event_plan_meter_lots "
                             "WHERE purchase_id=%s",(purchase.pk,),
                         )
-                        self.assertEqual(cursor.fetchone(),(25000,1))
-                    balance=client.get(prefix+"versioned-balance/",secure=True)
-                    self.assertEqual(balance.status_code,200,balance.data)
-                    self.assertEqual(balance.data["plan"],"flex")
-                    self.assertTrue(balance.data["runtime_available"])
-                    self.assertEqual(balance.data["balances"][0]["remaining"],24999)
+                    self.assertEqual(cursor.fetchone(),(selection["event_units"],1))
+                balance=client.get(prefix+"versioned-balance/",secure=True)
+                self.assertEqual(balance.status_code,200,balance.data)
+                self.assertEqual(balance.data["plan"],plan)
+                self.assertTrue(balance.data["runtime_available"])
+                self.assertEqual(
+                    balance.data["balances"][0]["remaining"],selection["event_units"]-1,
+                )
+                self.assertEqual(balance.data["balances"][0]["rollover"],plan=="flex")
+                self.assertEqual(
+                    balance.data["project_limit"],{"flex":3,"team":10,"custom":15}[plan],
+                )
+                self.assertEqual(
+                    balance.data["retention_days"],{"flex":30,"team":90,"custom":120}[plan],
+                )
+                if plan=="custom":
+                    self.assertEqual(balance.data["delivery_capacity_per_second"],100)
