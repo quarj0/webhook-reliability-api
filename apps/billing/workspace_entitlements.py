@@ -260,11 +260,15 @@ def history_days(account_id, plan=None):
         return contract.retention_days
     if plan is None or plan == "custom":
         plan = effective_resource_plan(account_id)
+    return standard_history_days()[plan]
+
+
+def standard_history_days():
     return {
         "free": settings.WEBHOOK_FREE_LOG_RETENTION_DAYS,
         "flex": settings.WEBHOOK_EVENT_RETENTION_DAYS,
         "team": settings.WEBHOOK_TEAM_LOG_RETENTION_DAYS,
-    }[plan]
+    }
 
 
 def workspace_plan_features(account_id):

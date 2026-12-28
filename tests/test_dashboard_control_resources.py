@@ -30,6 +30,23 @@ from tests.project_fixtures import grant_test_team
     PAYSTACK_SECRET_KEY="test-only",
 )
 class DashboardResourceContractTests(TestCase):
+    def test_unavailable_versioned_plan_keeps_unknown_commercial_features(self):
+        from apps.controlplane.serializers import ControlProjectSerializer
+
+        unavailable = {
+            "plan": None, "included": None, "available": False,
+            "retention_days": None, "code": "WORKSPACE_PLAN_UNAVAILABLE",
+        }
+        with patch(
+            "apps.billing.workspace_entitlements.workspace_plan_features",
+            return_value=unavailable,
+        ):
+            serializer = ControlProjectSerializer()
+            self.assertEqual(
+                serializer.get_workspace_plan_features(self.production), unavailable,
+            )
+            self.assertIsNone(unavailable["included"])
+
     def setUp(self):
         user_model = get_user_model()
         self.owner = user_model.objects.create_user(
@@ -221,6 +238,10 @@ class DashboardResourceContractTests(TestCase):
                 extended = plan == "team"
                 billing = self.client.get(billing_url)
                 self.assertEqual(billing.status_code, 200)
+                self.assertEqual(billing.data["plan_limits"][plan], {
+                    "retention_days": {"free": 7, "flex": 30, "team": 90}[plan],
+                    "polling_groups": {"free": 1, "flex": 3, "team": 10}[plan],
+                })
                 actual = billing.data["workspace_plan_features"]
                 self.assertEqual(actual["plan"], plan)
                 self.assertEqual(actual["included"], {

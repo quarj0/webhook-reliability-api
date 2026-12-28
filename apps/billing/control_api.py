@@ -23,6 +23,7 @@ from apps.billing.plan_policy import (
     UNLIMITED_CONNECTION_RESOURCES,
     active_project_limits,
     commercial_features,
+    polling_consumer_group_limit,
 )
 from apps.billing.purchase_terms import (
     FLEX_MAX_BUNDLES_PER_CHECKOUT,
@@ -50,6 +51,7 @@ from apps.billing.workspace_entitlements import (
     flex_credits,
     lock_workspace,
     require_plan_feature,
+    standard_history_days,
     workspace_plan_features,
 )
 from apps.controlplane.base import ControlPlaneAuthenticatedView
@@ -218,6 +220,13 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                 "resource_limits_unlimited": sorted(UNLIMITED_CONNECTION_RESOURCES),
                 "plan_quote_verification": True,
                 "commercial_plan": commercial_plan(project.account_id),
+                "plan_limits": {
+                    plan: {
+                        "retention_days": days,
+                        "polling_groups": polling_consumer_group_limit(plan),
+                    }
+                    for plan, days in standard_history_days().items()
+                },
                 "plan_feature_catalog": {
                     plan: commercial_features(plan) for plan in ("free", "flex", "team", "custom")
                 },
