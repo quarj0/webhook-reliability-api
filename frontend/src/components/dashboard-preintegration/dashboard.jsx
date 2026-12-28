@@ -628,7 +628,6 @@ export function DashboardSidebar({
   onSelectNav,
   mobileOpen,
   onCloseMobile,
-  userAccount,
 }) {
   const quotaCap = effectiveQuotaLimit;
   const isFlex = currentPlan.id === 'flex';
@@ -774,24 +773,20 @@ export function DashboardSidebar({
         <button
           type="button"
           onClick={() => {
-            onSelectNav('account');
+            onSelectNav('support');
             onCloseMobile();
           }}
-          className="w-full p-2 rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800/90 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
+          aria-current={activeNav === 'support' ? 'page' : undefined}
+          className={`w-full p-2 rounded-lg bg-[#111113] hover:bg-zinc-900 border flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+            activeNav === 'support' ? 'border-indigo-500/40' : 'border-zinc-800/90'
+          }`}
         >
-          <div className="w-7 h-7 rounded-full bg-indigo-600/25 border border-indigo-500/40 flex items-center justify-center font-mono text-[11px] font-semibold text-indigo-200 shrink-0">
-            {userAccount.fullName
-              .split(' ')
-              .map((n) => n[0])
-              .join('')
-              .slice(0, 2)
-              .toUpperCase()}
+          <div className="w-7 h-7 rounded-full bg-indigo-600/25 border border-indigo-500/40 flex items-center justify-center text-indigo-200 shrink-0">
+            <LifeBuoy className="w-3.5 h-3.5" aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-medium text-zinc-100 truncate">
-              {userAccount.fullName}
-            </div>
-            <div className="text-[10px] font-mono text-zinc-500 truncate">{userAccount.email}</div>
+            <div className="text-xs font-medium text-zinc-100 truncate">Support</div>
+            <div className="text-[10px] text-zinc-500 truncate">Here while you debug</div>
           </div>
         </button>
 
@@ -2863,7 +2858,7 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
         {/* Top Bar */}
         <DashboardHeader title={pageTitles[activeNav]} activeEnvironment={activeEnvironment}
           activeProject={liveWorkspaceEnabled ? liveWorkspaceProject : activeProject} setMobileNavOpen={setMobileNavOpen}
-          setActiveNav={setActiveNav} email={userAccount.email} />
+          setActiveNav={setActiveNav} authenticated={Boolean(profile)} />
 
         {/* Toast Notification */}
         {toast && (

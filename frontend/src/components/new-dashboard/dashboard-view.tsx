@@ -400,7 +400,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         <DashboardHeader title={pageTitles[activeNav]} activeEnvironment={activeEnvironment}
           activeProject={testing ? testing.project : activeProject} setMobileNavOpen={setMobileNavOpen}
           projectLoading={live && liveInventory.status === "loading"}
-          setActiveNav={setActiveNav} email={userAccount.email} />
+          setActiveNav={setActiveNav} authenticated={authenticated} />
 
         {/* Toast Notification */}
         {toast && (
