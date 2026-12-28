@@ -102,9 +102,44 @@ def test_replay_publisher_absence_partial_and_exact_installed_role():
                             uuid,bigint,jsonb) FROM hookstride_go_fleet_publisher
                     """)
                     assert not replay_publisher_ready(publisher, target_id)
+                    with pytest.raises(ReplayPublisherIdentityError):
+                        replay_publisher_ready(publisher, uuid4())
+                    owner.execute("""
+                        GRANT EXECUTE ON FUNCTION hookstride_data.publish_recovery_replay(
+                            uuid,bigint,jsonb) TO PUBLIC
+                    """)
+                    # PUBLIC-only access is never enough.
+                    assert not replay_publisher_ready(publisher, target_id)
                     owner.execute("""
                         GRANT EXECUTE ON FUNCTION hookstride_data.publish_recovery_replay(
                             uuid,bigint,jsonb) TO hookstride_go_fleet_publisher
+                    """)
+                    # An explicit grant doesn't make the broader ACL acceptable.
+                    assert not replay_publisher_ready(publisher, target_id)
+                    owner.execute("""
+                        REVOKE EXECUTE ON FUNCTION hookstride_data.publish_recovery_replay(
+                            uuid,bigint,jsonb) FROM PUBLIC
+                    """)
+                    assert replay_publisher_ready(publisher, target_id)
+                    owner.execute("""
+                        GRANT EXECUTE ON FUNCTION hookstride_data.publish_recovery_replay(
+                            uuid,bigint,jsonb) TO hookstride_go_fleet_legacy
+                    """)
+                    assert not replay_publisher_ready(publisher, target_id)
+                    owner.execute("""
+                        REVOKE EXECUTE ON FUNCTION hookstride_data.publish_recovery_replay(
+                            uuid,bigint,jsonb) FROM hookstride_go_fleet_legacy
+                    """)
+                    assert replay_publisher_ready(publisher, target_id)
+                    owner.execute("""
+                        GRANT EXECUTE ON FUNCTION hookstride_data.publish_recovery_replay(
+                            uuid,bigint,jsonb) TO hookstride_go_fleet_publisher WITH GRANT OPTION
+                    """)
+                    assert not replay_publisher_ready(publisher, target_id)
+                    owner.execute("""
+                        REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION
+                            hookstride_data.publish_recovery_replay(uuid,bigint,jsonb)
+                        FROM hookstride_go_fleet_publisher
                     """)
                     assert replay_publisher_ready(publisher, target_id)
                     owner.execute("""
