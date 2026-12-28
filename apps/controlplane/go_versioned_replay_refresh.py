@@ -1,5 +1,7 @@
 """Exact post-roster automatic replay publication and independent worker readback."""
 
+import json
+
 from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 from psycopg import Error
@@ -264,6 +266,22 @@ def mirror_atomic_paid_replay(cursor, workspace_id, target_id, manifest):
         if row is None or row[2] != project.django_admission_epoch:
             raise GoEscrowConflict("Paid replay source scope differs.")
         plan, generation, handoff, scheduled, recovery, expires = row
+        try:
+            if isinstance(scheduled, str):
+                scheduled = json.loads(scheduled)
+            if isinstance(recovery, str):
+                recovery = json.loads(recovery)
+        except (ValueError, TypeError) as exc:
+            raise GoEscrowConflict("Paid replay source snapshot is invalid.") from exc
+        if (
+            not isinstance(scheduled, list) or not isinstance(recovery, list)
+            or len(scheduled) + len(recovery) > 256
+            or any(
+                not isinstance(item, dict) or not isinstance(item.get("destination_id"), str)
+                for item in [*scheduled, *recovery]
+            )
+        ):
+            raise GoEscrowConflict("Paid replay source snapshot is invalid.")
         cursor.execute(
             "SELECT hookstride_data.versioned_paid_replay_scope_ready(%s,%s,%s,%s)",
             (project.pk, workspace_id, target_id, manifest),
