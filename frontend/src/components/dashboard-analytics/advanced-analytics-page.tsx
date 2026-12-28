@@ -1,5 +1,6 @@
 'use client';
 
+import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { parseAnalyticsInventory, type AnalyticsInventory, type AnalyticsProject } from '@/lib/analytics-projects';
 import { historyRanges } from "@/lib/delivery-throughput";
@@ -8,6 +9,13 @@ import { AnalyticsReport } from './analytics-report';
 
 const card = 'rounded-xl bg-[#111113] border border-zinc-800 p-4 sm:p-5 min-w-0';
 const button = 'rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800';
+
+function AnalyticsRefresh({ disabled, onClick }: { disabled?: boolean; onClick: () => void }) {
+  return <button type="button" disabled={disabled} onClick={onClick}
+    aria-label="Refresh analytics" title="Refresh analytics" className="inline-flex size-8 shrink-0 items-center justify-center rounded-md border border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-white disabled:opacity-50">
+    <RefreshCw size={14} aria-hidden="true" />
+  </button>;
+}
 
 type ApiResult = { status: number; body: unknown };
 async function requestAnalytics(query: URLSearchParams, controller: AbortController): Promise<ApiResult> {
@@ -54,11 +62,19 @@ function useInventory(generation: number) {
 
 type ReportState = { key: string; data?: AnalyticsSnapshot; message?: string; denied?: boolean };
 function useAnalytics(scope: string, project: Pick<AnalyticsProject, 'id' | 'accountId' | 'role' | 'plan' | 'included'>, window: AnalyticsWindow, generation: number) {
-  const key = JSON.stringify([scope, project.id, project.accountId, project.role, project.plan, project.included, window, generation]);
+  const key = JSON.stringify([scope, project.id, project.accountId, project.role, project.plan, project.included, window]);
   const [state, setState] = useState<ReportState>();
   useEffect(() => {
     const controller = new AbortController();
-    void (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let pending = false;
+    let stopped = false;
+    let due = 0;
+    const update = async () => {
+      if (pending || stopped || document.hidden || Date.now() < due) return;
+      pending = true;
+      clearTimeout(timer);
+      let delay = 60_000;
       // Strict-mode cleanup or immediate navigation can cancel before a query
       // begins. Do not submit a redundant expensive read for an abandoned scope.
       await Promise.resolve();
@@ -71,6 +87,8 @@ function useAnalytics(scope: string, project: Pick<AnalyticsProject, 'id' | 'acc
             'code' in result.body && result.body.code === 'PLAN_FEATURE_REQUIRED';
           const tooLarge = result.status === 503 && typeof result.body === 'object' && result.body !== null &&
             'code' in result.body && result.body.code === 'ANALYTICS_WINDOW_TOO_LARGE';
+          stopped = [401, 403, 404].includes(result.status) || tooLarge;
+          if (result.status === 429) delay = 120_000;
           setState({ key, denied, message: denied ? 'Advanced analytics is included with Team and Custom.' :
             tooLarge ? 'This range exceeds the available exact analytics query limit. Choose a shorter range.' : statusMessage(result.status) });
           return;
@@ -79,10 +97,22 @@ function useAnalytics(scope: string, project: Pick<AnalyticsProject, 'id' | 'acc
         setState(data ? { key, data } : { key, message: 'Analytics returned an invalid or out-of-scope response.' });
       } catch {
         if (!controller.signal.aborted) setState({ key, message: 'Analytics could not be loaded for this time range. Try again.' });
+      } finally {
+        pending = false;
+        if (!controller.signal.aborted && !stopped) {
+          due = Date.now() + delay;
+          timer = setTimeout(update, delay);
+        }
       }
-    })();
-    return () => controller.abort();
-  }, [key, project.id, window]);
+    };
+    document.addEventListener('visibilitychange', update);
+    void update();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [key, project.id, window, generation]);
   // Commercial plan inventory is advisory, including for approved Custom
   // agreements. Only a fresh scoped endpoint response establishes entitlement.
   return state?.key === key ? state : undefined;
@@ -99,7 +129,7 @@ export function OverviewAnalytics({ actor, project, window }: {
   return <section className="space-y-4 min-w-0" aria-label="Advanced analytics">
     <div className="flex items-center justify-between">
       <h2 className="text-sm font-semibold">Advanced analytics · {window}</h2>
-      <button type="button" className={button} disabled={!state} onClick={() => refresh(n => n + 1)}>Refresh analytics</button>
+      <AnalyticsRefresh disabled={!state} onClick={() => refresh(n => n + 1)} />
     </div>
     {state?.data ? <AnalyticsReport snapshot={state.data} /> : state ?
       <p role="status" className={card}>{state.message}</p> :
@@ -138,7 +168,7 @@ function ProjectAnalytics({ inventory, project, onSelect, onRefresh }: {
               onClick={() => setWindow(range)} className={`px-3 py-2 rounded text-xs font-mono disabled:opacity-60 ${window === range ? 'bg-indigo-600 text-white' : 'text-zinc-300 hover:bg-zinc-900'}`}>{range}</button>;
           })}
         </div>
-        <button type="button" className={button} disabled={!state || state.denied} onClick={() => setGeneration(n => n + 1)}>Refresh analytics</button>
+        <AnalyticsRefresh disabled={!state || state.denied} onClick={() => setGeneration(n => n + 1)} />
       </div>
     </section>
     {!state ? <p className={`${card} text-xs text-zinc-400`} role="status">Loading retained delivery analytics…</p> :
