@@ -1602,6 +1602,86 @@ def test_scoped_event_key_control_to_go_projection(
         assert client.post(path + "replay/", headers=headers).status_code == 401
         assert client.get("/api/v2/stats/", headers=headers).status_code == 401
 
+        # Model the observed short target lease near a renewal deadline, while
+        # the authoritative source credential remains active for thirty days.
+        # Real PostgreSQL and the real Go HTTP authorizer must refuse the
+        # elapsed projection and resume only after actual source reprojection.
+        with psycopg.connect(dsn) as target:
+            target.execute(
+                """UPDATE hookstride_data.api_keys
+                   SET expires_at=clock_timestamp()+interval '1 second'
+                   WHERE digest=%s AND project_id=%s""",
+                (scoped_go_digest(bytes.fromhex(key.key_hash)), project.pk),
+            )
+        time.sleep(1.2)
+        key.refresh_from_db()
+        assert key.is_active and key.expires_at > timezone.now()
+        assert client.post("/api/v2/events/", headers=headers, json=body).status_code == 401
+        assert client.get(path, headers=headers).status_code == 404
+        project_keys()
+        renewed = client.post("/api/v2/events/", headers=headers, json=body)
+        assert renewed.status_code == 200 and renewed.json()["id"] == accepted.json()["id"]
+        assert client.get(path, headers=headers).status_code == 200
+        with psycopg.connect(dsn) as target:
+            assert target.execute(
+                """SELECT expires_at > now(), expires_at <= now()+interval '2 minutes'
+                   FROM hookstride_data.api_keys WHERE digest=%s AND project_id=%s""",
+                (scoped_go_digest(bytes.fromhex(key.key_hash)), project.pk),
+            ).fetchone() == (True, True)
+            # A valid scoped key must still refuse an actual foreign target.
+            foreign_project, foreign_endpoint = uuid4(), uuid4()
+            target.execute(
+                """INSERT INTO hookstride_data.projects(id,active,monthly_limit)
+                   VALUES(%s,true,10)""", (foreign_project,),
+            )
+            target.execute(
+                "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+                (foreign_project, foreign_endpoint),
+            )
+        try:
+            denied = client.post(
+                "/api/v2/events/",
+                headers={"Authorization": f"Bearer {raw}", "Idempotency-Key": "foreign-renewal"},
+                json={**body, "endpoint": str(foreign_endpoint)},
+            )
+            assert denied.status_code == 400
+            with psycopg.connect(dsn) as target:
+                assert target.execute(
+                    "SELECT count(*) FROM hookstride_data.events WHERE project_id IN (%s,%s)",
+                    (project.pk, foreign_project),
+                ).fetchone()[0] == 1
+        finally:
+            with psycopg.connect(dsn) as target:
+                target.execute(
+                    "DELETE FROM hookstride_data.destinations WHERE project_id=%s",
+                    (foreign_project,),
+                )
+                target.execute(
+                    "DELETE FROM hookstride_data.projects WHERE id=%s", (foreign_project,),
+                )
+
+        # Reprojection must never extend the authoritative source deadline.
+        # Exercise actual elapsed source expiry, not a mocked authorization.
+        short, short_raw = APIKey.issue(
+            project=project, name="Short source lease", scopes=key.scopes,
+            expires_at=timezone.now() + timedelta(seconds=5),
+        )
+        project_keys()
+        with psycopg.connect(dsn) as target:
+            projected_expiry = target.execute(
+                """SELECT expires_at FROM hookstride_data.api_keys
+                   WHERE digest=%s AND project_id=%s""",
+                (scoped_go_digest(bytes.fromhex(short.key_hash)), project.pk),
+            ).fetchone()[0]
+        assert projected_expiry == short.expires_at
+        time.sleep(max(0, (short.expires_at - timezone.now()).total_seconds()) + 0.2)
+        assert not short.is_usable()
+        project_keys()
+        short_headers = {"Authorization": f"Bearer {short_raw}"}
+        assert client.post("/api/v2/events/", headers=short_headers, json=body).status_code == 401
+        assert client.get(path, headers=short_headers).status_code == 404
+        short.revoke()
+
         new, replacement = APIKey.issue(
             project=project, name=key.name, scopes=key.scopes, replacing=key,
             expires_at=key.expires_at,
@@ -1614,6 +1694,7 @@ def test_scoped_event_key_control_to_go_projection(
         new.revoke()
         project_keys()
         assert client.get(path, headers=new_headers).status_code == 404
+        assert client.post("/api/v2/events/", headers=new_headers, json=body).status_code == 401
         with psycopg.connect(dsn) as target:
             assert target.execute(
                 "SELECT count(*) FROM hookstride_data.events WHERE project_id=%s",

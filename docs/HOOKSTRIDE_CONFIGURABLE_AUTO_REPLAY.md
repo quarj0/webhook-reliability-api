@@ -146,6 +146,12 @@ For an already commissioned staging fleet:
    wrong targets and non-staging databases.
 2. Config-sync uses the restricted replay publisher connection, falling back to
    the existing polling publisher after verifying its replay authority and target.
+   The read-only preflight checks all three restricted publisher procedures before
+   calling the target receipt. Missing/incomplete optional replay capability is
+   explicitly unavailable; ordinary funded delivery continues without generating a
+   PostgreSQL missing-function error. An explicitly configured replay publisher with
+   incomplete authority fails preflight. A mismatched target is always refused.
+   Do not grant a function or apply the installer merely to suppress that diagnostic.
    Workers detect replay database permissions on startup. No feature toggle is needed.
 3. Verify worker preflight/receipt, sync readiness and the scoped project recovery-settings
    API response. Configurable is false until the live worker and source projection agree.

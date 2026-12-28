@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -24,11 +25,19 @@ def refresh(tmp_path):
         '[ "$(grep -c "commission_go_fleet --check" "$CALLS")" -gt 1 ]; then exit 1; fi\n'
         '  exit "${CHECK_EXIT:-0}"\n'
         'fi\n'
-        'if [ "$2" = prepare_go_fleet ]; then exit "${PREPARE_EXIT:-0}"; fi\n'
+        'if [ "$2" = prepare_go_fleet ]; then\n'
+        '  if [ "${IGNORE_CORE_TERM:-0}" = 1 ]; then trap "" TERM; fi\n'
+        '  echo running >> "$CORE_RUNNING"\n'
+        '  /bin/sleep "${PREPARE_DELAY:-0}"\n'
+        '  exit "${PREPARE_EXIT:-0}"; fi\n'
         'if [ "$2" = commission_go_fleet ] && [ "$3" = --apply ]; then '
         'exit "${APPLY_EXIT:-0}"; fi\n'
         'if [ "$2" = sweep_go_credit_holds ]; then\n'
         '  if [ -f "$MARKER" ]; then echo ready; else echo absent; fi >> "$SWEEP_MARKERS"\n'
+        '  if [ "$(grep -c "sweep_go_credit_holds" "$CALLS")" = 1 ]; then\n'
+        '    /bin/sleep "${SWEEP_DELAY:-0}"\n'
+        '  fi\n'
+        '  echo finished >> "$SWEEP_FINISHED"\n'
         '  exit "${SWEEP_EXIT:-0}"\n'
         'fi\n'
         'if [ "$2" = sync_go_project ]; then\n'
@@ -54,7 +63,9 @@ def refresh(tmp_path):
     )
     sleep = tmp_path / "sleep"
     sleep.write_text(
-        '#!/bin/sh\nif [ "${FAIL_SECOND_CHECK:-0}" = 1 ] && [ ! -f "$FIRST_SLEEP" ]; then\n'
+        '#!/bin/sh\nprintf "%s\\n" "$1" >> "$SLEEP_DELAYS"\n'
+        'if [ "${FAIL_SECOND_CHECK:-0}" = 1 ] && [ "${STOP_FIRST_SLEEP:-0}" = 0 ] && '
+        '[ ! -f "$FIRST_SLEEP" ]; then\n'
         '  : > "$FIRST_SLEEP"; exit 0\n'
         'fi\nexit 1\n'
     )
@@ -64,16 +75,49 @@ def refresh(tmp_path):
     marker = tmp_path / "marker"
     sweep_markers = tmp_path / "sweep-markers"
 
-    def run(*, recurring=False, **settings):
+    def run(*, recurring=False, timing=False, shutdown=False, **settings):
         env = {
             "PATH": f"{tmp_path}:{os.defpath}", "CALLS": str(calls),
             "MARKER": str(marker), "SWEEP_MARKERS": str(sweep_markers),
-            "FIRST_SLEEP": str(tmp_path / "first-sleep"), **settings,
+            "FIRST_SLEEP": str(tmp_path / "first-sleep"),
+            "SLEEP_DELAYS": str(tmp_path / "sleep-delays"),
+            "SWEEP_FINISHED": str(tmp_path / "sweep-finished"),
+            "CORE_RUNNING": str(tmp_path / "core-running"), **settings,
         }
+        if shutdown:
+            with subprocess.Popen(
+                ["sh", str(SCRIPT)], env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ) as process:
+                try:
+                    deadline = time.monotonic() + 5
+                    observed = tmp_path / "core-running" if shutdown == "core" else sweep_markers
+                    needle = "running" if shutdown == "core" else "ready"
+                    while not observed.exists() or needle not in observed.read_text():
+                        assert process.poll() is None and time.monotonic() < deadline
+                        time.sleep(0.02)
+                    stopping = time.monotonic()
+                    process.terminate()
+                    _, stderr = process.communicate(timeout=5)
+                    assert process.returncode == 0, stderr
+                    if settings.get("IGNORE_CORE_TERM") == "1":
+                        assert 1.5 <= time.monotonic() - stopping < 5
+                    assert not marker.exists()
+                    assert not (tmp_path / "sweep-finished").exists()
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+            return
         result = subprocess.run(
             ["sh", str(SCRIPT), *([] if recurring else ["--once"])], env=env, capture_output=True,
-            text=True, timeout=5, check=False,
+            text=True, timeout=80 if timing else 5, check=False,
         )
+        if timing:
+            return (
+                result, sweep_markers.read_text().splitlines(), marker.exists(),
+                (tmp_path / "sleep-delays").read_text().splitlines(),
+                (tmp_path / "sweep-finished").read_text().splitlines(),
+            )
         if recurring:
             return result, sweep_markers.read_text().splitlines(), marker.exists()
         return result, calls.read_text().splitlines() if calls.exists() else []
@@ -195,6 +239,54 @@ def test_recurring_failed_core_removes_prior_success_marker_before_sweep(refresh
     )
     assert markers == ["ready", "absent"]
     assert not ready
+
+
+def test_slow_commission_and_hung_sweep_do_not_add_sixty_seconds_or_overlap(refresh):
+    result, markers, ready, delays, completed_sweeps = refresh(
+        recurring=True, timing=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET,
+        PREPARE_DELAY="2", SWEEP_DELAY="20", FAIL_SECOND_CHECK="1",
+    )
+    # The first real sweep is killed after at most ten seconds. The next core
+    # check actually runs serially, fails, and removes the preceding marker.
+    assert markers == ["ready", "absent"], result.stderr
+    assert completed_sweeps == ["finished"]
+    assert not ready
+    assert len(delays) == 2
+    assert 0 < int(delays[0]) <= 48
+    assert 0 < int(delays[1]) <= 60
+    assert "Credit hold admission unavailable" in result.stderr
+
+
+def test_core_past_refresh_deadline_skips_sweep_and_retries_without_sleep(refresh):
+    result, markers, ready, delays, completed_sweeps = refresh(
+        recurring=True, timing=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET,
+        PREPARE_DELAY="62", FAIL_SECOND_CHECK="1", STOP_FIRST_SLEEP="1",
+    )
+    # The first cycle genuinely exceeds 60 seconds. Its sweep is deferred;
+    # the second preflight occurs before any sleep and fails closed.
+    assert markers == ["absent"], result.stderr
+    assert completed_sweeps == ["finished"]
+    assert len(delays) == 1
+    assert not ready
+    assert "Credit hold sweep deferred" in result.stderr
+    assert "Go core refresh deadline exceeded" in result.stderr
+
+
+def test_shutdown_removes_readiness_and_reaps_running_hold_sweep(refresh):
+    # The fake management process really sleeps; both it and its child
+    # inherit the captured pipe. communicate(timeout=5) proves that the
+    # bounded timeout process group does not survive TERM to the entrypoint.
+    refresh(
+        recurring=True, shutdown=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET,
+        SWEEP_DELAY="20",
+    )
+
+
+def test_shutdown_during_core_leaves_no_ready_marker_or_child(refresh):
+    refresh(
+        recurring=True, shutdown="core", HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET,
+        PREPARE_DELAY="20", IGNORE_CORE_TERM="1",
+    )
 
 
 def test_sync_image_files_support_django_startup(tmp_path):
