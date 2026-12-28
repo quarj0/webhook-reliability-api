@@ -53,6 +53,14 @@ class IncomingSourceSerializer(serializers.ModelSerializer):
             )
             if not instance.is_active and validated_data.get("is_active", False):
                 require_ingress_slot(project, "source")
+        if validated_data.get("is_active", instance.is_active):
+            from .versioned_admission import require_versioned_source_shape
+
+            require_versioned_source_shape(
+                project,instance.provider,instance.go_managed,
+                validated_data.get("routing",instance.routing),
+                validated_data.get("reference_path",instance.reference_path),
+            )
         return super().update(instance, validated_data)
 
 
@@ -107,6 +115,12 @@ class IncomingSourceCreateSerializer(IncomingSourceSerializer):
         lock_ingress_capacity(project)
         if validated_data.get("is_active", True):
             require_ingress_slot(project, "source")
+            from .versioned_admission import require_versioned_source_shape
+
+            require_versioned_source_shape(
+                project,validated_data["provider"],False,
+                validated_data.get("routing","rules"),validated_data.get("reference_path",""),
+            )
         return IncomingSource.objects.create(
             project=project,
             signing_secret=secret or new_source_secret(),

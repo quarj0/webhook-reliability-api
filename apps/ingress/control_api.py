@@ -624,6 +624,11 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             volume = source_volume_24h(project, sources)
         go_origin = shopify_ingest_origin(project)
         _, native_providers = _native_setup(project, go_origin)
+        from apps.ingress.versioned_admission import versioned_native_setup_catalog
+
+        metered_catalog = versioned_native_setup_catalog(project, native_providers)
+        if metered_catalog is not None:
+            native_providers = metered_catalog["available"]
         shopify_origin = go_origin if go_origin and shopify_setup_available(project) else ""
         return Response(
             {
@@ -632,6 +637,8 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 "go_custom_enabled": bool(go_origin),
                 "go_reference_enabled": _go_reference_setup_available(project, go_origin),
                 "native_setup_providers": list(native_providers),
+                **({"metered_source_compatibility": metered_catalog}
+                   if metered_catalog is not None else {}),
                 "sources": [
                     {
                         **_source_dict(src, go_origin),
@@ -732,6 +739,13 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                         "provider": "Shopify delivery is not ready for this project.",
                     })
             _authorize_locked(request, project)
+            if active:
+                from apps.ingress.versioned_admission import require_versioned_source_shape
+
+                require_versioned_source_shape(
+                    project,data["provider"],go_custom or native_provider,
+                    data["routing"],data.get("reference_path",""),
+                )
             source = IncomingSource.objects.create(
                 project=project,
                 signing_secret=secret,
@@ -818,6 +832,12 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
             # A registered native connection awaiting its first scoped route remains inert.
             if not (native_provider or source.provider == "shopify"):
                 source.is_active = True
+            if source.is_active:
+                from apps.ingress.versioned_admission import require_versioned_source_shape
+
+                require_versioned_source_shape(
+                    project,source.provider,source.go_managed,source.routing,source.reference_path,
+                )
             source.save(update_fields=["signing_secret", "is_active", "updated_at"])
         return Response({"updated": True})
 

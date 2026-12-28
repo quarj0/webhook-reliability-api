@@ -220,6 +220,112 @@ REVOKE ALL ON FUNCTION hookstride_data.versioned_billing_operational_status(uuid
 -- Source configuration compatibility is a separate gate from observed
 -- service roles. No raw signature or body can bypass the exact implemented
 -- provider roster; legacy unsupported sources are kept on existing terms.
+-- One exact shape predicate for preflight and all future source mutations.
+CREATE FUNCTION hookstride_data.versioned_billing_source_shape_supported(
+ provider text,managed boolean,routing text,reference_path text
+) RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $source$
+ SELECT coalesce(hookstride_data.versioned_chargeable_inbound_provider(provider)
+   AND (managed OR provider='shopify')
+   AND ((routing='rules' AND reference_path='') OR
+        (routing='reference' AND provider='custom' AND managed
+          AND (reference_path='' OR (length(reference_path)<=160
+               AND reference_path COLLATE "C"~'^[A-Za-z_][A-Za-z0-9_]*([.][A-Za-z_][A-Za-z0-9_]*)*$')))),false)
+$source$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_billing_source_shape_supported(text,boolean,text,text) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.versioned_workspace_source_admission_fenced(workspace uuid)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog AS $source$
+ SELECT EXISTS(SELECT FROM public.billing_eventplanfreeperiod f WHERE f.workspace_id=workspace)
+ OR EXISTS(SELECT FROM public.billing_eventplanpurchase p WHERE p.workspace_id=workspace
+      AND (p.activated_at IS NOT NULL OR p.revoked_at IS NULL))
+ OR EXISTS(SELECT FROM public.billing_customworkspaceperiod p WHERE p.workspace_id=workspace
+      AND (p.starts_at IS NOT NULL OR p.revoked_at IS NULL))
+ OR EXISTS(SELECT FROM public.billing_eventplancheckoutquote q
+      JOIN public.billing_billingcheckoutintent i ON i.id=q.intent_id
+      JOIN public.controlplane_billingrecord r ON r.id=i.charge_id
+      WHERE q.workspace_id=workspace AND r.status IN('pending','unverified'))
+ OR EXISTS(SELECT FROM public.billing_customcheckoutquote q
+      JOIN public.billing_billingcheckoutintent i ON i.id=q.intent_id
+      JOIN public.controlplane_billingrecord r ON r.id=i.charge_id
+      WHERE q.workspace_id=workspace AND r.status IN('pending','unverified'))
+$source$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_workspace_source_admission_fenced(uuid) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.versioned_billing_source_change_allowed(
+ requested_project uuid,provider text,managed boolean,routing text,reference_path text
+) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $source$
+DECLARE scope record;
+BEGIN
+ IF current_setting('role',true) IS DISTINCT FROM 'none'
+   OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.ingress_incomingsource'::regclass)
+   OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.webhooks_account'::regclass)
+   OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.webhooks_project'::regclass)
+   OR (session_user::regrole::oid<>(SELECT nspowner FROM pg_namespace WHERE nspname='hookstride_data')
+        AND NOT EXISTS(SELECT FROM pg_stat_ssl WHERE pid=pg_backend_pid() AND ssl))
+ THEN RETURN false; END IF;
+ SELECT p.account_id,p.environment,p.is_active INTO scope
+ FROM public.webhooks_project p WHERE p.id=requested_project;
+ IF NOT FOUND THEN RETURN false; END IF;
+ -- Never wait in reverse order behind an activation holding the authority
+ -- lock. A source write can retry; it cannot race an already-paid transition.
+ IF NOT pg_try_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||scope.account_id::text,0))
+ THEN RETURN false; END IF;
+ SELECT p.account_id,p.environment,p.is_active INTO scope
+ FROM public.webhooks_project p JOIN public.webhooks_account a ON a.id=p.account_id
+ WHERE p.id=requested_project AND p.account_id=scope.account_id AND a.is_active
+ FOR SHARE OF p,a NOWAIT;
+ IF NOT FOUND THEN RETURN false; END IF;
+ IF scope.environment<>'production' OR NOT scope.is_active THEN RETURN true; END IF;
+ RETURN NOT hookstride_data.versioned_workspace_source_admission_fenced(scope.account_id)
+   OR hookstride_data.versioned_billing_source_shape_supported(provider,managed,routing,reference_path);
+EXCEPTION WHEN lock_not_available THEN RETURN false;
+END;
+$source$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_billing_source_change_allowed(uuid,text,boolean,text,text) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.guard_versioned_billing_source_change()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $source$
+BEGIN
+ IF NEW.is_active AND NOT hookstride_data.versioned_billing_source_change_allowed(
+   NEW.project_id,NEW.provider,NEW.go_managed,NEW.routing,NEW.reference_path)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='current metered source shape unavailable'; END IF;
+ RETURN NEW;
+END;
+$source$;
+REVOKE ALL ON FUNCTION hookstride_data.guard_versioned_billing_source_change() FROM PUBLIC;
+CREATE TRIGGER guard_versioned_billing_source_change
+ BEFORE INSERT OR UPDATE OF project_id,provider,go_managed,routing,reference_path,is_active
+ ON public.ingress_incomingsource FOR EACH ROW
+ EXECUTE FUNCTION hookstride_data.guard_versioned_billing_source_change();
+
+CREATE FUNCTION hookstride_data.guard_versioned_billing_project_source_activation()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $source$
+BEGIN
+ IF NEW.is_active AND NEW.environment='production'
+   AND (NEW.is_active,NEW.environment,NEW.account_id) IS DISTINCT FROM
+       (OLD.is_active,OLD.environment,OLD.account_id)
+ THEN
+   IF current_setting('role',true) IS DISTINCT FROM 'none'
+      OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.webhooks_project'::regclass)
+      OR NOT pg_try_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||NEW.account_id::text,0))
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='project source activation unavailable'; END IF;
+   PERFORM 1 FROM public.webhooks_account a WHERE a.id=NEW.account_id AND a.is_active FOR SHARE NOWAIT;
+   IF NOT FOUND OR (hookstride_data.versioned_workspace_source_admission_fenced(NEW.account_id)
+      AND EXISTS(SELECT FROM public.ingress_incomingsource r WHERE r.project_id=NEW.id AND r.is_active
+         AND NOT hookstride_data.versioned_billing_source_shape_supported(
+             r.provider,r.go_managed,r.routing,r.reference_path)))
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='project source activation unavailable'; END IF;
+ END IF;
+ RETURN NEW;
+EXCEPTION WHEN lock_not_available THEN
+ RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='project source activation unavailable';
+END;
+$source$;
+REVOKE ALL ON FUNCTION hookstride_data.guard_versioned_billing_project_source_activation() FROM PUBLIC;
+CREATE TRIGGER guard_versioned_billing_project_source_activation
+ BEFORE UPDATE OF is_active,environment,account_id ON public.webhooks_project FOR EACH ROW
+ EXECUTE FUNCTION hookstride_data.guard_versioned_billing_project_source_activation();
+
 CREATE FUNCTION hookstride_data.versioned_billing_workspace_source_compatible(requested_workspace uuid)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $source$
 BEGIN
@@ -235,13 +341,8 @@ BEGIN
    AND NOT EXISTS(SELECT FROM public.ingress_incomingsource r
        JOIN public.webhooks_project s ON s.id=r.project_id
        WHERE s.account_id=requested_workspace AND s.is_active AND s.environment='production'
-         AND r.is_active AND (
-           NOT hookstride_data.versioned_chargeable_inbound_provider(r.provider)
-           OR NOT (r.go_managed OR r.provider='shopify')
-           OR NOT ((r.routing='rules' AND r.reference_path='') OR
-              (r.routing='reference' AND r.provider='custom' AND r.go_managed
-                 AND (r.reference_path='' OR (length(r.reference_path)<=160
-                   AND r.reference_path COLLATE "C"~'^[A-Za-z_][A-Za-z0-9_]*([.][A-Za-z_][A-Za-z0-9_]*)*$'))))))
+         AND r.is_active AND NOT hookstride_data.versioned_billing_source_shape_supported(
+             r.provider,r.go_managed,r.routing,r.reference_path))
    AND NOT EXISTS(SELECT FROM public.webhooks_endpoint e JOIN public.webhooks_project s ON s.id=e.project_id
        WHERE s.account_id=requested_workspace AND s.environment='production' AND s.is_active
          AND e.is_active AND e.transport NOT IN('http','polling'));
@@ -257,7 +358,12 @@ BEGIN
  FOREACH fn IN ARRAY ARRAY[
   'hookstride_data.versioned_billing_role_readback(text,oid,uuid,text,timestamptz)'::regprocedure::oid,
   'hookstride_data.versioned_billing_operational_status(uuid,text)'::regprocedure::oid,
-  'hookstride_data.versioned_billing_workspace_source_compatible(uuid)'::regprocedure::oid
+  'hookstride_data.versioned_billing_workspace_source_compatible(uuid)'::regprocedure::oid,
+  'hookstride_data.versioned_billing_source_shape_supported(text,boolean,text,text)'::regprocedure::oid,
+  'hookstride_data.versioned_workspace_source_admission_fenced(uuid)'::regprocedure::oid,
+  'hookstride_data.versioned_billing_source_change_allowed(uuid,text,boolean,text,text)'::regprocedure::oid,
+  'hookstride_data.guard_versioned_billing_source_change()'::regprocedure::oid,
+  'hookstride_data.guard_versioned_billing_project_source_activation()'::regprocedure::oid
  ] LOOP
  IF NOT EXISTS(SELECT FROM pg_proc WHERE oid=fn AND proowner=owner_oid)
    OR EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a

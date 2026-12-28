@@ -82,6 +82,11 @@ def _snapshot(project, source):
 
 
 def _validate_resume(project, source):
+    from apps.ingress.versioned_admission import require_versioned_source_shape
+
+    require_versioned_source_shape(
+        project,source.provider,source.go_managed,source.routing,source.reference_path,
+    )
     try:
         secret = source.get_signing_secret()
     except (ImproperlyConfigured, ValueError):

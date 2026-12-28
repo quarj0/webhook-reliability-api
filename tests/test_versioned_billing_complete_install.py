@@ -347,6 +347,8 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 ),"activated")
                 free=EventPlanFreePeriod.objects.get(workspace_id=workspace)
                 self.assertEqual(free.units,50000)
+                if plan=="flex":
+                    self._exercise_metered_source_shape_guard(owner,project)
                 with self.assertRaisesRegex(GoEscrowConflict,"Event plan authority requires"):
                     upgrade_free_to_team(
                         target,workspace_id=workspace,allocation_id=uuid4(),scope=[project.pk],
@@ -695,3 +697,100 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                     "SELECT count(*) FROM hookstride_data.events WHERE project_id=%s",(project.pk,),
                 )
                 self.assertEqual(cursor.fetchone(),(2,))
+
+    def _exercise_metered_source_shape_guard(self,owner,project):
+        from django.db import DatabaseError
+        from psycopg import connect
+        from rest_framework.exceptions import ValidationError
+
+        from apps.controlplane.passwordless import verified_user
+        from apps.ingress.models import IncomingSource
+        from apps.ingress.versioned_admission import (
+            require_versioned_source_shape,
+            versioned_native_setup_catalog,
+        )
+        from apps.webhooks.models import Project
+        from tests.project_fixtures import create_test_project
+        from tests.test_billing_payment_intents import client_for
+
+        paused=IncomingSource.objects.create(
+            project=project,provider="telegram",go_managed=True,name="Paused unsupported shape",
+            signing_secret="synthetic-paused-tls-bearer",is_active=False,
+        )
+        self.assertEqual(
+            versioned_native_setup_catalog(project,["custom","telegram","chargebee"]),
+            {"available":["custom"],"unavailable":["telegram","chargebee"],
+             "reason":"verified_metered_source_shape_required"},
+        )
+        with self.assertRaises(ValidationError),transaction.atomic():
+            require_versioned_source_shape(project,"telegram",True,"rules","")
+        # The normal signed-in resume route reports incompatibility before
+        # credential checks or any remote setup request.
+        path=f"/control/v2/projects/{project.pk}/incoming/sources/{paused.pk}/lifecycle/"
+        client=client_for(owner)
+        response=client.patch(path,{"is_active":True},format="json",secure=True)
+        self.assertEqual(response.status_code,400,response.data)
+        self.assertIn("provider",response.data)
+        with self.assertRaises(DatabaseError) as refused,transaction.atomic():
+            IncomingSource.objects.filter(pk=paused.pk).update(is_active=True)
+        self.assertEqual(refused.exception.__cause__.sqlstate,"HSB02")
+        paused.refresh_from_db()
+        self.assertFalse(paused.is_active)
+
+        # No commercial source quantity gate. An actual supported body-bound
+        # managed source and multiple connections to that provider still work.
+        supported=[
+            IncomingSource.objects.create(
+                project=project,provider="custom",go_managed=True,name=f"Supported fixture {index}",
+                signing_secret=f"synthetic-managed-body-bound-{index}",is_active=True,
+            )
+            for index in range(2)
+        ]
+        self.assertEqual(IncomingSource.objects.filter(
+            project=project,is_active=True,provider="custom",
+        ).count(),2)
+        # A competing paid activation holds this exact advisory key. A new
+        # source mutation cannot pass using a pre-transition snapshot.
+        cfg=connection.settings_dict
+        dsn=make_conninfo(
+            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+            user=cfg["USER"],password=cfg["PASSWORD"],sslmode="disable",
+        )
+        with connect(dsn,autocommit=True) as competing,competing.transaction():
+            competing.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||%s,0))",
+                (str(project.account_id),),
+            )
+            with self.assertRaises(DatabaseError) as refused,transaction.atomic():
+                IncomingSource.objects.filter(pk=supported[0].pk).update(reference_path="")
+            self.assertEqual(refused.exception.__cause__.sqlstate,"HSB02")
+        IncomingSource.objects.filter(pk__in=[row.pk for row in supported]).update(is_active=False)
+        IncomingSource.objects.filter(pk__in=[paused.pk,*[row.pk for row in supported]]).delete()
+        # Direct project reactivation must not bypass the source guard.
+        dormant=Project.objects.create(
+            account_id=project.account_id,name="Dormant incompatible source",
+            slug="dormant-incompatible-source",is_active=False,
+        )
+        dormant_source=IncomingSource.objects.create(
+            project=dormant,provider="telegram",go_managed=True,name="Dormant bearer shape",
+            signing_secret="synthetic-dormant-tls-bearer",is_active=True,
+        )
+        with self.assertRaises(DatabaseError) as refused,transaction.atomic():
+            Project.objects.filter(pk=dormant.pk).update(is_active=True)
+        self.assertEqual(refused.exception.__cause__.sqlstate,"HSB02")
+        dormant.refresh_from_db()
+        self.assertFalse(dormant.is_active)
+        dormant_source.delete()
+        dormant.delete()
+
+        # A never-versioned workspace retains its existing provider setup.
+        legacy_owner=verified_user(
+            email="legacy-meter-shape@example.invalid",workspace_name="Legacy source shape",
+        )
+        legacy=create_test_project(legacy_owner)
+        legacy_source=IncomingSource.objects.create(
+            project=legacy,provider="telegram",go_managed=True,name="Legacy bearer shape",
+            signing_secret="synthetic-legacy-tls-bearer",is_active=True,
+        )
+        self.assertTrue(legacy_source.is_active)
+        self.assertIsNone(versioned_native_setup_catalog(legacy,["telegram"]))
