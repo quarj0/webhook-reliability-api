@@ -16,6 +16,7 @@ export type Subscription = {
 };
 
 export type WorkspacePlanFeatures = {
+  retention_days?: number;
   version: number;
   plan: "free" | "flex" | "team" | "custom";
   included: Record<string, boolean>;

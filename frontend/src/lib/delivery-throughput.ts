@@ -1,12 +1,26 @@
 // Independent chart contract; the existing delivery-metrics KPI contract is unchanged.
-export const throughputWindows = {
+type DayWindow = `${number}d`;
+export type ThroughputWindow = "1h" | "24h" | DayWindow;
+export const throughputWindows: Record<ThroughputWindow, {seconds:number; buckets:number}> = {
   "1h": { seconds: 600, buckets: 6 },
   "24h": { seconds: 14400, buckets: 6 },
   "7d": { seconds: 86400, buckets: 7 },
-  "30d": { seconds: 432000, buckets: 6 },
-} as const;
+};
+for (let days = 8; days <= 360; days++) {
+  throughputWindows[`${days}d`] = { seconds: days * 14400, buckets: 6 };
+}
 
-export type ThroughputWindow = keyof typeof throughputWindows;
+export function historyRanges(plan: string | null, retention?: number): ThroughputWindow[] {
+  const maximum = plan === "team" ? 90 : plan === "flex" ? 30 : plan === "custom" ? 360 : 7;
+  const days = retention && Number.isInteger(retention) && retention >= 7 && retention <= maximum
+    ? retention : plan === "custom" ? 7 : maximum;
+  const ranges: ThroughputWindow[] = ["1h", "24h"];
+  for (const d of new Set([7, 30, 90, days])) {
+    if (d <= days) ranges.push(`${d}d`);
+  }
+  return ranges;
+}
+
 const fields = ["delivered", "retried", "failed"] as const;
 type Bucket = { start: string; delivered: number; retried: number; failed: number };
 type Snapshot = { project: string; window: ThroughputWindow; start: string; end: string; buckets: Bucket[] };
@@ -41,7 +55,7 @@ export function throughputSeries(snapshot: Snapshot) {
   return buckets.map((bucket, index) => {
     const remaining = (buckets.length - index - 1) * seconds;
     const label = !remaining ? "Now" : window === "1h"
-      ? `-${remaining / 60}m` : window === "24h" ? `-${remaining / 3600}h` : `-${remaining / 86400}d`;
+      ? `-${remaining / 60}m` : window === "24h" ? `-${remaining / 3600}h` : `-${Number((remaining / 86400).toFixed(1))}d`;
     return { label, delivered: bucket.delivered, retried: bucket.retried, failed: bucket.failed };
   });
 }

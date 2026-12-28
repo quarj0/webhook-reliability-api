@@ -136,7 +136,7 @@ const MATRIX_GROUPS = [
 
 const RESOURCE_LIMITS = [
   ["Projects", "1", "3", "10", "10–50 (Contract)"],
-  ["API keys", "3", "10", "25", "Contract-defined"],
+  ["API keys", "Unlimited", "Unlimited", "Unlimited", "Unlimited"],
   ["Destinations", "3", "10", "25", "Contract-defined"],
   ["Inbound source connections", "No plan cap", "No plan cap", "No plan cap", "No plan cap"],
   ["Custom routing rules", "5", "25", "100", "Contract-defined"],

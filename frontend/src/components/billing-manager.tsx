@@ -47,7 +47,7 @@ const featureLabels = {
   custom_webhook_alerts: "Custom webhook alerts",
   bulk_replay: "Bulk replay",
   advanced_recovery: "Advanced delivery recovery",
-  advanced_analytics: "30-day delivery analytics",
+  advanced_analytics: "Advanced delivery analytics",
 };
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);

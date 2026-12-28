@@ -161,7 +161,7 @@ test('delivery throughput uses all four exact ranges with real stacked outcomes'
         buckets:Array.from({length:size},(_,i)=>({start:new Date(start+i*seconds*1000).toISOString(),delivered:i+1,retried:i+10,failed:i+20}))}});
     }
     if(section)return route.fulfill({json:{usage:{allowance:{effective_plan:'team'}},metrics:null}});
-    return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
+    return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true,workspace_plan_features:{version:1,plan:"flex",retention_days:30,included:{advanced_analytics:false}}}]}});
   });
   await page.goto('/dashboard?mode=production&section=overview');
   const card=page.getByRole('heading',{name:'Delivery Throughput & Retry Outcomes'}).locator('../..').locator('..');

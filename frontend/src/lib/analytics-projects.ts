@@ -13,6 +13,7 @@ export type AnalyticsProject = {
   workspace: string;
   role: string;
   plan: string | null;
+  retention?: number;
   included: boolean | null;
 };
 
@@ -44,7 +45,8 @@ export function parseAnalyticsInventory(value: unknown): AnalyticsInventory | nu
     const entitlement = record(catalog) && record(catalog.included) ? catalog.included.advanced_analytics : null;
     const included = plan && typeof entitlement === 'boolean' ? entitlement : null;
     projects.push({id: row.id, accountId: row.account_id, name: row.name,
-      workspace: memberships.get(row.account_id)!, role: row.role, plan, included});
+      workspace: memberships.get(row.account_id)!, role: row.role, plan, included,
+      retention: record(catalog) && typeof catalog.retention_days === "number" ? catalog.retention_days : undefined});
   }
   return { actor, projects };
 }

@@ -2,6 +2,7 @@
 // @ts-nocheck
 "use client";
 
+import { OverviewAnalytics } from "../dashboard-analytics/advanced-analytics-page";
 import { useRef } from "react";
 import { CheckCircle2, FolderKanban, LogOut, Plus, X } from "lucide-react";
 import { DashboardHeader } from "../dashboard-preintegration/dashboard-header";
@@ -199,6 +200,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     setLogSourceFilter,
     logDestinationFilter,
     setLogDestinationFilter,
+    ranges,
     timeWindow,
     setTimeWindow,
     liveStreamActive,
@@ -337,6 +339,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     );
   }
 
+  const reportProject = live && liveInventory.status === "ready"
+    ? liveInventory.projects.find(p => p.id === activeProjectId) : null;
+  const reportPlan = reportProject?.planFeatures;
   return (
     <PlanUpgradeProvider live={live} testing={isSandboxEnv && !testing} plan={live && activeProject?.planFeatures?.plan === "custom" ? "custom" : currentPlanId}
       features={liveInventory.status === "ready" ? liveInventory.projects.find(p => p.id === activeProjectId)?.planFeatures : null}
@@ -585,6 +590,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {!showNoProjectEmptyState && activeNav === "overview" && (
                   <DeliveryOverviewSection
                     dlqEvents={dlqEvents}
+                    ranges={ranges}
                     timeWindow={timeWindow}
                     setTimeWindow={setTimeWindow}
                     trafficSeries={trafficSeries}
@@ -616,6 +622,13 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     canCreateDestination={canDestination("create")}
                     canEditDestination={canDestination("edit")}
                   />
+                )}
+
+                {activeNav === "overview" && !showNoProjectEmptyState &&
+                  reportPlan?.included?.advanced_analytics === true && ["team", "custom"].includes(reportPlan.plan) && (
+                    <OverviewAnalytics actor={liveInventory.account.id} window={timeWindow}
+                      project={{ id: reportProject.id, accountId: reportProject.accountId, role: reportProject.role,
+                        plan: reportPlan.plan, included: true }} />
                 )}
 
                 {live && !showNoProjectEmptyState && ["logs", "dlq"].includes(activeNav) &&

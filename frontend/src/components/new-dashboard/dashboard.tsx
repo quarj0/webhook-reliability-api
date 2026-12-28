@@ -2,6 +2,7 @@
 // @ts-nocheck
 "use client";
 
+import { historyRanges } from "@/lib/delivery-throughput";
 import { allowanceUsed } from "@/lib/dashboard-allowance";
 import { publicAccountId } from "@/lib/account-profile";
 
@@ -208,7 +209,7 @@ function EnvironmentDashboard({
     setLogSourceFilter,
     logDestinationFilter,
     setLogDestinationFilter,
-    timeWindow,
+    timeWindow: requestedWindow,
     setTimeWindow,
     liveStreamActive,
     setLiveStreamActive,
@@ -886,6 +887,10 @@ function EnvironmentDashboard({
     activeEnvironment,
   });
 
+  const catalog = live && liveInventory.status === "ready"
+    ? liveInventory.projects.find(p => p.id === activeProjectId)?.planFeatures : null;
+  const ranges = historyRanges(catalog?.plan ?? currentPlanId, catalog?.retention_days);
+  const timeWindow = ranges.includes(requestedWindow) ? requestedWindow : "24h";
   const liveThroughput = useLiveThroughput(live && activeNav === "overview", activeProjectId, timeWindow);
   const trafficSeries = useMemo(
     () => live ? liveThroughput.series : buildTrafficSeries(events, timeWindow, currentTime),
@@ -1074,6 +1079,7 @@ function EnvironmentDashboard({
     setLogSourceFilter,
     logDestinationFilter,
     setLogDestinationFilter,
+    ranges,
     timeWindow,
     setTimeWindow,
     liveStreamActive,

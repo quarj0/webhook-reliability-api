@@ -1,7 +1,7 @@
 type Delivery = { timestamp:string; status:string; httpCode:number; latencyMs:number };
 type Bucket = { label:string; delivered:number; retried:number; failed:number };
 const windows:Record<string,{duration:number,buckets:number}> = {
-  '1h':{duration:3600000,buckets:6}, '24h':{duration:86400000,buckets:6}, '7d':{duration:604800000,buckets:7}, '30d':{duration:2592000000,buckets:6},
+  '1h':{duration:3600000,buckets:6}, '24h':{duration:86400000,buckets:6}, '7d':{duration:604800000,buckets:7}, '90d':{duration:7776000000,buckets:6}, '30d':{duration:2592000000,buckets:6},
 };
 function inWindow(events:Delivery[],now:number,window:string) {
   const config=windows[window]||windows['24h'];

@@ -31,7 +31,7 @@ const TIERS = [
     highlighted: false,
     limits: [
       "1 active project",
-      "3 active API keys",
+      "Unlimited API keys",
       "3 active destinations",
       "Unlimited incoming sources",
       "7-day event retention",
@@ -56,7 +56,7 @@ const TIERS = [
     highlighted: false,
     limits: [
       "3 active projects",
-      "10 active API keys",
+      "Unlimited API keys",
       "10 active destinations",
       "Unlimited incoming sources",
       "30-day event retention",
@@ -82,7 +82,7 @@ const TIERS = [
     highlighted: true,
     limits: [
       "10 active projects",
-      "25 active API keys",
+      "Unlimited API keys",
       "25 active destinations",
       "Unlimited incoming sources",
       "90-day event retention",
@@ -108,7 +108,7 @@ const TIERS = [
     highlighted: false,
     limits: [
       "10–50 projects (contract)",
-      "Configurable API keys & destinations",
+      "Unlimited API keys & configurable destinations",
       "Unlimited incoming sources",
       "7–90d included; extend to 360d",
       "Priority support",

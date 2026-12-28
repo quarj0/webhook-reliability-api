@@ -1,7 +1,7 @@
 "use client";
 
 import { deliveryStreamLabel, type DeliveryStreamStatus } from "./use-delivery-stream";
-import { PlanUpgradeNotice, usePlanRestriction } from "./plan-upgrade";
+
 import React from "react";
 import { ArrowDownRight, ArrowUpRight, Check, Copy, Plus } from "lucide-react";
 import { summarizeDeliveries } from "./delivery-telemetry";
@@ -49,6 +49,7 @@ export interface LiveMetrics {
 
 export interface DeliveryOverviewSectionProps {
   dlqEvents: OverviewEvent[];
+  ranges: string[];
   timeWindow: string;
   setTimeWindow: (win: string) => void;
   trafficSeries: TrafficPoint[];
@@ -76,6 +77,7 @@ export interface DeliveryOverviewSectionProps {
 
 export function DeliveryOverviewSection({
   dlqEvents,
+  ranges,
   timeWindow,
   setTimeWindow,
   trafficSeries,
@@ -176,7 +178,7 @@ export function DeliveryOverviewSection({
     kpis[3] = { ...kpis[3], value: typeof retrying==="number" && typeof failed==="number" ? `${retrying.toLocaleString()} / ${failed.toLocaleString()}` : "—", delta: "", positive: false };
   }
 
-  const analyticsLocked = usePlanRestriction("advanced_analytics", trafficStatus === "This time range is unavailable on your current plan." ? false : undefined);
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -219,14 +221,13 @@ export function DeliveryOverviewSection({
                 Stacked delivery status across active destinations{liveMetrics !== undefined ? " · Retained history" : ""}
               </p>
             </div>
-            <div className="flex items-center gap-1 bg-[#09090b] p-1 rounded-lg border border-zinc-800">
-              {["1h", "24h", "7d", "30d"].map((win) => (
+            <div className="flex flex-wrap items-center gap-1 bg-[#09090b] p-1 rounded-lg border border-zinc-800">
+              {ranges.map((win) => (
                 <button
                   key={win}
                   type="button"
                   aria-pressed={timeWindow === win}
-                  disabled={win === "30d" && analyticsLocked}
-                  onClick={() => { if (win !== "30d" || !analyticsLocked) setTimeWindow(win); }}
+                  onClick={() => setTimeWindow(win)}
                   className={`px-2.5 py-1 rounded text-xs font-mono cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                     timeWindow === win
                       ? "bg-indigo-600 text-white"
@@ -239,12 +240,8 @@ export function DeliveryOverviewSection({
             </div>
           </div>
 
-          <PlanUpgradeNotice feature="advanced_analytics" included={trafficStatus === "This time range is unavailable on your current plan." ? false : undefined} />
-
           <div className="h-48 flex items-end gap-3 pt-4 px-2">
-            {analyticsLocked && timeWindow === "30d" ? (
-              <p role="status" className="m-auto text-xs text-zinc-400">This time range is unavailable on your current plan.</p>
-            ) : trafficStatus === "Loading delivery throughput…" ? (
+            {trafficStatus === "Loading delivery throughput…" ? (
               <div aria-label="Loading throughput" role="status" className="h-full w-full rounded-lg bg-zinc-800/40 motion-safe:animate-pulse" />
             ) : trafficStatus ? (
               <p role="status" className="m-auto text-xs text-zinc-400">{trafficStatus}</p>

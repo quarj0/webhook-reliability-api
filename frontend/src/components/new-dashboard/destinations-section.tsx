@@ -337,10 +337,10 @@ export function DestinationsSection({
                             <DestinationHealth key={activeProjectId + ":" + ep.id + ":" + ep.status}
                               project={activeProjectId} destination={ep.id} />
                           )}
-                          <PlanUpgradeNotice feature="advanced_recovery" showBillingLink={!automaticReplayLocked && !scheduledReplayLocked} />
+                          {!live && <PlanUpgradeNotice feature="advanced_recovery" showBillingLink={!automaticReplayLocked && !scheduledReplayLocked} />}
 
                           {/* Replace a confirmed plan-locked control with its upgrade path. */}
-                          {automaticReplayLocked ? <PlanUpgradeNotice feature="automatic_replay" included={live ? autoPolicy.included : undefined} /> : <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800/90 flex flex-wrap items-center justify-between gap-3 text-xs">
+                          {automaticReplayLocked ? live ? null : <PlanUpgradeNotice feature="automatic_replay" included={live ? autoPolicy.included : undefined} /> : <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800/90 flex flex-wrap items-center justify-between gap-3 text-xs">
                             <div className="flex items-center gap-2.5">
                               <button
                                 type="button"
@@ -459,7 +459,7 @@ export function DestinationsSection({
                               </div>
                             )}
                           </div> }
-                          {scheduledReplayLocked && <PlanUpgradeNotice feature="scheduled_replay" included={false} />}
+                          {!live && scheduledReplayLocked && <PlanUpgradeNotice feature="scheduled_replay" included={false} />}
                         </div>
                       );
                     })}

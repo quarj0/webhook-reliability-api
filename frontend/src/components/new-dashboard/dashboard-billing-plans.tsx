@@ -10,7 +10,7 @@ import type { useSandboxCheckout } from "../usd-sandbox-checkout";
 
 const labels = { free: "Free", flex: "Flex", team: "Team" } as const;
 const planHighlights = {
-  free: ["signed_delivery", "automatic_retries", "delivery_logs", "manual_replay", "email_alerts", "local_forwarding"],
+  free: ["signed_delivery", "automatic_retries", "manual_replay", "email_alerts", "local_forwarding"],
   flex: ["customer_portal", "automatic_replay", "advanced_routing", "payload_transformations", "bulk_replay", "mtls", "slack_alerts", "portal_domain_addon"],
   team: ["customer_portal", "custom_portal_domain", "custom_webhook_alerts", "advanced_recovery", "advanced_analytics", "scheduled_replay", "audit_export", "saml_sso", "priority_support"],
 } as const;
@@ -72,9 +72,10 @@ export function DashboardBillingPlans({
           featureEntries.push({free:"1 polling consumer group", flex:"3 polling consumer groups", team:"10 polling consumer groups"}[code]);
           if (code !== "team") featureEntries.push(code === "free" ? "Limited AI support" : "Standard AI support");
         }
+        featureEntries.push({free: "7-day event history", flex: "30-day event history", team: "90-day event history"}[code], "Unlimited API keys");
         if (code === "free") {
           const limits = (snapshot.resource_limits as Record<string, Record<string, unknown>> | undefined)?.free;
-          for (const [key, name] of [["active_projects", "project"], ["active_destinations", "destination"], ["active_api_keys", "API key"]]) {
+          for (const [key, name] of [["active_projects", "project"], ["active_destinations", "destination"]]) {
             const count = limits?.[key];
             if (validUnits(count)) featureEntries.push(count + " " + name + (count === 1 ? "" : "s"));
           }

@@ -6,7 +6,7 @@ export const analyticsWorkspace = '22222222-2222-4222-8222-222222222222';
 export const analyticsDestination = '33333333-3333-4333-8333-333333333333';
 export const analyticsSource = '55555555-5555-4555-8555-555555555555';
 const user = { id: 12, public_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', email: 'fixture@example.invalid', first_name: 'Fixture', last_name: 'User' };
-const windows = { '1h': [600, 6], '24h': [14400, 6], '7d': [86400, 7], '30d': [432000, 6] };
+const windows = { '1h': [600, 6], '24h': [14400, 6], '7d': [86400, 7], '30d': [432000, 6], '90d': [1296000, 6] };
 const ms = value => new Date(value).toISOString();
 const emptyLatency = () => ({ samples: 0, p50: null, p95: null, p99: null });
 function periodMetrics(empty = false) {

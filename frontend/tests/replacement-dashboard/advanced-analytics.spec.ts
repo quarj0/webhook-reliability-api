@@ -1,3 +1,4 @@
+import { historyRanges } from "../../src/lib/delivery-throughput";
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 import { parseAdvancedAnalytics, type AnalyticsWindow } from '../../src/lib/advanced-analytics';
@@ -79,7 +80,12 @@ for (const colorScheme of ['dark','light'] as const) for (const viewport of [{wi
     const requests: string[]=[]; page.on('request',r=>{ if(r.url().includes('/api/dashboard/live?section=advanced-analytics')) requests.push(r.url()); });
     await page.goto('/dashboard?mode=production&section=overview');
     await expect(page.getByText('Total Accepted (24h)', {exact:true}).first()).toBeVisible();
-    expect(requests).toEqual([]);
+    await expect(page.getByTestId('analytics-report')).toBeVisible();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toContain('window=24h');
+    await page.getByRole('button',{name:'90d',exact:true}).click();
+    await expect(page.getByTestId('analytics-report')).toBeVisible();
+    expect(requests.at(-1)).toContain('window=90d');
     await expect(page.getByRole('link',{name:'Open live delivery analytics'})).toHaveCount(0);
     await page.goto('/dashboard/analytics');
     await expect(page.getByRole('heading',{name:'Advanced delivery analytics'})).toBeVisible();
@@ -155,4 +161,13 @@ test('approved Custom access is not pre-denied by an advisory Free catalog', asy
   await page.goto('/dashboard/analytics');
   await expect(page.getByTestId('analytics-report')).toBeVisible();
   await expect(page.getByRole('table',{name:'Current latency distribution'})).toContainText('320 ms');
+});
+
+test('history ranges respect plan ceilings and commissioned retention', () => {
+  expect(historyRanges('free', 90)).toEqual(['1h','24h','7d']);
+  expect(historyRanges('flex')).toEqual(['1h','24h','7d','30d']);
+  expect(historyRanges('team')).toEqual(['1h','24h','7d','30d','90d']);
+  expect(historyRanges('custom', 45)).toEqual(['1h','24h','7d','30d','45d']);
+  expect(historyRanges('custom', 360)).toContain('360d');
+  expect(historyRanges('custom')).toEqual(['1h','24h','7d']);
 });

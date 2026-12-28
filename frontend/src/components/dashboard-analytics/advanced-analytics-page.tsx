@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { parseAnalyticsInventory, type AnalyticsInventory, type AnalyticsProject } from '@/lib/analytics-projects';
-import { analyticsWindows, parseAdvancedAnalytics, type AnalyticsSnapshot, type AnalyticsWindow } from '@/lib/advanced-analytics';
+import { historyRanges } from "@/lib/delivery-throughput";
+import { parseAdvancedAnalytics, type AnalyticsSnapshot, type AnalyticsWindow } from '@/lib/advanced-analytics';
 import { AnalyticsReport } from './analytics-report';
 
 const card = 'rounded-xl bg-[#111113] border border-zinc-800 p-4 sm:p-5 min-w-0';
@@ -52,7 +53,7 @@ function useInventory(generation: number) {
 }
 
 type ReportState = { key: string; data?: AnalyticsSnapshot; message?: string; denied?: boolean };
-function useAnalytics(scope: string, project: AnalyticsProject, window: AnalyticsWindow, generation: number) {
+function useAnalytics(scope: string, project: Pick<AnalyticsProject, 'id' | 'accountId' | 'role' | 'plan' | 'included'>, window: AnalyticsWindow, generation: number) {
   const key = JSON.stringify([scope, project.id, project.accountId, project.role, project.plan, project.included, window, generation]);
   const [state, setState] = useState<ReportState>();
   useEffect(() => {
@@ -87,6 +88,25 @@ function useAnalytics(scope: string, project: AnalyticsProject, window: Analytic
   return state?.key === key ? state : undefined;
 }
 
+export function OverviewAnalytics({ actor, project, window }: {
+  actor: string;
+  project: Pick<AnalyticsProject, 'id' | 'accountId' | 'role' | 'plan' | 'included'>;
+  window: AnalyticsWindow;
+}) {
+  const [generation, refresh] = useState(0);
+  const state = useAnalytics(actor, project, window, generation);
+  if (state?.denied) return null;
+  return <section className="space-y-4 min-w-0" aria-label="Advanced analytics">
+    <div className="flex items-center justify-between">
+      <h2 className="text-sm font-semibold">Advanced analytics · {window}</h2>
+      <button type="button" className={button} disabled={!state} onClick={() => refresh(n => n + 1)}>Refresh analytics</button>
+    </div>
+    {state?.data ? <AnalyticsReport snapshot={state.data} /> : state ?
+      <p role="status" className={card}>{state.message}</p> :
+      <div role="status" aria-label="Loading analytics" className="h-48 rounded-xl bg-zinc-800/40 motion-safe:animate-pulse" />}
+  </section>;
+}
+
 function ProjectAnalytics({ inventory, project, onSelect, onRefresh }: {
   inventory: AnalyticsInventory; project: AnalyticsProject;
   onSelect: (id: string) => void; onRefresh: () => void;
@@ -112,7 +132,7 @@ function ProjectAnalytics({ inventory, project, onSelect, onRefresh }: {
       </div>
       <div className="flex flex-wrap items-center gap-3 justify-between">
         <div role="group" aria-label="Analytics time range" className="flex flex-wrap items-center gap-1 bg-[#09090b] rounded-lg p-1 border border-zinc-800">
-          {Object.keys(analyticsWindows).map(value => {
+          {historyRanges(project.plan, project.retention).map(value => {
             const range = value as AnalyticsWindow;
             return <button type="button" key={range} aria-pressed={window === range} disabled={state?.denied === true}
               onClick={() => setWindow(range)} className={`px-3 py-2 rounded text-xs font-mono disabled:opacity-60 ${window === range ? 'bg-indigo-600 text-white' : 'text-zinc-300 hover:bg-zinc-900'}`}>{range}</button>;
