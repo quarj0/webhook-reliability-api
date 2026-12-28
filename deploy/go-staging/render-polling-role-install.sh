@@ -68,6 +68,7 @@ GRANT EXECUTE ON FUNCTION hookstride_data.polling_lease_runtime_ready(uuid),
     hookstride_data.poll_runtime_lease_batch(bytea,uuid,uuid,uuid,integer,integer),
     hookstride_data.poll_runtime_lease_ack(bytea,uuid,uuid,uuid,uuid,bigint)
 TO hookstride_go_polling_runtime;
+GRANT USAGE ON SCHEMA hookstride_data TO hookstride_go_fleet_publisher;
 GRANT EXECUTE ON FUNCTION hookstride_data.polling_publisher_ready(uuid),
     hookstride_data.publish_polling_projection(uuid,uuid,uuid,uuid,uuid,bigint,bigint,integer,jsonb)
 TO hookstride_go_fleet_publisher;

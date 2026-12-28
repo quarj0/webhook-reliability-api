@@ -1,5 +1,6 @@
 import json
 import runpy
+import subprocess
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -33,3 +34,11 @@ class PollingInstallerTests(TestCase):
                          {"one": (True, ""), "two": (True, "")}):
             with self.subTest(networks=networks), self.assertRaises(SystemExit):
                 self.select(networks)
+
+    def test_publisher_can_resolve_functions_without_replay_install(self):
+        renderer = Path(__file__).resolve().parents[1] / "deploy/go-staging/render-polling-role-install.sh"
+        sql = subprocess.check_output(
+            ["bash", str(renderer), "11111111-1111-1111-1111-111111111111"], text=True,
+        )
+        self.assertIn("GRANT USAGE ON SCHEMA hookstride_data TO hookstride_go_fleet_publisher;", sql)
+        self.assertIn("GRANT EXECUTE ON FUNCTION hookstride_data.polling_publisher_ready(uuid)", sql)
