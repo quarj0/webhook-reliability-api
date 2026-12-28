@@ -13,6 +13,15 @@ SQL_COMPONENTS = frozenset({
     "private_control_wire",
 })
 REQUIRED_COMPONENTS = SQL_COMPONENTS | {"mtls_edge_wire"}
+# Historical isolated schema stages remain observable but can never be full-ready.
+_LEGACY_SQL_COMPONENTS = SQL_COMPONENTS - {
+    "private_control_listener", "private_control_writer", "private_control_wire",
+}
+_ACCEPTED_SQL_SHAPES = frozenset({
+    _LEGACY_SQL_COMPONENTS,
+    _LEGACY_SQL_COMPONENTS | {"private_control_listener", "private_control_writer"},
+    SQL_COMPONENTS,
+})
 
 
 @dataclass(frozen=True)
@@ -54,9 +63,10 @@ def operational_evidence(workspace_id, target_id, manifest):
                 (target, manifest),
             )
             rows = cursor.fetchmany(len(SQL_COMPONENTS) + 1)
+            actual_components=frozenset(row[0] for row in rows)
             if (
-                len(rows) != len(SQL_COMPONENTS)
-                or {row[0] for row in rows} != SQL_COMPONENTS
+                len(rows) != len(actual_components)
+                or actual_components not in _ACCEPTED_SQL_SHAPES
                 or any(type(row[1]) is not bool for row in rows)
             ):
                 return unavailable
@@ -68,8 +78,11 @@ def operational_evidence(workspace_id, target_id, manifest):
         from apps.destinations.versioned_mtls_runtime_health import verified_mtls_runtime_health
 
         ready_components = {kind for kind, ready in rows if ready}
-        if verified_mtls_runtime_health(target,manifest):
-            ready_components.add("mtls_edge_wire")
-        return OperationalEvidence(REQUIRED_COMPONENTS,frozenset(ready_components),compatible)
+        components=actual_components
+        if actual_components==SQL_COMPONENTS:
+            components=REQUIRED_COMPONENTS
+            if verified_mtls_runtime_health(target,manifest):
+                ready_components.add("mtls_edge_wire")
+        return OperationalEvidence(components,frozenset(ready_components),compatible)
     except (DatabaseError, ValueError, TypeError, AttributeError):
         return unavailable
