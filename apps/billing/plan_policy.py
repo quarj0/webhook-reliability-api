@@ -77,6 +77,8 @@ RESOURCE_LIMITS = {
     },
 }
 
+CUSTOMER_PORTAL_PLANS = frozenset({"flex", "team", "custom"})
+
 FEATURE_PLANS = {
     "advanced_routing": frozenset({"flex", "team"}),
     "payload_transformations": frozenset({"flex", "team"}),

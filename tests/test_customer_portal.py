@@ -39,6 +39,8 @@ class PortalTests(TestCase):
         self.brand = {"name": "Store", "logo": "", "accent": "#ab12ef", "hostname": ""}
         self.issue = {"action": "issue", "destination": str(self.endpoint.pk)}
 
+        grant_test_team(self.project.account, self.project)
+
     def link(self):
         result = self.client.post(self.root, self.issue, format="json")
         self.assertEqual(result.status_code, 201, result.data)
@@ -53,13 +55,18 @@ class PortalTests(TestCase):
         )
 
     def test_live_plan(self):
-        self.assertEqual(self.client.put(self.root, self.brand, format="json").status_code, 403)
-        grant_test_team(self.project.account, self.project)
         self.assertEqual(self.client.put(self.root, self.brand, format="json").status_code, 200)
         token = self.link()
         self.assertEqual(self.read(token).data["brand"]["name"], "Store")
         ProjectSubscription.objects.filter(project=self.project).delete()
-        self.assertEqual(self.read(token).data["brand"]["name"], "Hookstride")
+        self.assertEqual(self.read(token).status_code, 403)
+        self.assertEqual(self.client.get(self.root).status_code, 403)
+        self.assertEqual(self.client.put(self.root, self.brand, format="json").status_code, 403)
+        self.assertEqual(self.client.post(self.root, self.issue, format="json").status_code, 403)
+
+    def test_flex_can_issue_and_read(self):
+        ProjectSubscription.objects.filter(project=self.project).update(plan_code="flex")
+        self.assertEqual(self.read(self.link()).status_code, 200)
 
     def test_scope(self):
         old = self.link()
@@ -113,7 +120,6 @@ class PortalTests(TestCase):
 
     @patch("apps.destinations.portal.verified")
     def test_domain_requires_current_plan_and_dns_proof(self, proof):
-        grant_test_team(self.project.account, self.project)
         body = {**self.brand, "hostname": "hooks.example.com"}
         response = self.client.put(self.root, body, format="json")
         self.assertEqual(response.status_code, 200, response.data)

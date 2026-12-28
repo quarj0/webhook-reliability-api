@@ -20,6 +20,7 @@ from apps.alerts.entitlements import paid_alert_plan
 from apps.alerts.models import NotificationCreditPack
 from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.plan_policy import (
+    CUSTOMER_PORTAL_PLANS,
     FEATURE_PLANS,
     UNLIMITED_CONNECTION_RESOURCES,
     active_project_limits,
@@ -218,6 +219,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                             for feature, included in FEATURE_PLANS.items()
                         },
                         "automatic_replay": plan in AUTO_REPLAY_PLANS,
+                        "customer_portal": plan in CUSTOMER_PORTAL_PLANS,
                     }
                     for plan in ("free", "flex", "team")
                 },

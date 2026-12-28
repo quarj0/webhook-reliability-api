@@ -26,6 +26,7 @@ from rest_framework.views import APIView
 
 from apps.billing.enterprise_contracts import active_enterprise_contract
 from apps.billing.ingress_capacity import require_ingress_slot
+from apps.billing.plan_policy import CUSTOMER_PORTAL_PLANS
 from apps.billing.workspace_entitlements import effective_resource_plan, lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
@@ -50,10 +51,17 @@ def plan(workspace):
     return "custom" if active_enterprise_contract(workspace) else effective_resource_plan(workspace)
 
 
+def require_portal(workspace):
+    tier = plan(workspace)
+    if tier not in CUSTOMER_PORTAL_PLANS:
+        raise PermissionDenied("Customer Portal requires Flex or higher.")
+    return tier
+
+
 def branding(workspace, tier):
     brand = PortalBrand.objects.filter(workspace_id=workspace).first()
     data = {**DEFAULT, "hostname": "", "verified": False}
-    if brand and tier in ("flex", "team", "custom"):
+    if brand and tier in CUSTOMER_PORTAL_PLANS:
         data.update(name=brand.name, accent=brand.accent, logo=brand.logo)
         if tier in ("team", "custom") and brand.hostname:
             data.update(
@@ -179,6 +187,7 @@ def authorize(request, pk, *, lock=False):
         _authorize_locked(request, project)
         member.refresh_from_db()
         require_role(member, AccountMembership.Role.ADMIN)
+    require_portal(project.account_id)
     return project
 
 
@@ -237,7 +246,7 @@ class PortalAdmin(ControlPlaneAuthenticatedView):
         form = BrandingInput(data=request.data)
         form.is_valid(raise_exception=True)
         data = form.validated_data
-        if tier not in ("flex", "team", "custom") or (data["hostname"] and tier == "flex"):
+        if tier not in CUSTOMER_PORTAL_PLANS or (data["hostname"] and tier == "flex"):
             raise PermissionDenied("Your current plan does not include this branding option.")
         brand, _ = PortalBrand.objects.get_or_create(workspace_id=project.account_id)
         if brand.hostname != data["hostname"]:
@@ -341,6 +350,7 @@ class PortalCustomer(APIView):
             is_active=True,
             environment="production",
         )
+        tier = require_portal(project.account_id)
         issuer = get_object_or_404(
             ControlToken.objects.select_for_update(no_key=True),
             pk=session.issuer_id,
@@ -436,7 +446,7 @@ class PortalCustomer(APIView):
             session.save(update_fields=["test_receipt"])
         elif action not in ("read", "test"):
             raise ValidationError("Unknown action.")
-        brand = branding(project.account_id, plan(project.account_id))
+        brand = branding(project.account_id, tier)
         return Response(
             {
                 "brand": {key: brand[key] for key in DEFAULT},
