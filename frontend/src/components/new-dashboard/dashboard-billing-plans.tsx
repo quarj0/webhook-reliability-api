@@ -34,6 +34,7 @@ type Props = {
   busy: boolean;
   needsFlexFirst: boolean;
   teamAction: ReactNode;
+  freeAction?: ReactNode;
   onCheckout: (plan: "flex" | "team") => void;
   priceTools: ReactNode;
   providerNotice: ReactNode;
@@ -42,7 +43,7 @@ type Props = {
 
 export function DashboardBillingPlans({
   snapshot, allowance, features, flexMax, flexBundles, onSelectBundles, checkoutMode,
-  sandbox, checkoutBlocked, activeTeam, busy, needsFlexFirst, teamAction,
+  sandbox, checkoutBlocked, activeTeam, busy, needsFlexFirst, teamAction, freeAction,
   onCheckout, priceTools, providerNotice, terms,
 }: Props) {
   const effectivePlan = snapshot.commercial_plan ?? allowance?.effective_plan ?? snapshot.subscription.plan_code;
@@ -118,7 +119,7 @@ export function DashboardBillingPlans({
             </ul>}
             {code === "team" && checkoutMode === "legacy" && !activeTeam && teamAction}
           </div>
-          {code === "free" ? <p className={inactive}>{current ? "Active Subscription" : "No payment required"}</p>
+          {code === "free" ? (freeAction ?? <p className={inactive}>{current ? "Active Subscription" : "No payment required"}</p>)
             : sandbox ? (activeTeam ? isFlex || snapshot.subscription.plan_code !== "team" : !isFlex && needsFlexFirst) ? <p className={inactive}>
               {current ? "Active Subscription" : activeTeam ? "Not an add-on to Team" : "Use remaining Flex credits first"}
             </p> : <button type="button" className={button} disabled={!listOffer || sandbox.disabled}

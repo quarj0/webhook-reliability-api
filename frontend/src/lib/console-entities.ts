@@ -31,6 +31,8 @@ export type WorkspaceTeamChange = {
   active: boolean;
   paid_until: string | null;
   renewal_configured: boolean;
+  renewal_enabled?: boolean;
+  renewal_consent_pending?: boolean;
   payment_pending: boolean;
   next_plan: "free" | "flex";
 };
@@ -40,6 +42,7 @@ export type BillingResponse = {
   free_monthly_event_quota?: number | null;
   staging_catalog_preview?: unknown;
   workspace_team_change?: WorkspaceTeamChange;
+  workspace_downgrade?: unknown;
   resource_limits?: unknown;
   resource_limits_unlimited?: unknown;
   workspace_plan_features?: import("@/lib/types").WorkspacePlanFeatures | null;
