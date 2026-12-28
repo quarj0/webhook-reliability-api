@@ -6,6 +6,7 @@ import { failureKinds, type AnalyticsResource, type AnalyticsSnapshot, type Late
 const card = 'rounded-xl bg-[#111113] border border-zinc-800 p-4 sm:p-5 min-w-0';
 const th = 'p-2.5 text-left font-medium whitespace-nowrap text-zinc-400';
 const td = 'p-2.5 text-zinc-200 font-mono whitespace-nowrap';
+const completionColor = { first: 'bg-indigo-500', retry: 'bg-amber-500' };
 const numeric = (n: number) => n.toLocaleString();
 const ms = (value: number | null) => value === null ? '—' : `${value.toLocaleString(undefined, { maximumFractionDigits: 2 })} ms`;
 const instant = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(new Date(value)) + ' UTC';
@@ -144,10 +145,20 @@ export function AnalyticsReport({ snapshot }: { snapshot: AnalyticsSnapshot }) {
         <thead className="bg-[#09090b]"><tr><th scope="col" className={th}>Interval start (UTC)</th><th scope="col" className={th}>Attempts</th><th scope="col" className={th}>Retries</th><th scope="col" className={th}>Relative volume</th></tr></thead>
         <tbody className="divide-y divide-zinc-800">{retry_trend.map(row => <tr key={row.start}>
           <th scope="row" className={th}>{instant(row.start)}</th><td className={td}>{numeric(row.attempts)}</td><td className={td}>{numeric(row.retries)}</td>
-          <td className="p-2.5 min-w-24"><div aria-hidden="true" className="h-3 rounded bg-zinc-900 overflow-hidden"><div className="h-full flex" style={{width: `${100 * row.attempts / maximum}%`}}><div className="bg-indigo-500" style={{width: `${row.attempts ? 100 * (row.attempts - row.retries) / row.attempts : 0}%`}} /><div className="bg-amber-500" style={{width: `${row.attempts ? 100 * row.retries / row.attempts : 0}%`}} /></div></div></td>
+          <td className="p-2.5 min-w-24"><div aria-hidden="true" className="h-3 rounded bg-zinc-900 overflow-hidden"><div className="h-full flex" style={{width: `${100 * row.attempts / maximum}%`}}><div className={completionColor.first} style={{width: `${row.attempts ? 100 * (row.attempts - row.retries) / row.attempts : 0}%`}} /><div className={completionColor.retry} style={{width: `${row.attempts ? 100 * row.retries / row.attempts : 0}%`}} /></div></div></td>
         </tr>)}</tbody>
       </TableRegion>
-      <p className="text-xs text-zinc-400">Indigo: first-attempt completions. Amber: retry completions. Exact counts are in the table.</p>
+      <div role="group" aria-label="Retry trend legend" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-zinc-400">
+        <span className="inline-flex items-center gap-1.5">
+          <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-sm ${completionColor.first}`} />
+          <span>First-attempt completions</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span aria-hidden="true" className={`h-2.5 w-2.5 shrink-0 rounded-sm ${completionColor.retry}`} />
+          <span>Retry completions</span>
+        </span>
+        <span>Exact counts are in the table.</span>
+      </div>
     </section>
     <section className={`${card} space-y-3`} aria-label="Current HTTP outcomes"><OutcomeTables metrics={current} heading="Current" /></section>
     <ResourceTable rows={snapshot.destinations} groups={coverage.destination_groups} kind="destination" />
