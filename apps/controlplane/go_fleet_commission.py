@@ -26,6 +26,7 @@ from apps.billing.go_escrow import (
     provision,
     renew_workspace_allowance,
     require_direct_billing_scope,
+    upgrade_free_to_team,
 )
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.plan_policy import FEATURE_PLANS, polling_consumer_group_limit
@@ -230,6 +231,13 @@ def commission_workspace(
         if allocation is None:
             allocation = renew_workspace_allowance(
                 target, workspace_id=workspace_id, expected_target_id=expected,
+            )
+        if allocation.pending_free_units is not None or (
+            allocation.source == WorkspaceGoAllocation.Source.FREE
+            and active_paid_subscriptions(workspace_id, now=now).filter(plan_code="team").exists()
+        ):
+            allocation = upgrade_free_to_team(
+                target, workspace_id=workspace_id, allocation_id=allocation.pk, scope=scope,
             )
         if allocation.source == WorkspaceGoAllocation.Source.FLEX:
             allocation = extend_flex_allowance(
