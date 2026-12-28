@@ -164,8 +164,16 @@ def reconcile_terminal(target_id,limit=BATCH):
     return completed,blocked
 
 
-def activate_verified_pending(target_id,manifest,limit=BATCH):
+def activate_verified_pending(target_id,manifest,limit=BATCH,*,prepare_delivery=None):
     """Only already verified immutable paid purchases; never issue a charge."""
+    from .paid_activation_configuration import atomic_paid_configuration_installed
+
+    if prepare_delivery is None and connection.vendor=="postgresql":
+        with connection.cursor() as cursor:
+            if atomic_paid_configuration_installed(cursor):
+                # Correct normal config-sync owns actual target keys and can
+                # commit paid authority and full delivery configuration.
+                return 0,0
     now=timezone.now()
     event=[
         (deadline,workspace,pk,False)
@@ -193,9 +201,15 @@ def activate_verified_pending(target_id,manifest,limit=BATCH):
     for _,workspace,pk,is_custom in sorted(event+custom)[:limit]:
         try:
             if is_custom:
-                activate_paid_custom_period(workspace_id=workspace,period_id=pk,target_id=target_id)
+                activate_paid_custom_period(
+                    workspace_id=workspace,period_id=pk,target_id=target_id,
+                    **({"prepare_delivery":prepare_delivery} if prepare_delivery else {}),
+                )
             else:
-                activate_paid_event_plan(workspace_id=workspace,purchase_id=pk,target_id=target_id)
+                activate_paid_event_plan(
+                    workspace_id=workspace,purchase_id=pk,target_id=target_id,
+                    **({"prepare_delivery":prepare_delivery} if prepare_delivery else {}),
+                )
             completed+=1
         except (DatabaseError,GoEscrowConflict):
             blocked+=1

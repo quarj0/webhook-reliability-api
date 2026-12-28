@@ -308,7 +308,7 @@ def _publish_lot(cursor, purchase, target_id, project_ids, legacy=None):
 
 
 @transaction.atomic(durable=True)
-def activate_paid_event_plan(*, workspace_id, purchase_id, target_id):
+def activate_paid_event_plan(*, workspace_id, purchase_id, target_id, prepare_delivery=None):
     """Exact source and target commit together or neither; owner-only rehearsal."""
     workspace_id,purchase_id,target_id=map(UUID,map(str,(workspace_id,purchase_id,target_id)))
     with connection.cursor() as cursor:
@@ -397,6 +397,12 @@ def activate_paid_event_plan(*, workspace_id, purchase_id, target_id):
         _publish_lot(cursor,purchase,target_id,project_ids)
         for row in legacy:
             _publish_lot(cursor,purchase,target_id,project_ids,row)
+        from .paid_activation_configuration import finish_paid_activation_configuration
+
+        finish_paid_activation_configuration(
+            cursor,workspace_id,target_id,purchase.quote.policy.runtime_manifest_digest,
+            prepare_delivery,
+        )
         # Wake existing held receipts in the same durable activation transaction.
         # The earlier dormant source-only rehearsal has no hold scheduler.
         cursor.execute(

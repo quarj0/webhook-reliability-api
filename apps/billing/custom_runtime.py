@@ -445,7 +445,7 @@ def _publish_same_database_grant(cursor, period, allocation, started, end, contr
 
 
 @transaction.atomic(durable=True)
-def activate_paid_custom_period(*, workspace_id, period_id, target_id=None):
+def activate_paid_custom_period(*, workspace_id, period_id, target_id=None, prepare_delivery=None):
     """Same-DB paid activation; optionally prepare and activate atomically.
 
     The explicit pinned target selects new internal orchestration, never a
@@ -574,6 +574,11 @@ def activate_paid_custom_period(*, workspace_id, period_id, target_id=None):
             "prepared_at", "preparation_expires_at", "preparation_digest",
             "activation_confirmed_at", "activation_digest",
         ])
+        from .paid_activation_configuration import finish_paid_activation_configuration
+
+        finish_paid_activation_configuration(
+            cursor,workspace_id,row.target_id,row.runtime_manifest_digest,prepare_delivery,
+        )
         cursor.execute("SELECT to_regprocedure('hookstride_data.wake_event_plan_holds(uuid,uuid)')")
         if cursor.fetchone()[0] is not None:
             cursor.execute("SELECT hookstride_data.wake_event_plan_holds(%s,%s)",

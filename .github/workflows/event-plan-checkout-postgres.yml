@@ -11,6 +11,7 @@ on:
       - review/dev-versioned-paid-saml-authority-20261228
       - review/dev-versioned-billing-catalog-current-parity-20261228
       - review/dev-versioned-billing-operational-status-20261228
+      - review/dev-versioned-paid-configuration-atomic-20261228
       - review/dev-versioned-billing-live-dev-parity-20261228
       - review/dev-versioned-billing-current-dev-compose-20261227
       - review/dev-versioned-event-plan-checkout-20261226

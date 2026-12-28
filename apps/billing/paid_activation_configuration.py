@@ -1,0 +1,44 @@
+"""Same-transaction paid delivery configuration fence, never a payment call."""
+
+from django.db import connection
+
+from apps.billing.go_escrow import GoEscrowConflict
+
+SIGNATURE = "hookstride_data.versioned_paid_activation_configuration_ready(uuid,uuid,text)"
+
+
+def atomic_paid_configuration_installed(cursor):
+    cursor.execute("SELECT to_regprocedure(%s)", (SIGNATURE,))
+    row = cursor.fetchone()
+    return bool(row and row[0] is not None)
+
+
+def finish_paid_activation_configuration(
+    cursor, workspace_id, target_id, manifest, prepare_delivery,
+):
+    if not connection.in_atomic_block:
+        raise GoEscrowConflict("Paid delivery configuration requires the source transaction.")
+    installed = atomic_paid_configuration_installed(cursor)
+    if not installed:
+        if prepare_delivery is not None:
+            raise GoEscrowConflict("Exact paid delivery configuration guard unavailable.")
+        # Historical isolated finance-only schema retains its original
+        # contract. Complete reviewed runtime readiness requires this guard.
+        return
+    if not callable(prepare_delivery):
+        raise GoEscrowConflict("Paid activation requires atomic fleet preparation.")
+    cursor.execute(
+        "SELECT hookstride_data.versioned_billing_workspace_source_compatible(%s)",
+        (workspace_id,),
+    )
+    if cursor.fetchone() != (True,):
+        raise GoEscrowConflict(
+            "Existing source configuration is not supported by the paid runtime."
+        )
+    prepare_delivery(workspace_id, target_id, manifest)
+    cursor.execute(
+        "SELECT hookstride_data.versioned_paid_activation_configuration_ready(%s,%s,%s)",
+        (workspace_id, target_id, manifest),
+    )
+    if cursor.fetchone() != (True,):
+        raise GoEscrowConflict("Exact paid delivery configuration is not ready.")
