@@ -1,7 +1,7 @@
 name: Isolated same-database billing QA topology
 on:
   push:
-    branches: ['review/dev-billing-qa-topology-20261227', 'review/dev-versioned-billing-schema-composition-20261228']
+    branches: ['review/dev-billing-qa-topology-20261227', 'review/dev-versioned-billing-schema-composition-20261228', 'review/dev-versioned-single-body-provider-parity-20261228']
     paths:
       - 'deploy/billing_qa/**'
       - '.github/workflows/billing-qa-topology.yml'
@@ -48,12 +48,13 @@ jobs:
         run: |
           set -euo pipefail
           docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml up -d --build identity-check
-          if ! docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml wait identity-check; then
-            docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml logs --no-color identity-check
-            exit 1
-          fi
           ID="$(docker compose --env-file /dev/null -p "$QA_PROJECT" -f deploy/billing_qa/compose.schema-proof.yml ps --all --quiet identity-check)"
           [[ "$ID" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }} {{ index .Config.Labels "com.docker.compose.service" }}' "$ID")" == "$QA_PROJECT identity-check" ]]
+          if [[ "$(docker wait "$ID")" != 0 ]]; then
+            docker logs "$ID"
+            exit 1
+          fi
           [[ "$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }} {{ index .Config.Labels "com.docker.compose.service" }} {{ .State.ExitCode }}' "$ID")" == "$QA_PROJECT identity-check 0" ]]
           docker logs "$ID" | grep -Fx "One disposable PostgreSQL database contains both source and target; no billing runtime authority installed."
       - name: Remove only disposable QA stack

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -86,7 +87,7 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 		sequence++
 		req.Header.Set("Content-Type", "application/json")
 		switch provider {
-		case "shopify", "checkout", "sumsub", "gitbucket":
+		case "shopify", "checkout", "sumsub", "gitbucket", "github", "lemon_squeezy":
 			mac := hmac.New(sha256.New, []byte(secret))
 			mac.Write([]byte(body))
 			if !valid {
@@ -103,11 +104,23 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 			case "sumsub":
 				req.Header.Set("X-Payload-Digest", hex.EncodeToString(mac.Sum(nil)))
 				req.Header.Set("X-Payload-Digest-Alg", "HMAC_SHA256_HEX")
-			case "gitbucket":
+			case "gitbucket", "github":
 				req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 				req.Header.Set("X-Github-Event", "unsigned.topic."+strconv.Itoa(sequence))
+			case "lemon_squeezy":
+				req.Header.Set("X-Signature", hex.EncodeToString(mac.Sum(nil)))
 			}
-		case "standard_webhooks":
+		case "paystack", "monnify":
+			mac := hmac.New(sha512.New, []byte(secret))
+			if valid { mac.Write([]byte(body)) } else { mac.Write([]byte("wrong-body")) }
+			header := "X-Paystack-Signature"
+			if provider == "monnify" { header = "monnify-signature" }
+			req.Header.Set(header, hex.EncodeToString(mac.Sum(nil)))
+		case "stripe":
+			mac := hmac.New(sha256.New, []byte(secret))
+			if valid { mac.Write([]byte(timestamp+"."+body)) } else { mac.Write([]byte("wrong-body")) }
+			req.Header.Set("Stripe-Signature", "t="+timestamp+",v1="+hex.EncodeToString(mac.Sum(nil)))
+		case "standard_webhooks", "resend":
 			var data map[string]json.RawMessage
 			if json.Unmarshal([]byte(body), &data) != nil {
 				t.Fatal("invalid fixture body")
@@ -123,9 +136,11 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 				mac.Reset()
 				mac.Write([]byte("wrong-body"))
 			}
-			req.Header.Set("Webhook-Id", id)
-			req.Header.Set("Webhook-Timestamp", timestamp)
-			req.Header.Set("Webhook-Signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
+			prefix := "Webhook"
+			if provider == "resend" { prefix = "Svix" }
+			req.Header.Set(prefix+"-Id", id)
+			req.Header.Set(prefix+"-Timestamp", timestamp)
+			req.Header.Set(prefix+"-Signature", "v1,"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
 		default:
 			mac := hmac.New(sha256.New, []byte(secret))
 			mac.Write([]byte(timestamp + "." + body))
@@ -175,28 +190,38 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 		return
 	}
 	if strings.HasPrefix(mode, "provider-") {
-		prefix := `{"id":"fanout-one","type":"fixture.fanout","n":`
-		body := prefix + strings.Repeat(" ", 65537-len(prefix)-2) + "1}"
+		providerBody := func(id, event, n string) string {
+			// Include distinct signed provider paths, but keep a competing
+			// generic type to prove exact catalog precedence where applicable.
+			fields := `"type":"`+event+`"`
+			switch provider {
+			case "paystack": fields = `"event":"`+event+`","type":"wrong.type"`
+			case "monnify": fields = `"eventType":"`+event+`","type":"wrong.type"`
+			case "lemon_squeezy": fields = `"meta":{"event_name":"`+event+`"},"type":"wrong.type"`
+			}
+			return `{"id":"`+id+`",`+fields+`,"n":`+n+`}`
+		}
+		small := providerBody("fanout-one", "fixture.fanout", "1")
+		body := providerBody("fanout-one", "fixture.fanout", strings.Repeat(" ",65537-len(small))+"1")
 		send(source, body, false, 401)
 		send(foreign, body, true, 404)
 		first := parse(send(source, body, true, 200), 2, false)
 		if parse(send(source, body, true, 200), 2, true).ID != first.ID {
 			t.Fatal("provider duplicate receipt changed")
 		}
-		if provider == "shopify" || provider == "gitbucket" {
+		if provider == "shopify" || provider == "gitbucket" || provider == "github" {
 			if first.Type != provider+".event" {
 				t.Fatal("unsigned provider header influenced event type")
 			}
-			next := parse(send(source, `{"id":"fanout-one","type":"fixture.fanout","n":2}`, true, 200),2,false)
-			if next.ID == first.ID {
-				t.Fatal("distinct signed body reused unsigned identity")
-			}
+			next := parse(send(source, providerBody("fanout-one","fixture.fanout","2"), true, 200),2,false)
+			if next.ID == first.ID { t.Fatal("distinct signed body reused unsigned identity") }
 		} else {
-			send(source, `{"id":"fanout-one","type":"fixture.fanout","n":2}`, true, 409)
-			next := parse(send(source, `{"id":"zero-route","type":"fixture.unmatched"}`, true, 200),0,false)
-			if next.ID == first.ID {
-				t.Fatal("distinct zero-route provider notification lost identity")
+			if first.Type != "fixture.fanout" { t.Fatal("incorrect signed provider event type") }
+			if provider != "paystack" {
+				send(source, providerBody("fanout-one","fixture.fanout","2"), true, 409)
 			}
+			next := parse(send(source, providerBody("zero-route","fixture.unmatched","2"), true, 200),0,false)
+			if next.ID == first.ID { t.Fatal("distinct zero-route provider notification lost identity") }
 		}
 		return
 	}

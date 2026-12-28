@@ -7,6 +7,151 @@ CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_inbound_runtime (
     runtime_manifest_digest text NOT NULL CHECK(runtime_manifest_digest ~ '^[0-9a-f]{64}$'),
     authority_until timestamptz NOT NULL CHECK(isfinite(authority_until))
 );
+-- Exact current whole-body single JSON verifier roster. Partial/header-only,
+-- form and batch shapes require separate reviewed raw-notification authority.
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_full_body_inbound_provider(provider text)
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $provider$
+ SELECT provider=ANY(ARRAY[
+      'adyen','airtable','alchemy','asana','attio','bigcommerce','bitbucket',
+      'buildkite','cal_com','calendly','checkout','circleci','clerk','clickup',
+      'cloudinary','coinbase_commerce','custom','customer_io','discord','docusign','dodo_payments',
+      'dropbox','elevenlabs','front','gitbucket','gitea','github','grafana',
+      'helpscout','heroku','intercom','jira','klaviyo','launchdarkly','lemon_squeezy',
+      'linear','loops','mailchimp','medusa_cloud','meta_graph','mollie','mongodb_atlas',
+      'monnify','mux','netlify','notion','openai','paddle','pagerduty',
+      'paystack','persona','plain','polar','razorpay','recurly','render',
+      'replicate','resend','sanity','sendgrid','sentry','shopify','slack',
+      'square','standard_webhooks','stripe','sumsub','supabase','tailscale','telnyx',
+      'trello','typeform','vercel','webflow','whatsapp','woocommerce','workos',
+      'zendesk','zoom'
+ ]::text[])
+$provider$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_full_body_inbound_provider(text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_full_body_event_path(provider text)
+RETURNS text[] LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $provider$
+ SELECT CASE provider
+      WHEN 'alchemy' THEN ARRAY['type']
+      WHEN 'bigcommerce' THEN ARRAY['scope']
+      WHEN 'buildkite' THEN ARRAY['event']
+      WHEN 'cal_com' THEN ARRAY['triggerEvent']
+      WHEN 'calendly' THEN ARRAY['event']
+      WHEN 'checkout' THEN ARRAY['type']
+      WHEN 'circleci' THEN ARRAY['type']
+      WHEN 'clerk' THEN ARRAY['type']
+      WHEN 'clickup' THEN ARRAY['event']
+      WHEN 'cloudinary' THEN ARRAY['notification_type']
+      WHEN 'coinbase_commerce' THEN ARRAY['event','type']
+      WHEN 'customer_io' THEN ARRAY['event_type']
+      WHEN 'docusign' THEN ARRAY['event']
+      WHEN 'dodo_payments' THEN ARRAY['type']
+      WHEN 'elevenlabs' THEN ARRAY['type']
+      WHEN 'grafana' THEN ARRAY['status']
+      WHEN 'heroku' THEN ARRAY['resource']
+      WHEN 'intercom' THEN ARRAY['topic']
+      WHEN 'jira' THEN ARRAY['webhookEvent']
+      WHEN 'lemon_squeezy' THEN ARRAY['meta','event_name']
+      WHEN 'linear' THEN ARRAY['type']
+      WHEN 'loops' THEN ARRAY['eventName']
+      WHEN 'mailchimp' THEN ARRAY['type']
+      WHEN 'medusa_cloud' THEN ARRAY['type']
+      WHEN 'mollie' THEN ARRAY['type']
+      WHEN 'monnify' THEN ARRAY['eventType']
+      WHEN 'mux' THEN ARRAY['type']
+      WHEN 'notion' THEN ARRAY['type']
+      WHEN 'openai' THEN ARRAY['type']
+      WHEN 'paddle' THEN ARRAY['event_type']
+      WHEN 'pagerduty' THEN ARRAY['event','event_type']
+      WHEN 'polar' THEN ARRAY['type']
+      WHEN 'razorpay' THEN ARRAY['event']
+      WHEN 'recurly' THEN ARRAY['event_type']
+      WHEN 'render' THEN ARRAY['type']
+      WHEN 'replicate' THEN ARRAY['status']
+      WHEN 'resend' THEN ARRAY['type']
+      WHEN 'square' THEN ARRAY['type']
+      WHEN 'stripe' THEN ARRAY['type']
+      WHEN 'sumsub' THEN ARRAY['type']
+      WHEN 'supabase' THEN ARRAY['type']
+      WHEN 'telnyx' THEN ARRAY['data','event_type']
+      WHEN 'trello' THEN ARRAY['action','type']
+      WHEN 'typeform' THEN ARRAY['event_type']
+      WHEN 'vercel' THEN ARRAY['type']
+      WHEN 'webflow' THEN ARRAY['triggerType']
+      WHEN 'workos' THEN ARRAY['event']
+      WHEN 'zendesk' THEN ARRAY['type']
+      WHEN 'zoom' THEN ARRAY['event']
+      ELSE ARRAY[]::text[] END
+$provider$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_full_body_event_path(text) FROM PUBLIC;
+
+-- The trusted Go verifier authenticated the unchanged body. SQL independently
+-- derives identity/type from those same signed fields, never arbitrary
+-- unsigned catalog headers or a caller-selected charge length.
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_full_body_inbound_identity(
+ provider text, original jsonb, body_digest bytea, external_key text
+) RETURNS TABLE(event_key text,event_type text)
+LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $provider$
+DECLARE field_path text[]; candidate jsonb;
+BEGIN
+ IF provider IS NULL OR NOT hookstride_data.versioned_full_body_inbound_provider(provider)
+    OR jsonb_typeof(original) IS DISTINCT FROM 'object'
+    OR body_digest IS NULL OR octet_length(body_digest)<>32
+ THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid verified inbound notification'; END IF;
+ event_key:=encode(body_digest,'hex');
+ IF provider='shopify' THEN event_type:='shopify.event';
+ ELSIF provider='gitbucket' THEN event_type:='gitbucket.event';
+ ELSIF provider='github' THEN event_type:='github.event';
+ ELSIF provider='paystack' THEN
+   event_type:=CASE WHEN jsonb_typeof(original->'event')='string' THEN original->>'event' ELSE '' END;
+ ELSIF provider='standard_webhooks' THEN
+   -- Only this existing dedicated parser uses the authenticated canonical Webhook-Id.
+   IF external_key IS NULL OR octet_length(external_key) NOT BETWEEN 1 AND 255
+      OR external_key COLLATE "C" !~ '^[!-~]+$'
+      OR position('.' in external_key)>0 OR position(',' in external_key)>0
+   THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid signed event identity'; END IF;
+   event_key:=external_key;
+   event_type:=CASE WHEN jsonb_typeof(original->'type')='string' AND original->>'type'<>''
+               THEN original->>'type' ELSE 'standard_webhooks.event' END;
+ ELSE
+   IF original ? 'id' AND original->'id'<>'null'::jsonb THEN
+      IF jsonb_typeof(original->'id') IS DISTINCT FROM 'string'
+         OR octet_length(original->>'id') NOT BETWEEN 1 AND 255
+      THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid signed event identity'; END IF;
+      event_key:=original->>'id';
+   END IF;
+   field_path:=hookstride_data.versioned_full_body_event_path(provider);
+   candidate:=CASE WHEN cardinality(field_path)>0 THEN original#>field_path ELSE NULL END;
+   event_type:=CASE WHEN jsonb_typeof(candidate)='string' THEN candidate#>>'{}' ELSE '' END;
+   IF event_type='' THEN
+      event_type:=CASE WHEN jsonb_typeof(original->'type')='string' THEN original->>'type' ELSE '' END;
+   END IF;
+   IF event_type='' THEN
+      event_type:=CASE WHEN jsonb_typeof(original->'event_type')='string'
+                       THEN original->>'event_type' ELSE '' END;
+   END IF;
+ END IF;
+ RETURN NEXT;
+END;
+$provider$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_full_body_inbound_identity(text,jsonb,bytea,text) FROM PUBLIC;
+
+DO $provider_roster$
+BEGIN
+ IF to_regclass('hookstride_data.event_plan_inbound_source_projection') IS NOT NULL
+    AND NOT EXISTS(SELECT FROM pg_constraint c
+       WHERE c.conrelid=to_regclass('hookstride_data.event_plan_inbound_source_projection')
+         AND c.conname='event_plan_inbound_full_body_provider_check'
+         AND c.contype='c' AND c.convalidated
+         AND pg_get_expr(c.conbin,c.conrelid) IN(
+             'hookstride_data.versioned_full_body_inbound_provider(provider)',
+             'versioned_full_body_inbound_provider(provider)')
+         AND EXISTS(SELECT FROM pg_depend d WHERE d.classid='pg_constraint'::regclass
+             AND d.objid=c.oid AND d.refclassid='pg_proc'::regclass
+             AND d.refobjid=to_regprocedure('hookstride_data.versioned_full_body_inbound_provider(text)')))
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',
+      MESSAGE='prior inbound provider schema requires reviewed migration'; END IF;
+END;
+$provider_roster$;
 CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_inbound_source_projection (
     source_id uuid PRIMARY KEY,
     project_id uuid NOT NULL,
@@ -16,7 +161,8 @@ CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_inbound_source_projection 
     custom_period_id uuid,
     CHECK(num_nonnulls(lot_id,custom_period_id)=1),
     activation_id uuid NOT NULL,
-    provider text NOT NULL CHECK(provider IN('custom','shopify','checkout','sumsub','standard_webhooks','gitbucket')),
+    provider text NOT NULL CONSTRAINT event_plan_inbound_full_body_provider_check
+        CHECK(hookstride_data.versioned_full_body_inbound_provider(provider)),
     source_revision timestamptz NOT NULL,
     snapshot_sha256 bytea NOT NULL CHECK(octet_length(snapshot_sha256)=32),
     expires_at timestamptz NOT NULL CHECK(isfinite(expires_at))
@@ -262,7 +408,7 @@ BEGIN
     WHERE r.source_id=requested_source AND r.workspace_id=workspace
       AND (expected_project IS NULL OR r.project_id=expected_project)
       AND r.target_id=expected_target AND r.expires_at>clock_timestamp()
-      AND src.provider IN('custom','shopify','checkout','sumsub','standard_webhooks','gitbucket') AND src.provider=r.provider AND src.routing='rules'
+      AND hookstride_data.versioned_full_body_inbound_provider(src.provider) AND src.provider=r.provider AND src.routing='rules'
       AND src.reference_path='' AND (src.provider='shopify' OR src.go_managed) AND src.is_active
       AND src.updated_at=r.source_revision AND c.control_revision=r.source_revision
       AND sha256(c.config)=r.snapshot_sha256 AND c.expires_at>clock_timestamp()
@@ -326,7 +472,7 @@ BEGIN
     WHERE r.source_id=requested_source AND r.workspace_id=workspace
       AND (expected_project IS NULL OR r.project_id=expected_project)
       AND r.target_id=expected_target AND r.expires_at>clock_timestamp()
-      AND src.provider IN('custom','shopify','checkout','sumsub','standard_webhooks','gitbucket') AND src.provider=r.provider AND src.routing='rules'
+      AND hookstride_data.versioned_full_body_inbound_provider(src.provider) AND src.provider=r.provider AND src.routing='rules'
       AND src.reference_path='' AND (src.provider='shopify' OR src.go_managed) AND src.is_active
       AND src.updated_at=r.source_revision AND c.control_revision=r.source_revision
       AND sha256(c.config)=r.snapshot_sha256 AND c.expires_at>clock_timestamp()
@@ -442,38 +588,9 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid inbound object';
     END IF;
     body_digest:=sha256(convert_to(raw_json,'UTF8'));
-    verified_key:=encode(body_digest,'hex');
-    IF source_scope.provider='shopify' THEN
-        -- Shopify's HMAC does not bind delivery ID or topic headers.
-        verified_type:='shopify.event';
-    ELSIF source_scope.provider='gitbucket' THEN
-        -- GitBucket's HMAC does not bind Github-style headers.
-        verified_type:='gitbucket.event';
-    ELSIF source_scope.provider='standard_webhooks' THEN
-        -- Trusted restricted Go ingress has verified the canonical
-        -- Webhook-Id/timestamp/body signature; it is not an unsigned body ID.
-        IF external_key IS NULL OR octet_length(external_key) NOT BETWEEN 1 AND 255
-           OR external_key COLLATE "C" !~ '^[!-~]+$'
-           OR position('.' in external_key)>0 OR position(',' in external_key)>0
-        THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid signed event identity'; END IF;
-        verified_key:=external_key;
-        verified_type:=CASE WHEN jsonb_typeof(original->'type')='string' AND original->>'type'<>''
-                          THEN original->>'type' ELSE 'standard_webhooks.event' END;
-    ELSE
-        -- The current managed Custom, Checkout.com and Sumsub contracts
-        -- bind the entire JSON body and use its signed string ID/type.
-        IF original ? 'id' AND original->'id'<>'null'::jsonb THEN
-            IF jsonb_typeof(original->'id') IS DISTINCT FROM 'string'
-               OR octet_length(original->>'id') NOT BETWEEN 1 AND 255
-            THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid signed event identity'; END IF;
-            verified_key:=original->>'id';
-        END IF;
-        verified_type:=CASE WHEN jsonb_typeof(original->'type')='string' THEN original->>'type' ELSE '' END;
-        IF verified_type='' THEN
-            verified_type:=CASE WHEN jsonb_typeof(original->'event_type')='string'
-                                THEN original->>'event_type' ELSE '' END;
-        END IF;
-    END IF;
+    SELECT verified.event_key,verified.event_type INTO verified_key,verified_type
+      FROM hookstride_data.versioned_full_body_inbound_identity(
+          source_scope.provider,original,body_digest,external_key) verified;
     IF verified_key IS DISTINCT FROM external_key OR verified_type IS DISTINCT FROM requested_type
        OR verified_type COLLATE "C" !~ '^[ -~]{1,160}$'
     THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='signed event identity differs';

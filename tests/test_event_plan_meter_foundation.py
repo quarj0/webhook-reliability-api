@@ -1320,10 +1320,11 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         provider=mode.removeprefix("provider-") if mode.startswith("provider-") else "custom"
         signing_secret=(
             "whsec_"+base64.b64encode(b"c"*32).decode()
-            if provider=="standard_webhooks" else secret
+            if provider in {"standard_webhooks","resend"} else secret
         )
         event_pattern=(
-            f"{provider}.event" if provider in {"shopify","gitbucket"} else "fixture.fanout"
+            f"{provider}.event" if provider in {"shopify","gitbucket","github"}
+            else "fixture.fanout"
         )
         foreign_owner=verified_user(
             email=f"versioned-inbound-foreign-{uuid4()}@example.invalid",
@@ -3970,7 +3971,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 "SELECT count(*) FROM hookstride_data.event_plan_funded_retention "
                 "WHERE workspace_id=%s",(self.project.account_id,),
             )
-            expected=4 if provider in {"shopify","gitbucket"} else 2
+            expected=4 if provider in {"shopify","gitbucket","github"} else 2
             self.assertEqual(cursor.fetchone()[0],expected)
             cursor.execute("SELECT count(*) FROM hookstride_data.monthly_usage")
             self.assertEqual(cursor.fetchone()[0],0)
@@ -3989,6 +3990,153 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
 
     def test_versioned_gitbucket_exact_preview_actual_signed_https(self):
         self._assert_managed_provider_billing("gitbucket")
+
+    def test_versioned_github_provider_actual_signed_https(self):
+        self._assert_managed_provider_billing("github")
+
+    def test_versioned_paystack_provider_actual_signed_https(self):
+        self._assert_managed_provider_billing("paystack")
+
+    def test_versioned_stripe_provider_actual_signed_https(self):
+        self._assert_managed_provider_billing("stripe")
+
+    def test_versioned_monnify_provider_actual_signed_https(self):
+        self._assert_managed_provider_billing("monnify")
+
+    def test_versioned_lemon_squeezy_provider_actual_signed_https(self):
+        self._assert_managed_provider_billing("lemon_squeezy")
+
+    def test_versioned_resend_provider_actual_signed_https(self):
+        self._assert_managed_provider_billing("resend")
+
+    def test_versioned_full_body_provider_identity_exact_roster(self):
+        import json
+
+        self._activate_free()
+        # The real normal installer and existing inbound fixture also run this
+        # exact SQL; verify every eligible registry path independently in PG.
+        with connection.cursor() as cursor:
+            cursor.execute((ROOT/"dataplane/versioned_outbound_acceptance_witness.sql").read_text())
+            for filename in (
+                "polling_control_authority.sql","polling_runtime_authority.sql",
+                "polling_role_readiness.sql","polling_lease_schema.sql","polling_leases.sql",
+                "polling_projection.sql","event_plan_polling.sql","event_plan_holds.sql",
+                "event_plan_outbound_acceptance.sql","event_plan_funded_retention.sql",
+                "event_plan_inbound_acceptance.sql",
+            ):
+                cursor.execute((ROOT/"dataplane"/filename).read_text())
+            roster = (
+            ("adyen", ""),
+            ("airtable", ""),
+            ("alchemy", "type"),
+            ("asana", ""),
+            ("attio", ""),
+            ("bigcommerce", "scope"),
+            ("bitbucket", ""),
+            ("buildkite", "event"),
+            ("cal_com", "triggerEvent"),
+            ("calendly", "event"),
+            ("checkout", "type"),
+            ("circleci", "type"),
+            ("clerk", "type"),
+            ("clickup", "event"),
+            ("cloudinary", "notification_type"),
+            ("coinbase_commerce", "event.type"),
+            ("custom", ""),
+            ("customer_io", "event_type"),
+            ("discord", ""),
+            ("docusign", "event"),
+            ("dodo_payments", "type"),
+            ("dropbox", ""),
+            ("elevenlabs", "type"),
+            ("front", ""),
+            ("gitbucket", ""),
+            ("gitea", ""),
+            ("github", ""),
+            ("grafana", "status"),
+            ("helpscout", ""),
+            ("heroku", "resource"),
+            ("intercom", "topic"),
+            ("jira", "webhookEvent"),
+            ("klaviyo", ""),
+            ("launchdarkly", ""),
+            ("lemon_squeezy", "meta.event_name"),
+            ("linear", "type"),
+            ("loops", "eventName"),
+            ("mailchimp", "type"),
+            ("medusa_cloud", "type"),
+            ("meta_graph", ""),
+            ("mollie", "type"),
+            ("mongodb_atlas", ""),
+            ("monnify", "eventType"),
+            ("mux", "type"),
+            ("netlify", ""),
+            ("notion", "type"),
+            ("openai", "type"),
+            ("paddle", "event_type"),
+            ("pagerduty", "event.event_type"),
+            ("paystack", "event"),
+            ("persona", ""),
+            ("plain", ""),
+            ("polar", "type"),
+            ("razorpay", "event"),
+            ("recurly", "event_type"),
+            ("render", "type"),
+            ("replicate", "status"),
+            ("resend", "type"),
+            ("sanity", ""),
+            ("sendgrid", ""),
+            ("sentry", ""),
+            ("shopify", ""),
+            ("slack", ""),
+            ("square", "type"),
+            ("standard_webhooks", ""),
+            ("stripe", "type"),
+            ("sumsub", "type"),
+            ("supabase", "type"),
+            ("tailscale", ""),
+            ("telnyx", "data.event_type"),
+            ("trello", "action.type"),
+            ("typeform", "event_type"),
+            ("vercel", "type"),
+            ("webflow", "triggerType"),
+            ("whatsapp", ""),
+            ("woocommerce", ""),
+            ("workos", "event"),
+            ("zendesk", "type"),
+            ("zoom", "event"),
+            )
+            for provider, path in roster:
+                body = {"id": "body-id", "type": "generic-type"}
+                if path:
+                    fields = path.split(".")
+                    obj = body
+                    for field in fields[:-1]:
+                        obj = obj.setdefault(field, {})
+                    obj[fields[-1]] = "fixture.signed"
+                original = json.dumps(body, separators=(",", ":"))
+                raw_digest = hashlib.sha256(original.encode()).digest()
+                signed_header = "header-id"
+                if provider in {"github","gitbucket","shopify"}:
+                    expected = (raw_digest.hex(), f"{provider}.event")
+                elif provider == "paystack":
+                    expected = (raw_digest.hex(), "fixture.signed")
+                elif provider == "standard_webhooks":
+                    expected = (signed_header, "generic-type")
+                else:
+                    expected = ("body-id", "fixture.signed" if path else "generic-type")
+                cursor.execute(
+                    "SELECT * FROM hookstride_data.versioned_full_body_inbound_identity("
+                    "%s,%s::jsonb,%s,%s)", (provider, original, raw_digest, signed_header),
+                )
+                self.assertEqual(cursor.fetchone(), expected, provider)
+            for provider in (
+                "braintree","hubspot","gocardless","okta","twilio","mailgun","unknown",
+            ):
+                cursor.execute(
+                    "SELECT hookstride_data.versioned_full_body_inbound_provider(%s)", (provider,),
+                )
+                self.assertEqual(cursor.fetchone(), (False,), provider)
 
     def test_versioned_hold_expiry_notices_typed_once_no_payment_or_payload(self):
         from apps.billing.models import VersionedCreditHoldExpiryNotice, VersionedHoldNoticeHealth

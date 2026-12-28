@@ -101,16 +101,13 @@ func (s eventPlanInboundStore) acceptInbound(ctx context.Context, source inbound
 	return result, nil
 }
 
-// The catalog alone is not setup authority. Only existing commissioned
-// managed verifier shapes are admitted here; GitBucket still needs the
-// normal exact preview scope, and all batch/form/reference cases fail closed.
+// Billing follows the actual verified registry and raw body provenance.
+// SQL independently validates the same eligible single JSON roster.
+// Other schemes have no silent paid or legacy fallback.
 func versionedManagedProvider(provider string) bool {
-	switch provider {
-	case "custom", "shopify", "checkout", "sumsub", "standard_webhooks", "gitbucket":
-		return true
-	default:
-		return false
-	}
+	spec, ok := defaultSourceReg.Get(provider)
+	return ok && spec.Slug == provider && spec.Verified && !isInboundBatchProvider(provider) &&
+		inboundRawPayloadOrigin(provider, "application/json", false) == rawInboundJSON
 }
 
 var _ inboundAcceptor = eventPlanInboundStore{}
