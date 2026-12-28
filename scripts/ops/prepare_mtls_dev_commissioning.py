@@ -172,25 +172,25 @@ def preflight(args, *, command=run):
     django = DJANGO_PROJECT
     exact_container(
         go, "go-api", images["go"], args.revision,
-        networks=(f"{go}_control-db", f"{go}_api-access", DASHBOARD_NETWORK),
+        networks=(go, f"{go}_control-db", f"{go}_api-access", DASHBOARD_NETWORK),
         command=command,
     )
     api = exact_container(
         django, "api", images["django"], args.revision,
-        networks=(f"{django}_default", DASHBOARD_NETWORK, "hookstride-staging-polling-db"),
+        networks=(django, f"{django}_default", DASHBOARD_NETWORK, "hookstride-staging-polling-db"),
         command=command,
     )
     sync = exact_container(
         go, "config-sync", images["go-sync"], args.revision,
-        networks=(f"{go}_control-db", f"{go}_source-uplink"), command=command,
+        networks=(go, f"{go}_control-db", f"{go}_source-uplink"), command=command,
     )
     exact_container(
         go, "egress-proxy", images["go-egress"], args.revision,
-        networks=(f"{go}_proxy-uplink", f"{go}_delivery-egress"), command=command,
+        networks=(go, f"{go}_proxy-uplink", f"{go}_delivery-egress"), command=command,
     )
     exact_container(
         django, "egress-proxy", images["django-egress"], args.revision,
-        networks=(f"{django}_proxy_uplink", f"{django}_egress"), command=command,
+        networks=(django, f"{django}_proxy_uplink", f"{django}_egress"), command=command,
     )
     verify_dev_target(sync, args.target, command=command)
     require(command("docker", "inspect", "--format", "{{.State.Running}}", PROXY) == "true",

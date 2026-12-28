@@ -155,13 +155,13 @@ def test_preflight_is_read_only_and_exact(tmp_path, monkeypatch):
     }
     services = {}
     for project, service, role, networks in (
-        (go, "go-api", "go", (f"{go}_control-db", f"{go}_api-access",
+        (go, "go-api", "go", (go, f"{go}_control-db", f"{go}_api-access",
                               helper.DASHBOARD_NETWORK)),
-        (django, "api", "django", (f"{django}_default", helper.DASHBOARD_NETWORK,
+        (django, "api", "django", (django, f"{django}_default", helper.DASHBOARD_NETWORK,
                                    "hookstride-staging-polling-db")),
-        (go, "config-sync", "go-sync", (f"{go}_control-db", f"{go}_source-uplink")),
-        (go, "egress-proxy", "go-egress", (f"{go}_proxy-uplink", f"{go}_delivery-egress")),
-        (django, "egress-proxy", "django-egress", (f"{django}_proxy_uplink",
+        (go, "config-sync", "go-sync", (go, f"{go}_control-db", f"{go}_source-uplink")),
+        (go, "egress-proxy", "go-egress", (go, f"{go}_proxy-uplink", f"{go}_delivery-egress")),
+        (django, "egress-proxy", "django-egress", (django, f"{django}_proxy_uplink",
                                                  f"{django}_egress")),
     ):
         services[ids[project, service]] = (value["images"][role], project, service, networks)
