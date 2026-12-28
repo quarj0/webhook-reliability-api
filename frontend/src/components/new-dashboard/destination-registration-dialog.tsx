@@ -66,7 +66,7 @@ export function DestinationRegistrationDialog({ children, pollingFields, capacit
           </div>
         ) : (
           <div role="status" className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 text-xs text-zinc-300 space-y-1.5">
-            <p className="font-medium text-zinc-100">Polling Streams aren’t available yet.</p>
+            <p className="font-medium text-zinc-100">Polling Streams are not included on this plan.</p>
             <p>Your workers will pull events over HTTPS. No public receiver URL needed.</p>
             <p>Hookstride will create a default consumer group and manage delivery settings.</p>
           </div>
