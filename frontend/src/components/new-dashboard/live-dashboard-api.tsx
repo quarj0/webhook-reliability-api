@@ -644,7 +644,7 @@ const noResources = Object.freeze({
 });
 const resourceSets = Object.freeze({
   alerts: ["destinations", "usage"],
-  overview: ["overview", "destinations", "recovery-settings"],
+  overview: ["overview", "destinations", "recovery-settings", "logs"],
   logs: ["logs", "replay-capabilities", "destinations", "usage"],
   dlq: ["logs", "replay-capabilities", "destinations", "recovery-settings", "usage"],
   sources: ["sources", "destinations", "usage"], // Native source setup needs active receiver choices.
