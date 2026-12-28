@@ -14,10 +14,6 @@ type Capability =
 export function useUsdCheckout(base: string): Capability {
   const [capability, setCapability] = useState<Capability>({ state: "checking" });
   useEffect(() => {
-    if (!base) {
-      setCapability({ state: "legacy" });
-      return;
-    }
     const controller = new AbortController();
     setCapability({ state: "checking" });
     const timeout = window.setTimeout(() => {
@@ -53,33 +49,28 @@ type Props = {
   flexCreditsRemain: boolean;
   blocked: boolean;
   checkoutReturnKey: string;
-  onReady?: (request: (plan: "flex" | "team") => void) => void;
 };
 
-export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain, blocked, checkoutReturnKey, onReady }: Props) {
-  const [bundles, setBundles] = useState(1);
+export function useSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain, blocked, checkoutReturnKey }: Props) {
+  const [amount, setAmount] = useState<string | null>(null);
   const [quote, setQuote] = useState<{ offer: UsdOffer; details: UsdQuote } | null>(null);
   const [busy, setBusy] = useState(false);
   const [unknown, setUnknown] = useState(false);
   const [notice, setNotice] = useState("");
   const lock = useRef(false);
   const flex = offers.filter(offer => offer.plan_code === "flex");
+  const credits = amount ?? String(flex[0]?.credits_per_purchase ?? "");
+  const selected = flex.find(pack => String(pack.credits_per_purchase) === credits);
+  const team = offers.find(offer => offer.plan_code === "team");
+  const disabled = blocked || busy || unknown;
+  const ineligible = (offer: UsdOffer) => activeTeam ? offer.plan_code === "flex" : offer.plan_code === "team" && flexCreditsRemain;
+  function select(value: string) {
+    if (lock.current || unknown) return;
+    setAmount(value);
+    setQuote(null);
+    setNotice("");
+  }
   const dollars = (offer: UsdOffer) => formatMoney("USD", offer.list_amount_minor / 100);
-  const requestQuoteRef = useRef<(offer: UsdOffer) => void>(() => {});
-  const offersRef = useRef(offers);
-  offersRef.current = offers;
-  const bundlesRef = useRef(bundles);
-  bundlesRef.current = bundles;
-  useEffect(() => {
-    onReady?.((plan) => {
-      const currentOffers = offersRef.current;
-      const offer = plan === "team"
-        ? currentOffers.find(item => item.plan_code === "team")
-        : currentOffers.find(item => item.plan_code === "flex" && item.flex_bundles === bundlesRef.current)
-          ?? currentOffers.find(item => item.plan_code === "flex");
-      if (offer) void requestQuoteRef.current(offer);
-    });
-  }, [onReady]);
 
   useEffect(() => {
     if (!quote) return;
@@ -91,7 +82,7 @@ export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
   }, [quote]);
 
   async function requestQuote(offer: UsdOffer) {
-    if (blocked || unknown || lock.current) return;
+    if (disabled || lock.current || ineligible(offer)) return;
     lock.current = true;
     setBusy(true);
     setQuote(null);
@@ -115,10 +106,8 @@ export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
     }
   }
 
-  requestQuoteRef.current = requestQuote;
-
   async function confirm() {
-    if (!quote || lock.current || blocked || unknown) return;
+    if (!quote || lock.current || disabled || ineligible(quote.offer)) return;
     if (Date.parse(quote.details.expires_at) <= Date.now()) {
       setQuote(null);
       setNotice("The quote expired. Request a new quote to continue.");
@@ -155,49 +144,39 @@ export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
     }
   }
 
-  return (
-    <div aria-label="USD test checkout" className="space-y-3">
-      {flex.length > 1 && <label className="block max-w-sm space-y-1.5 text-xs text-zinc-400">
-        <span>Credits to buy</span>
-        <select className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100"
-          value={bundles} disabled={busy || unknown} onChange={event => {
-            setBundles(Number(event.target.value));
-            setQuote(null);
-            setNotice("");
-          }}>
-          {flex.map(pack => <option key={pack.flex_bundles} value={pack.flex_bundles}>
-            {dollars(pack)} · {pack.credits_per_purchase.toLocaleString("en-GB")} credits
-          </option>)}
-        </select>
-      </label>}
-      {quote && <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3" aria-label="Review checkout quote">
-        <h3 className="text-sm font-semibold text-zinc-100">Review checkout quote</h3>
-        <p className="text-zinc-200">USD price: <strong>{dollars(quote.offer)}</strong></p>
-        <p className="text-zinc-200">Paystack charge: <strong>{formatMoney("GHS", quote.details.amount_minor / 100)}</strong></p>
+  return {
+    credits, selected, team, flex, select, disabled, dollars,
+    request: (offer: UsdOffer) => {
+      void requestQuote(offer);
+      document.getElementById("dashboard-checkout-quote")?.scrollIntoView({block:"nearest"});
+    },
+    review: <div id="dashboard-checkout-quote" className="space-y-3 text-xs text-zinc-300">
+      {busy && <p role="status">Checking with the billing service…</p>}
+      {quote && <section className="rounded-lg border border-zinc-800 bg-[#09090b] p-4 space-y-2" aria-label="Review checkout quote">
+        <h3 className="font-semibold text-zinc-100">Review checkout quote</h3>
+        <p>{quote.offer.plan_code === "team" ? "Team · 30 days" : "Flex · " + quote.offer.credits_per_purchase.toLocaleString() + " credits"}</p>
+        <p>USD price: <strong>{dollars(quote.offer)}</strong></p>
+        <p>Paystack charge: <strong>{formatMoney("GHS", quote.details.amount_minor / 100)}</strong></p>
         <p className="text-zinc-400">Paystack test mode. No real charge.</p>
         {quote.offer.plan_code === "team" && (
           <p className="text-zinc-400">This checkout does not enable automatic renewal.</p>
         )}
-        {flexCreditsRemain && quote.offer.plan_code === "team" && !activeTeam && (
-          <p className="text-zinc-400">Use remaining Flex credits first.</p>
-        )}
         <p className="text-zinc-400">
           Quote expires {new Date(quote.details.expires_at).toLocaleTimeString()}.
         </p>
-        <div className="grid gap-2">
-          <button type="button" className="w-full py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
-            disabled={busy || blocked || unknown || (quote.offer.plan_code === "team" && flexCreditsRemain && !activeTeam)}
+        <div className="mt-4 grid gap-3">
+          <button type="button" className="rounded-lg py-2 bg-indigo-600 text-white disabled:opacity-50" disabled={disabled || ineligible(quote.offer)}
             onClick={() => void confirm()}>Confirm and continue to Paystack</button>
-          <button type="button" className="w-full py-2 rounded-lg text-xs font-medium bg-zinc-900 border border-zinc-800 text-zinc-200 disabled:opacity-50"
-            disabled={busy} onClick={() => setQuote(null)}>Cancel</button>
+          <button type="button" className="rounded-lg py-2 border border-zinc-800" disabled={busy}
+            onClick={() => setQuote(null)}>Cancel</button>
         </div>
-        <p className="text-zinc-500">
+        <p className="text-zinc-400 mt-3">
           <a className="underline" href={FX_ATTRIBUTION} target="_blank" rel="noopener noreferrer">
             Rates by ExchangeRate-API
           </a>
         </p>
       </section>}
-      {notice && <p role="status" className="text-zinc-300">{notice}</p>}
-    </div>
-  );
+      {notice && <p role="status">{notice}</p>}
+    </div>,
+  };
 }

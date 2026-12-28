@@ -811,6 +811,30 @@ test('Production Billing navigates from Overview and reloads the exact verified 
     await expect(page.locator('aside')).toContainText('Billing BFF fixture');
     await expect(page.getByRole('button',{name:'Get Flex quote'})).toBeVisible();
     await expect(page.getByRole('button',{name:/confirm.*pay/i})).toHaveCount(0);
+    const builder=page.getByRole("region",{name:"Purchase Prepaid Credits of Choice"});
+    await expect(builder.getByRole("article")).toHaveCount(0);
+    await expect(builder.getByText("Display currency")).toHaveCount(0);
+    const input=builder.getByLabel("Custom Credit Amount");
+    await input.fill("5001");
+    await expect(builder.getByRole("button",{name:"Choose a valid pack"})).toBeDisabled();
+    await builder.getByRole("button",{name:"25,000",exact:true}).click();
+    await expect(input).toHaveValue("25000");
+    await page.route("**/billing/usd-quote",route=>{
+      if(route.request().method()!=="POST")return route.fallback();
+      const body=route.request().postDataJSON();
+      expect(body.flex_bundles).toBe(1);
+      const offer=liveUsdOffers().offers.find(o=>o.plan_code===body.plan_code);
+      return route.fulfill({json:{...offer,quote_id:projectId,amount_minor:3400,currency:"GHS",
+        rates_attribution_url:"https://www.exchangerate-api.com",expires_at:new Date(Date.now()+300000).toISOString()}});
+    });
+    await builder.getByRole("button",{name:/Purchase 25,000 Credits/}).click();
+    const review=page.getByRole("region",{name:"Review checkout quote"});
+    await expect(review).toContainText("Flex · 25,000 credits");
+    await review.getByRole("button",{name:"Cancel"}).click();
+    await plans.getByRole("button",{name:"Upgrade to Team"}).click();
+    await expect(review).toContainText("Team · 30 days");
+    await input.fill("5001");
+    await expect(review).toHaveCount(0);
     const before=finance.length;
     await page.reload();
     await expect(plans).toBeVisible();

@@ -4,14 +4,13 @@ import { DashboardDate, formatDashboardDate } from "./dashboard-date";
 import toast from "react-hot-toast";
 import { DashboardBillingPlans } from "@/components/new-dashboard/dashboard-billing-plans";
 import { StatusPill } from "@/components/new-dashboard/ui-primitives";
-import { UsdSandboxCheckout, useUsdCheckout } from "@/components/usd-sandbox-checkout";
+import { useSandboxCheckout, useUsdCheckout } from "@/components/usd-sandbox-checkout";
 import {
-  CurrencyControls,
   CurrencySettlementNote,
   DisplayCurrencyProvider,
   useDisplayCurrency,
 } from "@/components/display-currency";
-import { formatMoney, paymentHistoryDisplay } from "@/lib/display-currency";
+import { DISPLAY_CURRENCIES, validCurrencyChoice, formatMoney, paymentHistoryDisplay } from "@/lib/display-currency";
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { parseNotificationCredits } from "@/lib/notification-credits";
@@ -77,7 +76,16 @@ function BillingManagerContent({
   onRefresh,
   usdCheckout,
 }: BillingManagerProps) {
-  const { currency, rates } = useDisplayCurrency();
+  const { currency, rates, choose } = useDisplayCurrency();
+  const currencyPicker = (label: string) => <label className="inline-flex items-center gap-2 text-xs text-zinc-400">
+    {label}
+    <select className="bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-100"
+      value={currency} onChange={event => {
+        if (validCurrencyChoice(event.target.value)) choose(event.target.value);
+      }}>
+      {DISPLAY_CURRENCIES.map(code => <option key={code}>{code}</option>)}
+    </select>
+  </label>;
   const paymentHistory = initial.records.map((record) => ({
     record,
     display: paymentHistoryDisplay(record.amount_minor, record.currency, currency, rates),
@@ -95,7 +103,6 @@ function BillingManagerContent({
     ? advertisedMax : 1;
   const flexBundles = selectedBundles <= flexMax ? selectedBundles : 1;
   const paidCheckoutPending = useRef(false);
-  const [sandboxQuote, setSandboxQuote] = useState<((plan: "flex" | "team") => void) | null>(null);
   const [paidCheckoutUnknown, setPaidCheckoutUnknown] = useState(false);
   const notificationCredits = parseNotificationCredits(initial.notification_credits);
 
@@ -125,6 +132,11 @@ function BillingManagerContent({
   const nextWorkspacePlan = workspaceTeam?.next_plan === "flex" ? "Flex" : "Free";
   const workspaceRenewalPanel = workspaceTeam?.active || workspaceTeam?.renewal_configured;
   const renewalPending = subscription.renewal_pending === true;
+  const sandbox = useSandboxCheckout({
+    base, offers: usdCheckout.state === "sandbox" ? usdCheckout.offers : [],
+    activeTeam, flexCreditsRemain: planCode === "flex" && credits > 0,
+    blocked: busy || renewalPending || paidCheckoutUnknown, checkoutReturnKey,
+  });
   const renewalEnabled = subscription.auto_renew === true;
   const consentPending = subscription.renewal_consent_pending === true;
   const canOptIn = subscription.auto_renew_available === true && !renewalPending && !consentPending;
@@ -362,32 +374,21 @@ function BillingManagerContent({
         flexBundles={flexBundles}
         onSelectBundles={setSelectedBundles}
         checkoutMode={usdCheckout.state}
-        sandboxOffers={usdCheckout.state === "sandbox" ? usdCheckout.offers : undefined}
-        sandboxCheckout={usdCheckout.state === "sandbox" ? <UsdSandboxCheckout
-          key={projectId}
-          base={base}
-          offers={usdCheckout.offers}
-          activeTeam={activeTeam}
-          flexCreditsRemain={planCode === "flex" && credits > 0}
-          blocked={busy || renewalPending || paidCheckoutUnknown}
-          checkoutReturnKey={checkoutReturnKey}
-          onReady={setSandboxQuote}
-        /> : null}
+        sandbox={usdCheckout.state === "sandbox" ? sandbox : undefined}
         checkoutBlocked={!quoteVerified || quoteStale || renewalPending || paidCheckoutUnknown}
         activeTeam={activeTeam}
         busy={busy}
         needsFlexFirst={planCode === "flex" && credits > 0}
         onCheckout={plan => void checkout(plan)}
-        onSandboxQuote={sandboxQuote ?? undefined}
         teamAction={canOptIn && !renewalEnabled && initial.plans.team ? (
           <label className="flex items-start gap-2 text-xs text-zinc-400">
             <input type="checkbox" checked={optIn} disabled={busy} onChange={event => setOptIn(event.target.checked)} />
             <span>Automatically renew every 30 days (optional). {formatMoney(initial.plans.team.currency, initial.plans.team.amount_major)} per renewal with an eligible card. Cancel anytime in Billing.</span>
           </label>
         ) : null}
-        priceTools={<div className="billing-display-settings">
-          <CurrencyControls />
-          <CurrencySettlementNote className="billing-currency-note" />
+        priceTools={usdCheckout.state === "legacy" && <div className="flex flex-wrap items-center gap-3 text-zinc-400">
+          {currencyPicker("Display currency")}
+          <CurrencySettlementNote />
         </div>}
         providerNotice={<>
           {usdCheckout.state === "checking" && <p role="status">Checking checkout availability…</p>}
@@ -406,6 +407,7 @@ function BillingManagerContent({
         <div className="p-4 border-b border-zinc-800/90">
           <h2 id="history-heading" className="text-sm font-semibold text-zinc-100">Prepaid &amp; Subscription Payment History</h2>
           <p className="text-xs text-zinc-400 mt-0.5">Prepaid and fixed-period billing with zero postpaid overage fees.</p>
+          {usdCheckout.state === "sandbox" && paymentHistory.length > 0 && currencyPicker("History currency")}
           <p className="text-xs text-zinc-400">Payment attempts for {projectLabel || "this project"}.</p>
           {hasConvertedPayments && <p className="text-xs text-zinc-400">Converted amounts use current rates. Select GHS to see settlement amounts.</p>}
         </div>
