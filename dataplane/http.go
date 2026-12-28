@@ -202,6 +202,8 @@ func (a api) routes() http.Handler {
 	privateHistoryRoute("delivery-throughput/{$}", bounded(make(chan struct{}, 2), a.deliveryThroughput))
 	// Advanced analytics is private-only; Django gates paid workspace access.
 	registerPrivateHistoryV2(mux, "advanced-analytics/{$}", boundedFor(make(chan struct{}, 1), 18*time.Second, a.advancedAnalytics))
+	// Exact workspace usage observation; no public alias and no mutations.
+	registerPrivateHistoryV2(mux, "workspace-allowance/{$}", bounded(make(chan struct{}, 4), a.workspaceAllowance))
 	// Private dashboard invalidation only; never register a public API alias.
 	privateHistoryRoute("delivery-history-revision/{$}", bounded(make(chan struct{}, 8), a.deliveryHistoryRevision))
 	// Project dashboard authority only, not a public customer API capability.
