@@ -179,6 +179,22 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 		}
 		return receipt
 	}
+	if mode == "paid-atomic" {
+		prefix := `{"id":"paid-atomic-one","type":"fixture.fanout","n":`
+		body := prefix + strings.Repeat(" ", 65537-len(prefix)-2) + "1}"
+		send(source, body, false, 401)
+		send(foreign, body, true, 404)
+		first := parse(send(source, body, true, 200), 1, false)
+		if parse(send(source, body, true, 200), 1, true).ID != first.ID {
+			t.Fatal("atomic paid notification duplicate changed")
+		}
+		zero := `{"id":"paid-atomic-zero","type":"fixture.unmatched"}`
+		receipt := parse(send(source, zero, true, 200), 0, false)
+		if parse(send(source, zero, true, 200), 0, true).ID != receipt.ID {
+			t.Fatal("atomic paid zero-route notification duplicate changed")
+		}
+		return
+	}
 	if mode == "publisher-one" {
 		prefix := `{"id":"published-one","type":"fixture.fanout","n":`
 		body := prefix + strings.Repeat(" ", 65537-len(prefix)-2) + "1}"
