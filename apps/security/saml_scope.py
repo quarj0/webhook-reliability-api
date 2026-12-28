@@ -92,6 +92,7 @@ PROJECT_SCOPED_ROUTES = frozenset(
         "control-project-subscription",
         "control-project-usage",
         "control-project-allowance",
+        "control-workspace-downgrade",
         "control-workspace-team-renewal",
     }
 )
