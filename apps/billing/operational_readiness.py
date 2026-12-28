@@ -10,6 +10,7 @@ REQUIRED_COMPONENTS = frozenset({
     "replay_worker", "replay_publisher", "polling_runtime", "polling_publisher", "polling_control",
     "inbound_scope", "mtls_publisher", "mtls_inbound_publisher", "mtls_listener", "mtls_writer",
     "hold_worker", "hold_notice", "private_control_listener", "private_control_writer",
+    "private_control_wire",
 })
 
 

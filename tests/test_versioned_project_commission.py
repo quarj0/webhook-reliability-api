@@ -1057,6 +1057,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 "versioned_paid_polling_projection.sql","versioned_paid_mtls_projection.sql",
                 "versioned_paid_replay_projection.sql","versioned_private_control_source.sql",
                 "versioned_private_control_proof.sql",
+                "versioned_private_control_wire_readiness.sql",
             ):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
             cursor.execute(
@@ -1125,9 +1126,11 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 (private_listener,("versioned_private_control_role_state(text)",
                                    "versioned_private_control_read_verifier()",
                                    "versioned_private_control_capability(jsonb,text)",
-                                   "versioned_private_control_observe(jsonb,bytea,text,uuid)")),
+                                   "versioned_private_control_observe(jsonb,bytea,text,uuid)",
+                                   "versioned_private_control_wire_observe(uuid,uuid,text,text,bigint,bigint)")),
                 (private_writer,("versioned_private_control_role_state(text)",
-                                 "versioned_private_control_accept(bytea,text,jsonb,uuid)")),
+                                 "versioned_private_control_accept(bytea,text,jsonb,uuid)",
+                                 "versioned_private_control_wire_record(bytea)")),
                 (worker,("refresh_versioned_replay_worker()",
                          "reserve_scheduled_replay(uuid,uuid)",
                          "advance_lease_replay(uuid,uuid,integer)",
@@ -1704,6 +1707,9 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             self._exercise_private_http(project,workspace,tls(base_login),
                                         tls(private_listener),tls(private_writer))
             self._exercise_private_bridge(project)
+            self._exercise_private_replay(project,workspace,tls(base_login),
+                                          tls(private_listener),tls(private_writer))
+            self._exercise_private_wire(tls(base_login),tls(private_listener),tls(private_writer))
         finally:
             with connection.cursor() as cursor:
                 for login in roles:
@@ -1908,3 +1914,135 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             self.assertEqual(response.status_code,202)
             self.assertEqual(response.data["id"],str(accepted_id))
         self.assertEqual(len(calls),1)
+
+    def _exercise_private_wire(self, base_dsn, listener_dsn, writer_dsn):
+        import json
+
+        from apps.events.versioned_control_wire import confirm_wire_receipt, prepare_wire_challenge
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT hookstride_data.versioned_private_control_wire_current(%s,%s)",
+                (self.target,"b"*64),
+            )
+            self.assertEqual(cursor.fetchone(),(False,))
+        with (
+            self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                """INSERT INTO hookstride_data.versioned_private_control_wire_receipt
+                   VALUES(true,%s,%s,%s,%s,1,2,clock_timestamp(),
+                          clock_timestamp()+interval '90 seconds',clock_timestamp())""",
+                (uuid4(),self.target,"b"*64,"d"*64),
+            )
+        with override_settings(SECRET_KEY="synthetic-control-signing-root-"+"x"*64):
+            command,body,key_id,proof=prepare_wire_challenge()
+            result=subprocess.run(
+                [os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"],
+                 "-test.run","^TestVersionedPrivateControlActualHTTPS$","-test.v"],
+                timeout=14,check=False,capture_output=True,text=True,
+                env={
+                    "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                    "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_BODY":base64.b64encode(body).decode(),
+                    "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_KEYID":key_id,
+                    "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_SIGNATURE":proof,
+                    "HOOKSTRIDE_PRIVATE_CONTROL_BASE_DSN":base_dsn,
+                    "HOOKSTRIDE_PRIVATE_CONTROL_LISTENER_DSN":listener_dsn,
+                    "HOOKSTRIDE_PRIVATE_CONTROL_WRITER_DSN":writer_dsn,
+                },
+            )
+            self.assertEqual(result.returncode,0,result.stdout[-2500:])
+            rows=[line.split("WIRE_RECEIPT_JSON:",1)[1] for line in result.stdout.splitlines()
+                  if "WIRE_RECEIPT_JSON:" in line]
+            self.assertEqual(len(rows),1)
+            receipt=json.loads(rows[0])
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT hookstride_data.versioned_private_control_wire_current(%s,%s)",
+                    (self.target,"b"*64),
+                )
+                self.assertEqual(cursor.fetchone(),(False,))
+            self.assertFalse(confirm_wire_receipt(command,key_id,dict(receipt,challenge=str(uuid4()))))
+            self.assertTrue(confirm_wire_receipt(command,key_id,receipt))
+            self.assertFalse(confirm_wire_receipt(command,key_id,receipt))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT hookstride_data.versioned_private_control_wire_current(%s,%s)",
+                    (self.target,"b"*64),
+                )
+                self.assertEqual(cursor.fetchone(),(True,))
+                cursor.execute(
+                    "SELECT available FROM "
+                    "hookstride_data.versioned_billing_operational_status(%s,%s)"
+                    " WHERE component='private_control_wire'",
+                    (self.target,"b"*64),
+                )
+                self.assertEqual(cursor.fetchone(),(True,))
+
+    def _exercise_private_replay(self, project, workspace, base_dsn, listener_dsn, writer_dsn):
+        from rest_framework.request import Request
+        from rest_framework.test import APIRequestFactory
+
+        from apps.controlplane.models import ControlToken
+        from apps.events.versioned_control_command import prepare_command
+
+        token,raw=ControlToken.issue(
+            user=self.owner,name="Dashboard session",expires_at=timezone.now()+timedelta(hours=1),
+            mfa_verified=True,login_method="email_code",
+        )
+        request=Request(APIRequestFactory().post(
+            "/private-fixture/",HTTP_AUTHORIZATION="Bearer "+raw,
+        ))
+        request.user=self.owner
+        request.auth=token
+        # These are actual funded wire events. Their terminal receiver state
+        # is a disposable fixture; the subsequent replay is real HTTPS+SQL.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT e.id,(octet_length(e.payload::text)+65535)/65536
+                   FROM hookstride_data.events e
+                   JOIN hookstride_data.event_plan_meter_receipts r ON r.receipt_id=e.id
+                     AND r.project_id=e.project_id AND r.workspace_id=%s
+                   WHERE e.project_id=%s AND e.status='pending'
+                     AND e.event_type IN('fixture.private','webhook.test')
+                   ORDER BY e.event_type LIMIT 2""",
+                (workspace,project.pk),
+            )
+            rows=cursor.fetchall()
+            self.assertEqual(len(rows),2)
+            cursor.execute(
+                "UPDATE hookstride_data.events SET status='failed' "
+                "WHERE id IN(%s,%s) AND project_id=%s",
+                (rows[0][0],rows[1][0],project.pk),
+            )
+            self.assertEqual(cursor.rowcount,2)
+        with override_settings(SECRET_KEY="synthetic-control-signing-root-"+"x"*64):
+            for selection in (
+                {"action":"replay","source_event_id":rows[0][0]},
+                {"action":"bulk_replay","source_event_ids":[row[0] for row in rows]},
+            ):
+                body,key_id,proof=prepare_command(
+                    request,project.pk,request_id=uuid4(),**selection,
+                )
+                result=subprocess.run(
+                    [os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"],
+                     "-test.run","^TestVersionedPrivateControlActualHTTPS$","-test.v"],
+                    timeout=14,check=False,capture_output=True,text=True,
+                    env={
+                        "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                        "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_BODY":base64.b64encode(body).decode(),
+                        "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_KEYID":key_id,
+                        "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_SIGNATURE":proof,
+                        "HOOKSTRIDE_PRIVATE_CONTROL_BASE_DSN":base_dsn,
+                        "HOOKSTRIDE_PRIVATE_CONTROL_LISTENER_DSN":listener_dsn,
+                        "HOOKSTRIDE_PRIVATE_CONTROL_WRITER_DSN":writer_dsn,
+                    },
+                )
+                self.assertEqual(result.returncode,0,result.stdout[-2500:])
+                self.assertIn("--- PASS: TestVersionedPrivateControlActualHTTPS",result.stdout)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*),sum(units) FROM hookstride_data.event_plan_meter_receipts "
+                "WHERE workspace_id=%s",(workspace,),
+            )
+            self.assertEqual(cursor.fetchone(),(9,8+rows[0][1]*2+rows[1][1]))
