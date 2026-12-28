@@ -10,9 +10,9 @@ import type { useSandboxCheckout } from "../usd-sandbox-checkout";
 
 const labels = { free: "Free", flex: "Flex", team: "Team" } as const;
 const planHighlights = {
-  free: ["signed_delivery", "automatic_retries", "delivery_logs", "manual_replay"],
-  flex: ["customer_portal", "automatic_replay", "advanced_routing", "payload_transformations", "bulk_replay"],
-  team: ["customer_portal", "team_invitations", "automatic_replay", "slack_alerts", "advanced_analytics"],
+  free: ["signed_delivery", "automatic_retries", "delivery_logs", "manual_replay", "email_alerts", "local_forwarding"],
+  flex: ["customer_portal", "automatic_replay", "advanced_routing", "payload_transformations", "bulk_replay", "mtls", "slack_alerts", "portal_domain_addon"],
+  team: ["customer_portal", "custom_portal_domain", "custom_webhook_alerts", "advanced_recovery", "advanced_analytics", "scheduled_replay", "audit_export", "saml_sso", "priority_support"],
 } as const;
 const card = "min-w-0 p-5 rounded-xl bg-[#111113] border flex flex-col justify-between space-y-4";
 const button = "w-full py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
@@ -45,7 +45,7 @@ export function DashboardBillingPlans({
   sandbox, checkoutBlocked, activeTeam, busy, needsFlexFirst, teamAction,
   onCheckout, priceTools, providerNotice, terms,
 }: Props) {
-  const effectivePlan = allowance?.effective_plan ?? snapshot.subscription.plan_code;
+  const effectivePlan = snapshot.commercial_plan ?? allowance?.effective_plan ?? snapshot.subscription.plan_code;
   const freeCount = snapshot.free_monthly_event_quota
     ?? (allowance?.effective_plan === "free" ? allowance.event_quota : null);
   const flex = snapshot.plans.flex;
@@ -68,6 +68,10 @@ export function DashboardBillingPlans({
         const featureEntries = planHighlights[code]
           .filter(key => snapshot.plan_feature_catalog?.[code]?.[key] === true && features[key])
           .map(key => features[key]);
+        if (snapshot.plan_feature_catalog?.[code]?.polling_streams) {
+          featureEntries.push({free:"1 polling consumer group", flex:"3 polling consumer groups", team:"10 polling consumer groups"}[code]);
+          if (code !== "team") featureEntries.push(code === "free" ? "Limited AI support" : "Standard AI support");
+        }
         if (code === "free") {
           const limits = (snapshot.resource_limits as Record<string, Record<string, unknown>> | undefined)?.free;
           for (const [key, name] of [["active_projects", "project"], ["active_destinations", "destination"], ["active_api_keys", "API key"]]) {
@@ -147,7 +151,7 @@ export function DashboardBillingPlans({
         <div className="space-y-1.5">
           <span className="text-zinc-400 block">Quick Credit Packs</span>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-            {sandbox.flex.filter(pack => [1, 2, 4, 10].includes(pack.flex_bundles)).map(pack =>
+            {sandbox.flex.filter(pack => [1, 2, 4, 10, 40].includes(pack.flex_bundles)).map(pack =>
               <button key={pack.flex_bundles} type="button" disabled={sandbox.disabled}
                 aria-pressed={sandbox.selected === pack}
                 className={"py-2 px-1 rounded-lg font-mono text-[11px] border " + (sandbox.selected === pack
@@ -171,7 +175,7 @@ export function DashboardBillingPlans({
         </button>
       </form>}
       {sandbox && !activeTeam && !sandbox.selected && <p role="status" className="text-amber-300">
-        Choose a listed pack or enter an available credit amount in increments of {sandbox.flex[0].credits_per_purchase.toLocaleString()}.
+        Choose a listed pack or enter one of its exact credit amounts.
       </p>}
       {sandbox?.review}
       {buyFlex && <form className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-end" onSubmit={event => {

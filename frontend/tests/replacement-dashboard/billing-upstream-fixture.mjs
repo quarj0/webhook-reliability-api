@@ -16,6 +16,16 @@ export async function billingFixture(request, response) {
     response.end(JSON.stringify(value));
     return true;
   }
+  if (request.method === "POST" && request.url.startsWith(root+"billing/pricing-preview/")) {
+    let raw="";
+    for await (const chunk of request) raw+=chunk;
+    const body=JSON.parse(raw);
+    const selection={plan:"custom",event_units:1000000,workspace_projects:12,retention_days:90,delivery_capacity_per_second:50};
+    if (request.url.endsWith("/verify/") ? body.quote!=="fixture-quote" :
+        Object.entries(selection).some(([key,value])=>body[key]!==value)) return send(400,{});
+    return send(200,{...selection,amount_cents:10400,quote:"fixture-quote",currency:"USD",
+      payment_available:false,commercial_review_required:true});
+  }
   if (request.method === "GET") switch (request.url) {
     case "/control/v2/me/": return send(200, {user:{id:12, email:"fixture@example.invalid", first_name:"Fixture", last_name:"Owner"},
       memberships:[{account_id:account, account_name:"Billing BFF fixture", role:"owner"}]});
@@ -27,8 +37,9 @@ export async function billingFixture(request, response) {
     case root + "usage/": return send(200, {allowance:usage});
     case root + "billing/usd-quote/": return usdOnly ? send(200, {settlement_currency:"GHS",auto_renew:false,
       rates_attribution_url:"https://www.exchangerate-api.com",offers:[
-        {plan_code:"flex",flex_bundles:1,list_amount_minor:299,list_currency:"USD",credits_per_purchase:25000,monthly_event_quota:null},
-        {plan_code:"team",flex_bundles:1,list_amount_minor:1699,list_currency:"USD",credits_per_purchase:0,monthly_event_quota:250000},
+        {plan_code:"flex",flex_bundles:1,list_amount_minor:500,list_currency:"USD",credits_per_purchase:25000,monthly_event_quota:null},
+        ...[[4,1250],[10,2450],[40,6200]].map(([n,price])=>({plan_code:"flex",flex_bundles:n,list_amount_minor:price,list_currency:"USD",credits_per_purchase:n*25000,monthly_event_quota:null})),
+        {plan_code:"team",flex_bundles:1,list_amount_minor:3500,list_currency:"USD",credits_per_purchase:0,monthly_event_quota:250000},
       ]}) : send(404, {});
     case root + "billing/": return send(200, {
       plan_quote_verification:true, flex_max_bundles_per_checkout:4, free_monthly_event_quota:50000, workspace_allowance:usage,

@@ -338,7 +338,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
   }
 
   return (
-    <PlanUpgradeProvider live={live} testing={isSandboxEnv && !testing} plan={currentPlanId}
+    <PlanUpgradeProvider live={live} testing={isSandboxEnv && !testing} plan={live && activeProject?.planFeatures?.plan === "custom" ? "custom" : currentPlanId}
       features={liveInventory.status === "ready" ? liveInventory.projects.find(p => p.id === activeProjectId)?.planFeatures : null}
       role={liveInventory.status === "ready" ? liveInventory.projects.find(p => p.id === activeProjectId)?.role : undefined}
       onBilling={() => setActiveNav("billing")}>

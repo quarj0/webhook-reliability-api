@@ -771,8 +771,8 @@ test('Production project creation remains disabled without an authorized workspa
 
 function liveUsdOffers() {
   return {settlement_currency:'GHS',auto_renew:false,rates_attribution_url:'https://www.exchangerate-api.com',offers:[
-    {plan_code:'flex',flex_bundles:1,list_amount_minor:299,list_currency:'USD',credits_per_purchase:25000,monthly_event_quota:null},
-    {plan_code:'team',flex_bundles:1,list_amount_minor:1699,list_currency:'USD',credits_per_purchase:0,monthly_event_quota:250000},
+    {plan_code:'flex',flex_bundles:1,list_amount_minor:500,list_currency:'USD',credits_per_purchase:25000,monthly_event_quota:null},
+    {plan_code:'team',flex_bundles:1,list_amount_minor:3500,list_currency:'USD',credits_per_purchase:0,monthly_event_quota:250000},
   ]};
 }
 function liveBillingFixture() {
@@ -783,7 +783,7 @@ function liveBillingFixture() {
       team:{amount_major:169.9,currency:'GHS',description:'Verified Team fixture',billing_kind:'prepaid',credits_per_purchase:0,monthly_event_quota:250000}},records:[]};
 }
 
-test('Production Billing navigates from Overview and reloads the exact verified legacy USD offers through the signed BFF', async ({browser})=>{
+test('Production Billing navigates from Overview and reloads the exact verified USD packs through the signed BFF', async ({browser})=>{
   const site='https://127.0.0.1:3215';
   const projectId='11111111-1111-1111-1111-111111111111';
   const context=await browser.newContext({ignoreHTTPSErrors:true});
@@ -803,8 +803,8 @@ test('Production Billing navigates from Overview and reloads the exact verified 
     await expect(page.locator('aside')).toContainText('Billing BFF fixture');
     await navigate(page,'Billing & Quota');
     const plans=page.getByRole('region',{name:'Billing plans'});
-    await expect(plans.getByRole('article').filter({hasText:'Flex'})).toContainText(/USD\s*2\.99/);
-    await expect(plans.getByRole('article').filter({hasText:'Team'})).toContainText(/USD\s*16\.99/);
+    await expect(plans.getByRole('article').filter({hasText:'Flex'})).toContainText(/USD\s*5\.00/);
+    await expect(plans.getByRole('article').filter({hasText:'Team'})).toContainText(/USD\s*35\.00/);
     await expect(plans).toContainText('25,000 event credits');
     await expect(plans).toContainText('250,000 events / period');
     const history=page.getByRole('region',{name:'Payment history table'});
@@ -819,6 +819,8 @@ test('Production Billing navigates from Overview and reloads the exact verified 
     await expect(builder.getByRole("article")).toHaveCount(0);
     await expect(builder.getByText("Display currency")).toHaveCount(0);
     const input=builder.getByLabel("Custom Credit Amount");
+    await builder.getByRole("button",{name:"1,000,000",exact:true}).click();
+    await expect(builder).toContainText(/USD\s*62\.00/);
     await input.fill("5001");
     await expect(builder.getByRole("button",{name:"Choose a valid pack"})).toBeDisabled();
     await builder.getByRole("button",{name:"25,000",exact:true}).click();
@@ -842,7 +844,7 @@ test('Production Billing navigates from Overview and reloads the exact verified 
     const before=finance.length;
     await page.reload();
     await expect(plans).toBeVisible();
-    await expect(plans.getByRole('article').filter({hasText:'Flex'})).toContainText(/USD\s*2\.99/);
+    await expect(plans.getByRole('article').filter({hasText:'Flex'})).toContainText(/USD\s*5\.00/);
     await expect.poll(()=>finance.length).toBeGreaterThan(before);
     // A foreign return cannot select or query any project, even with a valid-shaped receipt.
     const foreign='44444444-4444-4444-8444-444444444444';
@@ -1365,4 +1367,32 @@ test('Production customer portal scopes subscriptions and revokes access',async(
   await page.getByRole('button',{name:'Revoke link'}).click();
   await expect(open).toHaveCount(0);
   expect(writes[1]).toMatchObject({action:'revoke',destination:project});
+});
+
+test('Production Billing verifies Custom pricing before submitting a scoped review', async ({browser})=>{
+  const site='https://127.0.0.1:3215';
+  const context=await browser.newContext({ignoreHTTPSErrors:true});
+  try {
+    await context.addCookies([{name:'hookstride_web_session',value:signedFixtureCookie('whrctl_billing_usd_owner_fixture_only'),url:site,httpOnly:true}]);
+    const page=await context.newPage();
+    let reviews=0;
+    await page.route('**/api/support/tickets',route=>{
+      const body=route.request().postDataJSON();
+      expect(body.project_id).toBe('11111111-1111-1111-1111-111111111111');
+      expect(body.category).toBe('billing');
+      expect(body.description).toContain('Projects: 12');
+      reviews++;
+      return route.fulfill({json:{reference:'review-123'}});
+    });
+    await page.goto(site+'/dashboard?mode=production&section=billing');
+    const custom=page.getByRole('region',{name:'Custom plan'});
+    await custom.getByText('Configure Custom').click();
+    await custom.getByLabel('Projects').fill('12');
+    await custom.getByText('Calculate estimate').click();
+    await expect(custom).toContainText(/USD\s*104.00/);
+    expect(reviews).toBe(0);
+    await custom.getByText('Request Custom quote').click();
+    await expect(custom).toContainText('review-123');
+    expect(reviews).toBe(1);
+  } finally {await context.close();}
 });

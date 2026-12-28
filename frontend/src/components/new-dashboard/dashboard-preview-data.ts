@@ -421,7 +421,7 @@ export const PLAN_TIERS = [
   {
     id: 'flex',
     name: 'Flex',
-    price: 'From $2.99',
+    price: 'From $5',
     period: 'prepaid credits of choice',
     allowanceLabel: '25,000+ non-expiring credits',
     quotaLimit: 25000,
@@ -429,7 +429,7 @@ export const PLAN_TIERS = [
     projectLimit: 3,
     destinationLimit: 10,
     features: [
-      'Choose any credit amount (25k – 1M+)',
+      'Choose a pack from 25k to 1M credits',
       'Non-expiring prepaid credit balance',
       'Zero postpaid overage fees',
       '3 projects & up to 10 destinations',
@@ -438,7 +438,7 @@ export const PLAN_TIERS = [
   {
     id: 'team',
     name: 'Team',
-    price: '$16.99',
+    price: '$35',
     period: '/ 30 days',
     allowanceLabel: '250,000 events / 30 days',
     quotaLimit: 250000,

@@ -114,6 +114,7 @@ const MATRIX_GROUPS = [
     title: "Team & above",
     rows: [
       ["One custom portal domain included", "Team+"],
+      ["Priority support and audit exports", "Team+"],
       ["SAML SSO with verified organization-domain discovery", "Team+"],
       ["Advanced delivery analytics & recovery", "Team+"],
       ["Scheduled & recovery Auto-Replay (up to 10 / event)", "Team+"],
@@ -124,7 +125,6 @@ const MATRIX_GROUPS = [
   {
     title: "Custom",
     rows: [
-      ["Priority support", "Custom"],
       ["Configurable shared delivery capacity, up to 200/s", "Custom"],
       [
         "Configurable credits, projects (up to 50), retention (up to 360d) & limits",

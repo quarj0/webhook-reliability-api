@@ -35,6 +35,7 @@ export type WorkspaceTeamChange = {
   next_plan: "free" | "flex";
 };
 export type BillingResponse = {
+  commercial_plan?: "free" | "flex" | "team" | "custom";
   free_monthly_event_quota?: number | null;
   staging_catalog_preview?: unknown;
   workspace_team_change?: WorkspaceTeamChange;

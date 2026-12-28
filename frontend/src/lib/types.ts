@@ -17,7 +17,7 @@ export type Subscription = {
 
 export type WorkspacePlanFeatures = {
   version: number;
-  plan: "free" | "flex" | "team";
+  plan: "free" | "flex" | "team" | "custom";
   included: Record<string, boolean>;
   available?: Record<string, boolean>;
 };

@@ -87,10 +87,10 @@ const gates = {
     description: "Invite team members with workspace-scoped roles.",
   },
   priority_support: {
-    plans: ["custom"],
+    plans: ["team", "custom"],
     title: "Priority support",
     description:
-      "Custom plans include priority support and configurable commercial limits.",
+      "Team and Custom include priority support.",
   },
   project_capacity: {
     plans: ["flex", "team", "custom"],
@@ -171,7 +171,7 @@ function catalog(
   included.mtls = value.plan !== "free";
   included.white_label_portal = value.plan !== "free";
   included.saml_sso = value.plan === "team" || value.plan === "custom";
-  included.priority_support = value.plan === "custom";
+  included.priority_support = value.plan === "team" || value.plan === "custom";
   return { plan: value.plan, included };
 }
 

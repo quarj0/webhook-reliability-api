@@ -7,7 +7,7 @@ import {liveRequest} from "./live-dashboard-api";
 
 type Brand={name:string;accent:string;logo:string;hostname:string;proof?:string;verified:boolean};
 type Destination={id:string;name:string;expires:string|null;routes:{id:string;event:string;enabled:boolean;source:string}[]};
-type Settings={brand:Brand;plan:string;destinations:Destination[]};
+type Settings={domain_access?:boolean;brand:Brand;plan:string;destinations:Destination[]};
 type Link={token:string;expires:string;hostname?:string};
 const card="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4 text-xs";
 const field="block mt-1 w-full min-w-0 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100";
@@ -25,6 +25,7 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
   const [notice,say]=useState("");
   const [busy,setBusy]=useState(false);
   const [link,setLink]=useState<Link>();
+  const [requested,setRequested]=useState(false);
   const [version,reload]=useState(0);
   useEffect(()=>{
     if(!project)return;
@@ -55,10 +56,10 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
   );
   if(!settings||!draft)return <div className={card}>{notice?<p>{notice} <button className="underline" onClick={()=>{say("");reload(v=>v+1);}}>Retry</button></p>:<div className="h-12 bg-zinc-800 rounded motion-safe:animate-pulse" aria-label="Loading portal"/>}</div>;
   if(!["team","flex","custom"].includes(settings.plan))return <p role="alert">Portal access could not be verified.</p>;
-  const domain=["team","custom"].includes(settings.plan);
+  const domain=settings.domain_access===true || ["team","custom"].includes(settings.plan);
   const destination=settings.destinations.find(d=>d.id===selected);
   const brand=settings.brand;
-  const active=destination?.expires&&Date.parse(destination.expires)>Date.now();
+  const active=Boolean(expiry);
   const origin=typeof location==="undefined"?"":location.origin;
   async function run(action:"save"|"verify"|"issue"|"revoke"){
     if(!draft||busy)return;
@@ -105,6 +106,22 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
           <span className="break-all font-semibold">{draft.name}</span>
           {draft.logo&&<button className="text-indigo-300" onClick={()=>setDraft({...draft,logo:""})}>Remove logo</button>}
         </div>
+        {!domain && settings.plan==="flex" && <div className="text-zinc-400">
+          Custom domain · USD 5/year
+          <button className={secondary+" ml-3"} disabled={busy||requested} onClick={async()=>{
+            setBusy(true);
+            try {
+              const result=await liveRequest("/api/support/tickets",{method:"POST",body:JSON.stringify({
+                category:"billing",project_id:project,subject:"Flex portal domain invoice",
+                description:"Please send an invoice for the annual USD 5 custom portal domain add-on.",
+              })});
+              if(!result.reference)throw new Error();
+              setRequested(true);
+              say("Invoice requested · "+result.reference);
+            }catch{say("Invoice request unconfirmed. Check Support before trying again.");}
+            finally{setBusy(false);}
+          }}>{requested?"Invoice requested":"Request invoice"}</button>
+        </div>}
         {domain&&<label className="block max-w-lg">Custom Domain · One per workspace<input className={field} value={draft.hostname} placeholder="webhooks.example.com" onChange={e=>setDraft({...draft,hostname:e.target.value})}/></label>}
         <button className={primary} disabled={!draft.name.trim()} onClick={()=>run("save")}>Save branding</button>
         {domain&&brand.hostname&&brand.hostname===draft.hostname&&<div className="space-y-2 break-all text-zinc-400">

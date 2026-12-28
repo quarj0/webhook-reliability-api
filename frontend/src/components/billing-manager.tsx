@@ -3,6 +3,7 @@ import { DashboardDate, formatDashboardDate } from "./dashboard-date";
 
 import toast from "react-hot-toast";
 import { DashboardBillingPlans } from "@/components/new-dashboard/dashboard-billing-plans";
+import { CustomPlan } from "./new-dashboard/custom-plan";
 import { StatusPill } from "@/components/new-dashboard/ui-primitives";
 import { useSandboxCheckout, useUsdCheckout } from "@/components/usd-sandbox-checkout";
 import {
@@ -27,11 +28,19 @@ const featureLabels = {
   manual_replay: "Manual replay",
   delivery_logs: "Delivery logs",
   email_alerts: "Email alerts",
+  local_forwarding: "Local forwarding",
+  portal_domain_addon: "Optional portal domain · USD 5/year",
+  custom_portal_domain: "One custom portal domain",
   team_invitations: "Team invitations and roles",
   automatic_replay: "Automatic replay",
   automatic_renewal: "Optional automatic renewal",
   advanced_routing: "Advanced routing",
   customer_portal: "White-label customer portal",
+  mtls: "Mutual TLS",
+  scheduled_replay: "Scheduled replay",
+  audit_export: "Audit log exports",
+  saml_sso: "SAML single sign-on",
+  priority_support: "Priority support",
   payload_transformations: "Payload transformations",
   slack_alerts: "Slack alerts",
   paid_notification_credits: "Notification credit purchases",
@@ -404,6 +413,7 @@ function BillingManagerContent({
           {" "}and <Link href="/terms" className="underline">Terms of Service</Link>.
         </p>}
       />
+      <CustomPlan project={projectId} plan={initial.commercial_plan} />
       <section className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden min-w-0" aria-labelledby="history-heading">
         <div className="p-4 border-b border-zinc-800/90">
           <h2 id="history-heading" className="text-sm font-semibold text-zinc-100">Prepaid &amp; Subscription Payment History</h2>

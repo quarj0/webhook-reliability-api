@@ -39,6 +39,7 @@ const TIERS = [
     features: [
       "Inbound & outbound webhooks, signing, retries & manual DLQ replay",
       "Delivery Inspector, searchable logs & email failure alerts",
+      "Local forwarding, 1 polling group and limited AI support",
       "Credit exhaustion protection for up to 24 hours",
     ],
   },
@@ -64,7 +65,8 @@ const TIERS = [
       "Everything in Free, plus white-label portal (name, logo & accent)",
       "Inbound & outbound mTLS + team roles",
       "Bulk replay & Auto-Replay on recovery (up to 3 / event)",
-      "Slack, Discord & Teams alerts",
+      "Advanced routing, payload transformations and 3 polling groups",
+      "Slack, Discord & Teams alerts and standard AI support",
     ],
   },
   {
@@ -87,6 +89,7 @@ const TIERS = [
     ],
     features: [
       "Everything in Flex, plus one customer-owned portal subdomain included",
+      "10 polling groups, priority support and audit log exports",
       "SAML SSO with verified organization domains",
       "Advanced analytics & scheduled Auto-Replay (up to 10 / event)",
       "Custom signed webhook & PagerDuty alerts",
@@ -101,7 +104,7 @@ const TIERS = [
     allowance: "1,000,000 credits / month",
     carryover: "No rollover of included period credits.",
     cta: "Request Custom quote",
-    href: "/support?topic=billing#send-message",
+    href: "/dashboard?mode=production&section=billing",
     highlighted: false,
     limits: [
       "10–50 projects (contract)",
