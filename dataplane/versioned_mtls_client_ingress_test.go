@@ -141,14 +141,14 @@ func TestActualVersionedInboundMTLS(t *testing.T) {
 	if json.Unmarshal([]byte(os.Getenv("HOOKSTRIDE_VERSIONED_MTLS_READINESS_SCOPE")),&command)!=nil {t.Fatal("typed source readiness missing")}
 	command.IssuedAt=time.Now().Unix();command.ExpiresAt=command.IssuedAt+15
 	command.RequestID="10000000-0000-4000-8000-000000000001"
-	verify,signer,_:=ed25519.GenerateKey(rand.Reader)
+	verify,commandSigner,_:=ed25519.GenerateKey(rand.Reader)
 	edgePublic,edgeSigner,_:=ed25519.GenerateKey(rand.Reader)
 	observe:=versionedMTLSReadinessHandler(hex.EncodeToString(edgePublic),verify,edgeSigner,versionedMTLSReadinessStore{reader,writer}.resolve)
 	checkReadiness:=func(cmd mtlsReadinessCommandV2,want bool){
 	 body,_:=json.Marshal(cmd)
 	 request:=httptest.NewRequest(http.MethodPost,"http://"+mtlsReadinessHost+mtlsReadinessPathV2,bytes.NewReader(body))
 	 request.Header.Set("Content-Type","application/json")
-	 request.Header.Set("X-Hookstride-MTLS-Readiness-Signature",base64.RawURLEncoding.EncodeToString(ed25519.Sign(signer,append([]byte(mtlsReadinessDomainV2),body...))))
+	 request.Header.Set("X-Hookstride-MTLS-Readiness-Signature",base64.RawURLEncoding.EncodeToString(ed25519.Sign(commandSigner,append([]byte(mtlsReadinessDomainV2),body...))))
 	 result:=httptest.NewRecorder();observe.ServeHTTP(result,request)
 	 var receipt mtlsReadinessReceipt
 	 signature,_:=base64.RawURLEncoding.DecodeString(result.Header().Get("X-Hookstride-MTLS-Readiness-Receipt-Signature"))

@@ -16,7 +16,10 @@ from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 
 from apps.billing.models import (
-    CustomWorkspacePeriod, EventPlanFreePeriod, EventPlanPurchase, WorkspaceGoAllocation,
+    CustomWorkspacePeriod,
+    EventPlanFreePeriod,
+    EventPlanPurchase,
+    WorkspaceGoAllocation,
 )
 from apps.destinations.inbound_mtls_issuer import _b64, issuer_authorizer
 from apps.destinations.models import InboundMTLSCredential
