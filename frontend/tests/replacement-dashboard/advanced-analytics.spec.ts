@@ -94,7 +94,25 @@ for (const colorScheme of ['dark','light'] as const) for (const viewport of [{wi
     await expect(page.getByRole('table',{name:'Current latency distribution'})).toContainText('320 ms');
     await expect(page.getByRole('table',{name:'Current HTTP status codes'})).toContainText('429');
     await expect(page.getByRole('table',{name:'Current failure breakdown'})).toContainText('HTTP server errors');
-    await expect(page.getByRole('table',{name:'Retry trend by UTC interval'})).toContainText('2');
+    const retryTable = page.getByRole('table',{name:'Retry trend by UTC interval'});
+    await expect(retryTable).toContainText('2');
+    const legend = page.getByRole('group',{name:'Retry trend legend'});
+    await expect(legend).toBeVisible();
+    await expect(legend).toContainText('Exact counts are in the table.');
+    await expect(legend).not.toContainText(/Indigo|Amber/i);
+    const bars = retryTable.getByRole('row').nth(1).locator('td').last().locator('[aria-hidden="true"] > div > div');
+    await expect(bars).toHaveCount(2);
+    const swatchColors: string[] = [];
+    for (const [index, label] of ['First-attempt completions','Retry completions'].entries()) {
+      const swatch = legend.getByText(label,{exact:true}).locator('..').locator('[aria-hidden="true"]');
+      await expect(swatch).toBeVisible();
+      const fill = await swatch.evaluate(node => getComputedStyle(node).backgroundColor);
+      const barFill = await bars.nth(index).evaluate(node => getComputedStyle(node).backgroundColor);
+      expect(fill).toBe(barFill);
+      expect(fill).not.toBe('rgba(0, 0, 0, 0)');
+      swatchColors.push(fill);
+    }
+    expect(swatchColors[0]).not.toBe(swatchColors[1]);
     await expect(page.getByRole('table',{name:'Destination performance'})).toContainText(analyticsDestination);
     await page.getByRole('button',{name:`Inspect destination ${analyticsDestination}`}).click();
     await expect(page.getByRole('table',{name:'Destination latency distribution'})).toBeVisible();
