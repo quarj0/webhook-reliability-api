@@ -236,8 +236,9 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
         self.assertFalse(custom_ready(None, None, None))
         self.assertFalse(event_ready(None, None, None))
         self.assertFalse(free_period_runtime_ready(None, None, dormant_schema_digest()))
+        self._exercise_actual_full_runtime_and_synthetic_flex_checkout()
 
-    def test_actual_full_runtime_and_synthetic_flex_checkout(self):
+    def _exercise_actual_full_runtime_and_synthetic_flex_checkout(self):
         from datetime import timedelta
         from decimal import Decimal
         from unittest.mock import patch
@@ -271,9 +272,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
         from tests.test_billing_payment_intents import client_for, create_fixture, initialize
         from tests.versioned_billing_qa_fixture import FullBillingQA
 
-        with transaction.atomic(durable=True),connection.cursor() as cursor:
-            for path in SQL_ORDER:
-                cursor.execute(atomic_sql(path))
+        # Reuse the exact committed schema from the preceding installation assertion.
         manifest=dormant_schema_digest()
         with override_settings(
             SECRET_KEY="synthetic-full-qa-signing-root-"+"x"*64,

@@ -340,10 +340,7 @@ jobs:
           import sys
           from xml.etree import ElementTree
           rows=ElementTree.parse(sys.argv[1]).findall(".//testcase")
-          assert len(rows)==2 and {row.attrib["name"] for row in rows}=={
-              "test_actual_complete_dormant_schema_single_transaction",
-              "test_actual_full_runtime_and_synthetic_flex_checkout",
-          }
+          assert len(rows)==1 and rows[0].attrib["name"]=="test_actual_complete_dormant_schema_single_transaction"
           assert not any(row.findall(tag) for row in rows for tag in ("skipped","failure","error"))
           print("Actual complete dormant same-database installation passed")
           PY
