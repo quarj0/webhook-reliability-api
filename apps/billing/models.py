@@ -134,6 +134,9 @@ class CreditHoldNotificationHealth(models.Model):
 
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     ready_at = models.DateTimeField()
+    provider_observed_at = models.DateTimeField(null=True)
+    provider_outage = models.BooleanField(default=False)
+    provider_identity = models.CharField(max_length=64, blank=True)
 
 
 class CreditHoldExpiryNotice(models.Model):
@@ -146,6 +149,7 @@ class CreditHoldExpiryNotice(models.Model):
     expired_units = models.PositiveBigIntegerField()
     expired_routed_items = models.PositiveBigIntegerField()
     attempts = models.PositiveSmallIntegerField(default=0)
+    first_attempt_at = models.DateTimeField(null=True)
     next_attempt_at = models.DateTimeField(default=timezone.now)
     claim_token = models.UUIDField(null=True)
     sent_at = models.DateTimeField(null=True)
