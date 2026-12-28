@@ -152,8 +152,9 @@ export function ProductionAlerts({project,owner,endpoints}:Props) {
         </div>)}
       </div>
     </section>}
-    <details className="bg-[#111113] rounded-xl border border-zinc-800 p-5 text-xs space-y-3">
-      <summary className="font-semibold cursor-pointer text-sm">Notification activity and limits</summary>
+    <section className="bg-[#111113] rounded-xl border border-zinc-800 overflow-hidden text-xs">
+      <h2 className="p-4 text-sm font-semibold border-b border-zinc-800">Notification activity and limits</h2>
+      <div className="p-4 space-y-3">
       {activity?.totals&&<>
         <p className="text-zinc-400">Last 24 hours · Delivery notifications only. Test emails are excluded.</p>
         <dl className="grid grid-cols-2 sm:grid-cols-5 gap-2">{Object.entries(activity.totals).map(([key,n])=>
@@ -165,6 +166,7 @@ export function ProductionAlerts({project,owner,endpoints}:Props) {
       </select></label>}
       {(failure?.paid_alerts_enabled||failure?.notification_credits?.paid_admission_available)&&<button disabled={settingsWrite!==null} className="block text-indigo-300" onClick={()=>void update({paid_alerts_enabled:!failure?.paid_alerts_enabled})}>{failure?.paid_alerts_enabled?"Pause":"Enable"} paid notification overflow</button>}
       <button className="block text-indigo-300" onClick={live.refresh}>Refresh activity</button>
-    </details>
+      </div>
+    </section>
   </div>;
 }
