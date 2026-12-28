@@ -1446,6 +1446,7 @@ test("Team Free card uses explicit scoped nonrenewal and never changes paid acce
     await expect(free).not.toContainText("27 Jan 2027");
     await expect(free).not.toContainText("1 Feb 2027");
     await expect(free).not.toContainText("Free event capacity may not restore");
+    await expect(free).not.toContainText("Future Team renewals are off");
     await expect(renewal.getByText(/Team access is paid through/)).toHaveCount(1);
     await expect(renewal.getByText(/Free event capacity may not restore until/)).toHaveCount(1);
     await expect(renewal).toContainText("27 Jan 2027");
@@ -1466,6 +1467,8 @@ test("Team Free card uses explicit scoped nonrenewal and never changes paid acce
     await button.click();
     await expect(free.getByRole("button",{name:"Downgrade scheduled"})).toBeDisabled();
     await expect(free).not.toContainText("Team access remains paid");
+    await expect(free).not.toContainText("Future Team renewals are off");
+    await expect(free).not.toContainText("1 Feb 2027");
     await expect(free).not.toContainText("27 Jan 2027");
     await expect(renewal).toContainText("Future Team renewals are off");
     await expect(renewal.getByText(/Team access is paid through/)).toHaveCount(1);
@@ -1563,3 +1566,32 @@ for(const [scenario,message] of [
     expect(mutations).toEqual([]);
   }finally{await context.close();}
 });
+
+
+for (const [scenario, plan] of [
+  ["nonrenewing", "Team"],
+  ["active_flex", "Flex"],
+  ["free_lower", "Free"],
+] as const) test("Free offering remains catalog-specific while current plan is "+plan, async({browser})=>{
+  const {context,page,free,mutations}=await teamBillingBrowser(browser,scenario);
+  try {
+    await expect(free).toContainText("50,000 events / month");
+    await expect(free).not.toContainText("Allowance not reported");
+    await expect(free).not.toContainText("1,234 events / month");
+    const current=page.getByTestId("billing-plan-grid").locator("article").filter({
+      has:page.getByRole("heading",{name:plan,exact:true}),
+    });
+    await expect(current).toContainText("Current Plan");
+    expect(mutations).toEqual([]);
+  } finally {await context.close();}
+});
+
+for (const scenario of ["missing_free","invalid_free"] as const)
+  test("Free offering refuses missing or invalid authoritative catalog: "+scenario,async({browser})=>{
+    const {context,free,mutations}=await teamBillingBrowser(browser,scenario);
+    try {
+      await expect(free).toContainText("Allowance not reported");
+      await expect(free).not.toContainText("1,234 events / month");
+      expect(mutations).toEqual([]);
+    } finally {await context.close();}
+  });

@@ -47,8 +47,8 @@ export function DashboardBillingPlans({
   onCheckout, priceTools, providerNotice, terms,
 }: Props) {
   const effectivePlan = snapshot.commercial_plan ?? allowance?.effective_plan ?? snapshot.subscription.plan_code;
-  const freeCount = snapshot.free_monthly_event_quota
-    ?? (allowance?.effective_plan === "free" ? allowance.event_quota : null);
+  const freeCount = validUnits(snapshot.free_monthly_event_quota) && snapshot.free_monthly_event_quota > 0
+    ? snapshot.free_monthly_event_quota : null;
   const flex = snapshot.plans.flex;
   const flexUnit = flex?.credits_per_purchase;
   const flexCount = validUnits(flexUnit) && flexUnit > 0 ? flexUnit * flexBundles : null;
