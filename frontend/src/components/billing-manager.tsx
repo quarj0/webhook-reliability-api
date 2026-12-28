@@ -2,7 +2,6 @@
 import { DashboardDate, formatDashboardDate } from "./dashboard-date";
 
 import toast from "react-hot-toast";
-import { Info } from "lucide-react";
 import { DashboardBillingPlans } from "@/components/new-dashboard/dashboard-billing-plans";
 import { StatusPill } from "@/components/new-dashboard/ui-primitives";
 import { UsdSandboxCheckout, useUsdCheckout } from "@/components/usd-sandbox-checkout";
@@ -14,7 +13,7 @@ import {
 } from "@/components/display-currency";
 import { formatMoney, paymentHistoryDisplay } from "@/lib/display-currency";
 
-import { useEffect, useId, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { parseNotificationCredits } from "@/lib/notification-credits";
 import Link from "next/link";
 import type { Usage } from "@/lib/types";
@@ -22,55 +21,6 @@ import type { BillingResponse } from "@/lib/console-entities";
 import { paystackDestination } from "@/lib/usd-checkout";
 import { formatAllowanceCountdown, nextUtcMonth } from "@/lib/workspace-allowance";
 import { isUnresolvedPayment, paymentStatusLabel, paymentReturnMessage, isFinalVerification, verifyReturnedPayment } from "@/lib/payment-status";
-
-const resourceLabels: Record<string, string> = {
-  active_projects: "Active projects",
-  active_api_keys: "Active API keys",
-  active_destinations: "Active destinations",
-  active_sources: "Inbound source connections",
-  active_routes: "Active routes",
-  reference_bindings: "Stored reference bindings",
-  registration_keys: "Active registration keys",
-};
-
-const featureLabels = {
-  signed_delivery: "Signed webhook delivery",
-  automatic_retries: "Automatic retries",
-  manual_replay: "Manual replay",
-  delivery_logs: "Delivery logs",
-  email_alerts: "Email alerts",
-  team_invitations: "Team invitations and roles",
-  automatic_replay: "Automatic replay",
-  automatic_renewal: "Optional automatic renewal",
-  advanced_routing: "Advanced routing",
-  payload_transformations: "Payload transformations",
-  slack_alerts: "Slack alerts",
-  paid_notification_credits: "Notification credit purchases",
-  custom_webhook_alerts: "Custom webhook alerts",
-  bulk_replay: "Bulk replay",
-  advanced_recovery: "Advanced delivery recovery",
-  advanced_analytics: "30-day delivery analytics",
-};
-function ResourceLimits({catalog, unlimited, plan}: {catalog: unknown; unlimited?: unknown; plan: string}) {
-  if (!catalog || typeof catalog !== "object" || !Object.hasOwn(catalog, plan)) return null;
-  const limits = (catalog as Record<string, unknown>)[plan];
-  if (!limits || typeof limits !== "object") return null;
-  const entries = Object.entries(resourceLabels).flatMap(([key, label]) => {
-    const value = (limits as Record<string, unknown>)[key];
-    if (key === "active_sources" && value === null && Array.isArray(unlimited) && unlimited.includes(key)) {
-      return [{key, label, value: "No plan cap" as string | number}];
-    }
-    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? [{key, label, value: value as string | number}] : [];
-  });
-  if (!entries.length) return null;
-  return <div className="hs-plan-limits"><h4>Resource limits</h4><dl>{entries.map(({key,label,value}) => <div key={key}><dt>{label}{key!=="active_projects"&&<LimitInfo label={label}/>}</dt><dd>{value.toLocaleString()}</dd></div>)}</dl></div>;
-}
-function LimitInfo({label}:{label:string}) {
-  const [open,setOpen]=useState(false);
-  const tooltipId=useId();
-  return <span className="hs-plan-info" onMouseLeave={()=>setOpen(false)}><button type="button" aria-label={label+" scope: per project"} aria-describedby={open?tooltipId:undefined} aria-expanded={open} onMouseEnter={()=>setOpen(true)} onFocus={()=>setOpen(true)} onBlur={()=>setOpen(false)} onClick={()=>setOpen(true)} onKeyDown={event=>{if(event.key==="Escape")setOpen(false);}}><Info size={13} aria-hidden="true"/></button>{open&&<span id={tooltipId} className="hs-plan-tooltip" role="tooltip">Per project</span>}</span>;
-
-}
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
@@ -126,7 +76,6 @@ function BillingManagerContent({
   const paidCheckoutPending = useRef(false);
   const [paidCheckoutUnknown, setPaidCheckoutUnknown] = useState(false);
   const notificationCredits = parseNotificationCredits(initial.notification_credits);
-  const planFeatures = initial.workspace_plan_features;
 
   const checkoutReturnKey = "hookstride:billing:checkout:" + projectId;
   useEffect(() => {
@@ -460,52 +409,38 @@ function BillingManagerContent({
           </table>
         </div> : <p className="py-10 px-4 text-center text-xs text-zinc-400">No payments recorded for this project.</p>}
       </section>
-      <div className="hookstride-production-billing min-w-0">
+      <div className="space-y-6 min-w-0">
         {(initial.refunds ?? []).length > 0 && (
-          <section className="workspace-card" aria-labelledby="refund-heading">
-            <div className="workspace-card-head">
-              <div>
-                <h2 id="refund-heading">Refund history</h2>
-                <p>Provider-confirmed refunds for this project.</p>
-              </div>
+          <section className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden" aria-labelledby="refund-heading">
+            <div className="p-4 border-b border-zinc-800/90">
+              <h2 id="refund-heading" className="text-sm font-semibold text-zinc-100">Refund history</h2>
+              <p className="text-xs text-zinc-400 mt-0.5">Provider-confirmed refunds for this project.</p>
             </div>
-            <div className="workspace-scroll billing-history-scroll">
-              <table className="workspace-table billing-history-table billing-refund-table">
+            <div className="overflow-x-auto" role="region" aria-label="Refund history" tabIndex={0}>
+              <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr>
-                    <th scope="col">Date</th>
-                    <th scope="col">Payment</th>
-                    <th scope="col">Amount</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Billing access</th>
+                  <tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-500 bg-[#0c0c0e]">
+                    <th className="py-2.5 px-4">Date</th>
+                    <th className="py-2.5 px-4">Payment</th>
+                    <th className="py-2.5 px-4">Amount</th>
+                    <th className="py-2.5 px-4">Status</th>
+                    <th className="py-2.5 px-4 text-right">Billing access</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-zinc-800/70 text-xs">
                   {(initial.refunds ?? []).map((refund) => (
                     <tr key={refund.id}>
-                      <td data-label="Date">
+                      <td className="py-3 px-4 font-mono text-zinc-400 whitespace-nowrap">
                         {new Date(refund.updated_at).toLocaleDateString("en-GB", {
                           day: "numeric",
                           month: "short",
                           year: "numeric",
                         })}
                       </td>
-                      <td data-label="Payment">
-                        <code>{refund.payment_reference}</code>
-                      </td>
-                      <td data-label="Amount">
-                        {money(refund.currency, refund.amount_minor)}
-                      </td>
-                      <td data-label="Status">
-                        <span
-                          className={
-                            "billing-status billing-status-" + refund.status
-                          }
-                        >
-                          {title(refund.status.replace("-", " "))}
-                        </span>
-                      </td>
-                      <td data-label="Billing access">
+                      <td className="py-3 px-4 font-mono text-[11px] text-zinc-400"><code>{refund.payment_reference}</code></td>
+                      <td className="py-3 px-4 font-mono text-zinc-100 whitespace-nowrap">{money(refund.currency, refund.amount_minor)}</td>
+                      <td className="py-3 px-4 text-zinc-200">{title(refund.status.replace("-", " "))}</td>
+                      <td className="py-3 px-4 text-right text-zinc-300">
                         {refund.requires_review
                           ? "Under review"
                           : refund.entitlement_adjusted
@@ -521,17 +456,17 @@ function BillingManagerContent({
             </div>
           </section>
         )}
-        <section className="workspace-card" aria-labelledby="workspace-allowance-heading">
-          <div className="workspace-card-head">
-            <h2 id="workspace-allowance-heading">Workspace allowance</h2>
-            {allowance && <span className="workspace-badge">{title(allowance.effective_plan)}</span>}
+        <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3" aria-labelledby="workspace-allowance-heading">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 id="workspace-allowance-heading" className="text-sm font-semibold text-zinc-100">Workspace allowance</h2>
+            {allowance && <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 text-[10px] font-mono">{title(allowance.effective_plan)}</span>}
           </div>
           {allowance ? (
             <>
               {allowance.allowance_type === "monthly" && (
                 <>
-                  <p>
-                    <strong>{allowance.events_remaining != null
+                  <p className="text-xs text-zinc-300">
+                    <strong className="font-mono text-base text-zinc-100">{allowance.events_remaining != null
                       ? allowance.events_remaining.toLocaleString()
                       : allowance.event_quota === null ? "Unlimited" : "Balance unavailable"}</strong>
                     {allowance.events_remaining != null && (
@@ -539,23 +474,19 @@ function BillingManagerContent({
                     )}
                   </p>
                   {allowance.event_quota != null && allowance.event_quota > 0 && allowance.events_remaining != null && (
-                    <meter
-                      className="billing-allowance-meter"
-                      aria-label="Events remaining"
-                      min={0}
-                      max={allowance.event_quota}
-                      value={Math.min(allowance.events_remaining, allowance.event_quota)}
-                    />
+                    <div className="h-1.5 rounded-full bg-zinc-800 overflow-hidden" role="meter" aria-label="Events remaining" aria-valuemin={0} aria-valuemax={allowance.event_quota} aria-valuenow={Math.min(allowance.events_remaining, allowance.event_quota)}>
+                      <div className="h-full bg-indigo-500 rounded-full" style={{ width: Math.min(100, Math.round((Math.min(allowance.events_remaining, allowance.event_quota) / allowance.event_quota) * 100)) + "%" }} />
+                    </div>
                   )}
                   {calendarAllowance && clock && (
-                    <p className="workspace-muted" title={formatDashboardDate(new Date(clock.monthEnd).toISOString())}>
+                    <p className="text-xs text-zinc-400" title={formatDashboardDate(new Date(clock.monthEnd).toISOString())}>
                       Resets {formatAllowanceCountdown(clock.monthEnd, clock.now)}
                     </p>
                   )}
                   {prepaid && (
-                    <div className="billing-periods">
+                    <div className="space-y-1">
                       {(allowance.team_periods ?? []).map((period, index) => (
-                        <p className="workspace-muted" key={period.start + ":" + index}>
+                        <p className="text-xs text-zinc-400" key={period.start + ":" + index}>
                           {period.remaining == null ? "Unlimited" : period.remaining.toLocaleString() + " remaining"} ·{" "}
                           {clock ? (
                             <span title={formatDashboardDate(period.end)}>
@@ -571,33 +502,33 @@ function BillingManagerContent({
                 </>
               )}
               {allowance.flex_credits_remaining != null && (
-                <p><strong>{allowance.flex_credits_remaining.toLocaleString()}</strong> Flex credits remaining</p>
+                <p className="text-xs text-zinc-300"><strong className="font-mono text-zinc-100">{allowance.flex_credits_remaining.toLocaleString()}</strong> Flex credits remaining</p>
               )}
               {(allowance.workspace_go_events_reserved ?? 0) > 0 && (
-                <p className="workspace-muted">{allowance.workspace_go_events_reserved!.toLocaleString()} events of processing capacity allocated to Go. This is not an extra charge or a count of delivered events.</p>
+                <p className="text-xs text-zinc-400">{allowance.workspace_go_events_reserved!.toLocaleString()} events of processing capacity allocated to Go. This is not an extra charge or a count of delivered events.</p>
               )}
             </>
-          ) : <p>Workspace allowance is unavailable. Check the project overview.</p>}
+          ) : <p className="text-xs text-zinc-400">Workspace allowance is unavailable. Check the project overview.</p>}
         </section>
         {workspaceTeam && workspaceRenewalPanel && (
-          <section className="workspace-card" aria-labelledby="workspace-team-renewal-heading">
-            <div className="workspace-card-head">
-              <div>
-                <h2 id="workspace-team-renewal-heading">Workspace Team renewal</h2>
-                <p role="status">{workspaceTeam.renewal_configured ? "On or awaiting verification" : "Off"}</p>
-                {teamPaidUntil && <p>Team access is paid through {teamPaidUntil} UTC.</p>}
+          <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3" aria-labelledby="workspace-team-renewal-heading">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h2 id="workspace-team-renewal-heading" className="text-sm font-semibold text-zinc-100">Workspace Team renewal</h2>
+                <p className="text-xs text-zinc-300" role="status">{workspaceTeam.renewal_configured ? "On or awaiting verification" : "Off"}</p>
+                {teamPaidUntil && <p className="text-xs text-zinc-400">Team access is paid through {teamPaidUntil} UTC.</p>}
                 {teamPaidUntil && !workspaceTeam.renewal_configured && !workspaceTeam.payment_pending && (
-                  <p>All projects in this workspace switch to {nextWorkspacePlan} after this period.</p>
+                  <p className="text-xs text-zinc-400">All projects in this workspace switch to {nextWorkspacePlan} after this period.</p>
                 )}
                 {workspaceTeam.payment_pending && (
-                  <p>A Team payment is still awaiting verification and may extend access.</p>
+                  <p className="text-xs text-zinc-400">A Team payment is still awaiting verification and may extend access.</p>
                 )}
                 {workspaceTeam.active && !teamPaidUntil && (
-                  <p>This workspace has Team access without a scheduled end date.</p>
+                  <p className="text-xs text-zinc-400">This workspace has Team access without a scheduled end date.</p>
                 )}
               </div>
               {workspaceTeam.renewal_configured && (
-                <button type="button" className="workspace-button secondary" disabled={busy}
+                <button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 bg-zinc-900 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50" disabled={busy}
                   onClick={() => void stopWorkspaceTeamRenewal()}>
                   {teamPaidUntil && !workspaceTeam.payment_pending
                     ? "Switch to " + nextWorkspacePlan + " at period end" : "Turn off workspace Team renewals"}
@@ -607,23 +538,23 @@ function BillingManagerContent({
           </section>
         )}
         {!workspaceRenewalPanel && (planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
-          <section className="workspace-card" aria-labelledby="renewal-heading">
-            <div className="workspace-card-head">
-              <div>
-                <h2 id="renewal-heading">Automatic renewal</h2>
-                <p role="status">{renewalEnabled ? "On" : consentPending ? "Awaiting checkout verification" : "Off"}</p>
-                {renewalPending && <p role="status">A renewal payment is awaiting verification. New checkout is temporarily unavailable.</p>}
+          <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3" aria-labelledby="renewal-heading">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h2 id="renewal-heading" className="text-sm font-semibold text-zinc-100">Automatic renewal</h2>
+                <p className="text-xs text-zinc-300" role="status">{renewalEnabled ? "On" : consentPending ? "Awaiting checkout verification" : "Off"}</p>
+                {renewalPending && <p className="text-xs text-zinc-400" role="status">A renewal payment is awaiting verification. New checkout is temporarily unavailable.</p>}
                 {renewalEnabled && subscription.current_period_end && (
-                  <p>Next renewal is due at the end of prepaid access: <DashboardDate value={subscription.current_period_end}/>.</p>
+                  <p className="text-xs text-zinc-400">Next renewal is due at the end of prepaid access: <DashboardDate value={subscription.current_period_end}/>.</p>
                 )}
                 {!renewalEnabled && !consentPending && !renewalPending && (
-                  <p>{subscription.auto_renew_available
+                  <p className="text-xs text-zinc-400">{subscription.auto_renew_available
                     ? "Renew manually or opt in with an eligible card at your next Team checkout."
                     : "You can renew Team manually."}</p>
                 )}
               </div>
               {(renewalEnabled || consentPending) && (
-                <button type="button" className="workspace-button secondary" disabled={busy} onClick={() => void cancelRenewal()}>
+                <button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 bg-zinc-900 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50" disabled={busy} onClick={() => void cancelRenewal()}>
                   Turn off automatic renewal
                 </button>
               )}
@@ -631,72 +562,21 @@ function BillingManagerContent({
           </section>
         )}
         {notificationCredits && (notificationCredits.paid_admission_available || notificationCredits.balance > 0) && (
-          <section className="workspace-card" aria-labelledby="notification-credit-heading">
-            <div className="workspace-card-head"><div><h2 id="notification-credit-heading">Notification credits</h2>
-              <p>Separate workspace balance for opted-in extra notifications. Event credits and plan renewals are unaffected.</p></div></div>
-            <p><strong>{notificationCredits.balance.toLocaleString()}</strong> credits available</p>
-            {notificationCredits.offer && <div className="workspace-actions">
-              <button className="workspace-button" disabled={busy || paidCheckoutUnknown} onClick={() => void buyNotificationCredits()}>
+          <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3" aria-labelledby="notification-credit-heading">
+            <div>
+              <h2 id="notification-credit-heading" className="text-sm font-semibold text-zinc-100">Notification credits</h2>
+              <p className="text-xs text-zinc-400 mt-0.5">Separate workspace balance for opted-in extra notifications. Event credits and plan renewals are unaffected.</p>
+            </div>
+            <p className="text-xs text-zinc-300"><strong className="font-mono text-zinc-100">{notificationCredits.balance.toLocaleString()}</strong> credits available</p>
+            {notificationCredits.offer && <div>
+              <button className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white disabled:opacity-50" disabled={busy || paidCheckoutUnknown} onClick={() => void buyNotificationCredits()}>
                 Buy {notificationCredits.offer.quantity.toLocaleString()} credits · {formatMoney(notificationCredits.offer.currency, notificationCredits.offer.amount_minor / 100)}
               </button>
             </div>}
-            {paidCheckoutUnknown && <p role="alert">Checkout unconfirmed. Review payment history and refresh before attempting another purchase.</p>}
-            <Link href="/dashboard?mode=production&section=alerts" className="workspace-back">Manage paid alert preferences</Link>
+            {paidCheckoutUnknown && <p role="alert" className="text-xs text-rose-300">Checkout unconfirmed. Review payment history and refresh before attempting another purchase.</p>}
+            <Link href="/dashboard?mode=production&section=alerts" className="text-xs text-indigo-300 underline">Manage paid alert preferences</Link>
           </section>
         )}
-        <details className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90">
-          <summary className="text-sm font-semibold text-zinc-100 cursor-pointer">Compare plan features and resource limits</summary>
-          <div className="space-y-4 mt-3">
-        {planFeatures && (
-          <section className="workspace-card" aria-labelledby="plan-access-heading">
-            <h2 id="plan-access-heading">Features on your {title(planFeatures.plan)} plan</h2>
-            <dl>
-              {Object.entries(featureLabels).map(([key, label]) => {
-                const included = planFeatures.included[key];
-                if (typeof included !== "boolean") return null;
-                let status = included ? "Included" : "Upgrade required";
-                if (included && planFeatures.available?.[key] === false) status += " · unavailable here";
-                return (
-                  <div className="flex justify-between gap-3" key={key}>
-                    <dt>{label}</dt>
-                    <dd>{status}</dd>
-                  </div>
-                );
-              })}
-            </dl>
-            <ResourceLimits catalog={initial.resource_limits} unlimited={initial.resource_limits_unlimited} plan={planFeatures.plan} />
-          </section>
-        )}
-        <section className="workspace-card" aria-labelledby="compare-plan-heading">
-          <div className="workspace-card-head"><div><h2 id="compare-plan-heading">Compare plans</h2><p>Team is prepaid for 30 days and ends automatically unless automatic renewal is enabled. Flex credits are purchased once.</p><p className="workspace-muted">Compare included features, event allowances and resource limits.</p></div></div>
-          <div className="workspace-plan-grid hs-plan-comparison" aria-label="Compare plan allowances">
-            {(["free","flex","team"] as const).map(code=>{
-              const offer=initial.plans[code];
-              // Legacy billing responses omit Free from the purchasable catalog.
-              // Show its card, but only display an allowance the server confirms.
-              const effectivePlan=allowance?.effective_plan??planCode;
-              const quantity=code==="flex"?offer?.credits_per_purchase:
-                offer?.monthly_event_quota??(code==="free"?(initial.free_monthly_event_quota??(effectivePlan==="free"&&allowance?.allowance_type==="monthly"?allowance.event_quota:null)):null);
-              const confirmed=typeof quantity==="number"&&Number.isSafeInteger(quantity)&&quantity>=0;
-              return <article key={code} className="workspace-plan">
-                <div className="workspace-card-head"><h3>{title(code)}</h3>{effectivePlan===code&&<span className="workspace-badge">Current plan</span>}</div>
-                <p>{offer?.description??(code==="free"?"Start without a paid subscription.":"Plan details are not reported by this server.")}</p>
-                <p><strong>{confirmed?quantity.toLocaleString()+(code==="flex"?" event credits":" events"):"Allowance not reported"}</strong></p>
-                <p className="workspace-muted">{code==="free"?"Calendar-month reset · no payment":code==="flex"?"One-time prepaid credits":"30-day prepaid period · optional automatic renewal"}</p>
-                {!initial.plan_feature_catalog?.[code]&&<p className="workspace-muted">Feature comparison is unavailable. Refresh Billing to check the current catalog.</p>}
-                {initial.plan_feature_catalog?.[code]&&<ul className="plan-feature-list" aria-label={title(code)+" plan features"}>
-                  {Object.entries(featureLabels).map(([feature,label])=>{
-                    const included=initial.plan_feature_catalog?.[code]?.[feature];
-                    return typeof included==="boolean"?<li key={feature}><span aria-hidden="true" className="plan-feature-mark">{included?"✓":"—"}</span><span>{label} <small className="workspace-muted">· {included?"Included":"Not included"}</small></span></li>:null;
-                  })}
-                </ul>}
-                <ResourceLimits catalog={initial.resource_limits} unlimited={initial.resource_limits_unlimited} plan={code}/>
-              </article>;
-            })}
-          </div>
-        </section>
-          </div>
-        </details>
       </div>
     </div>
   );
