@@ -179,10 +179,19 @@ class FullBillingQA:
                 )
             cursor.execute(
                 """INSERT INTO hookstride_data.event_plan_hold_runtime
-                   VALUES(true,%s,%s::regrole::oid,%s,clock_timestamp()-interval '1 second',
-                          clock_timestamp()+interval '1 hour')""",
-                (self.target,self.roles["hold_worker"],manifest),
+                   SELECT true,c.target_id,c.login_oid,c.runtime_manifest_digest,
+                          clock_timestamp()-interval '1 second',c.commissioning_until
+                   FROM hookstride_data.versioned_billing_role_commission c
+                   WHERE c.kind='hold_worker' AND c.login_oid=%s::regrole::oid
+                     AND c.target_id=%s AND c.runtime_manifest_digest=%s""",
+                (self.roles["hold_worker"],self.target,manifest),
             )
+            test.assertEqual(cursor.rowcount,1)
+            cursor.execute(
+                "SELECT hookstride_data.event_plan_hold_worker_role(%s::regrole::oid)",
+                (self.roles["hold_worker"],),
+            )
+            test.assertEqual(cursor.fetchone(),(True,))
             cursor.execute(
                 "INSERT INTO hookstride_data.compatible_delivery_logins VALUES(%s::regrole::oid)",
                 (self.roles["replay_worker"],),
