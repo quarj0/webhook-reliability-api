@@ -112,3 +112,25 @@ has distinct signed method/path/header/body semantics and needs its own exact
 provider credential profile. Existing header-only source credentials are not
 silently upgraded or relabeled. Complete actual provider and edge proof is a
 release prerequisite for claiming those native shapes compatible.
+
+
+### Review-only bearer edge wire proof core
+
+The separate synthetic Go test proves actual HTTPS termination at a local edge,
+forwarding the exact unmodified body to a local HTTP origin. The origin proof
+is purpose-separated HMAC-SHA256 over a canonical allowlisted external host,
+POST, exact source UUID/path, random v4 nonce, bounded timestamp, raw SHA256,
+provider and a separately domain-bound keyed digest of the original exact
+provider credential header. The origin independently verifies the actual
+configured source credential and strict provider event identity. Duplicated
+headers, alternate host/path, forged forwarded HTTPS, changed credentials,
+tampered body, expired/future proof and ambiguous JSON fail closed.
+
+This core is **not installed as an ordinary receiver route** and does not
+alter the metered-provider catalog or enable a source. The eventual restricted
+acceptance transaction must bind the fresh edge nonce and proof digest to the
+exact source/project/workspace and canonical provider receipt, so identical
+provider retry is idempotent and a nonce cannot be reused for another receipt.
+The independent actual ordinary edge/origin commissioning receipt, actual
+runtime key mount and reviewed restricted meter integration are still
+required. Never treat this synthetic test as a live edge or billing receipt.
