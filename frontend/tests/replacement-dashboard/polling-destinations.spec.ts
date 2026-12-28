@@ -15,7 +15,9 @@ function fixtureCookie(){
   return Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString('base64url');
 }
 
-test('commissioned polling destination creates no HTTP secret and manages real consumer endpoints',async({page,context})=>{
+for (const ready of [false, true]) test(ready
+  ? 'polling destination creates no HTTP secret and manages consumer credentials'
+  : 'missing polling capability blocks creation without claiming a plan restriction',async({page,context})=>{
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   let items:Record<string,unknown>[]=[];
   let creds:Record<string,unknown>[]=[];
@@ -31,7 +33,7 @@ test('commissioned polling destination creates no HTTP secret and manages real c
       return route.fulfill({status:400,json:{}});
     }
     if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,
-      hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true,test:true,pollingCreate:true}}});
+      hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true,test:true,pollingCreate:ready}}});
     if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'free',events_remaining:37}},metrics:null}});
     return route.fulfill({json:{user:{id:12,email:'fixture@example.invalid'},capabilities:{create:true},
       memberships:[{account_id:account,account_name:'Fixture',role:'owner'}],
@@ -52,6 +54,13 @@ test('commissioned polling destination creates no HTTP secret and manages real c
   const dialog=page.getByRole('dialog',{name:'Register Outbound Destination'});
   await dialog.getByRole('radio',{name:'Polling Stream',exact:true}).check();
   await expect(dialog.getByLabel('HTTPS Receiver URL')).toHaveCount(0);
+  if (!ready) {
+    await expect(dialog.getByRole('status')).toContainText('currently unavailable for this project');
+    await expect(dialog).not.toContainText('not included on this plan');
+    await expect(dialog.locator('button[type=submit]')).toBeDisabled();
+    expect(writes).toHaveLength(0);
+    return;
+  }
   await dialog.getByLabel('Destination Name').fill('Private ERP');
   await dialog.getByRole('button',{name:'Create Destination'}).click();
   await expect(page.getByRole('heading',{name:'Private ERP'})).toBeVisible();
