@@ -108,7 +108,7 @@ const TIERS = [
     highlighted: false,
     limits: [
       "10–50 projects (contract)",
-      "Unlimited API keys & configurable destinations",
+      "Unlimited API keys",
       "Unlimited incoming sources",
       "7–90d included; extend to 360d",
       "Priority support",
@@ -116,7 +116,7 @@ const TIERS = [
     features: [
       "Everything in Team, plus configurable shared delivery up to 200/s",
       "Tailored monthly credits & contract ceilings",
-      "Configurable resource limits",
+      "Configurable destination and resource limits",
     ],
   },
 ];
