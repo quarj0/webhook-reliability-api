@@ -24,11 +24,10 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 
-from apps.billing.enterprise_contracts import active_enterprise_contract
 from apps.billing.ingress_capacity import require_ingress_slot
 from apps.billing.models import PortalDomainTerm
 from apps.billing.plan_policy import CUSTOMER_PORTAL_PLANS
-from apps.billing.workspace_entitlements import effective_resource_plan, lock_workspace
+from apps.billing.workspace_entitlements import commercial_plan, lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
@@ -49,7 +48,7 @@ LABEL = "_hookstride-portal."
 
 
 def plan(workspace):
-    return "custom" if active_enterprise_contract(workspace) else effective_resource_plan(workspace)
+    return commercial_plan(workspace)
 
 
 def require_portal(workspace):

@@ -308,29 +308,59 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 		writeCfg.Host != readCfg.Host || writeCfg.Port != readCfg.Port {
 		log.Fatal(errMTLSInboundConfig)
 	}
-	const lookupSignature = "hookstride_data.lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)"
-	var restricted bool
-	if err := reader.QueryRow(startup, `
-		SELECT current_user=session_user AND has_function_privilege(current_user,$1,'EXECUTE')
-		  AND NOT has_table_privilege(current_user,'hookstride_data.inbound_mtls_keys','SELECT')
-		  AND NOT has_table_privilege(current_user,'hookstride_data.api_keys','SELECT')
-		  AND NOT has_table_privilege(current_user,'hookstride_data.projects','SELECT')
-		  AND NOT has_table_privilege(current_user,'hookstride_data.events','INSERT')
-	`, lookupSignature).Scan(&restricted); err != nil || !restricted {
+	versioned, err := useVersionedMTLSListener(startup, writer, reader)
+	if err != nil {
 		log.Fatal(errMTLSInboundConfig)
 	}
-	if err := writer.QueryRow(startup, `
-		SELECT current_user=session_user AND has_function_privilege(current_user,$1,'EXECUTE')
-	`, lookupSignature).Scan(&restricted); err != nil || !restricted {
-		log.Fatal(errMTLSInboundConfig)
-	}
-	store := postgresStore{reader}
-	admission := newRuntimeAdmission(postgresStore{writer}, true)
-	admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
-	admission.enableBoundedLocalWait()
-	admission.rateRetryAfter = "1"
-	admission.rate = func(ctx context.Context, project string) (bool, error) {
-		return (postgresStore{writer}).takeProjectToken(ctx, project, 100*time.Millisecond, 60)
+	var writes ingressStore
+	var admission *projectAdmission
+	var lookup boundMTLSLookup
+	var readinessResolver mtlsReadinessResolver
+	var readinessResolverV2 mtlsReadinessResolverV2
+	if versioned {
+		vwriter, vreader, err := openVersionedMTLSListenerPools(startup, dsn, authDSN, writer, reader)
+		if err != nil {
+			log.Fatal(errMTLSInboundConfig)
+		}
+		defer vwriter.Close()
+		defer vreader.Close()
+		writer.Close()
+		reader.Close()
+		// Dedicated versioned roles never grant the old API key/lookup path.
+		intake := versionedMTLSOutboundStore{eventPlanOutboundStore{postgresStore{vwriter}}}
+		writes = intake
+		admission = versionedMTLSAdmission(intake)
+		lookup = versionedMTLSListenerStore{db: vreader}.lookup
+		readinessResolverV2 = versionedMTLSReadinessStore{reader:vreader,writer:vwriter}.resolve
+		// Versioned readiness has its own signed current authority, never a fabricated legacy allocation.
+	} else {
+		const lookupSignature = "hookstride_data.lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)"
+		var restricted bool
+		if err := reader.QueryRow(startup, `
+			SELECT current_user=session_user AND has_function_privilege(current_user,$1,'EXECUTE')
+			  AND NOT has_table_privilege(current_user,'hookstride_data.inbound_mtls_keys','SELECT')
+			  AND NOT has_table_privilege(current_user,'hookstride_data.api_keys','SELECT')
+			  AND NOT has_table_privilege(current_user,'hookstride_data.projects','SELECT')
+			  AND NOT has_table_privilege(current_user,'hookstride_data.events','INSERT')
+		`, lookupSignature).Scan(&restricted); err != nil || !restricted {
+			log.Fatal(errMTLSInboundConfig)
+		}
+		if err := writer.QueryRow(startup, `
+			SELECT current_user=session_user AND has_function_privilege(current_user,$1,'EXECUTE')
+		`, lookupSignature).Scan(&restricted); err != nil || !restricted {
+			log.Fatal(errMTLSInboundConfig)
+		}
+		store := postgresStore{reader}
+		writes = postgresStore{writer}
+		lookup = store.boundMTLSLookup
+		readinessResolver = store.resolveMTLSReadiness
+		admission = newRuntimeAdmission(postgresStore{writer}, true)
+		admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
+		admission.enableBoundedLocalWait()
+		admission.rateRetryAfter = "1"
+		admission.rate = func(ctx context.Context, project string) (bool, error) {
+			return (postgresStore{writer}).takeProjectToken(ctx, project, 100*time.Millisecond, 60)
+		}
 	}
 	instancePublic, instanceSigner, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -339,7 +369,7 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	instance := hex.EncodeToString(instancePublic)
 	apiHandler := api{
 		publicV2API: true,
-		writes:      postgresStore{writer},
+		writes:      writes,
 		admission:   admission,
 	}.routes()
 	// Only a genuinely TLS-authenticated and bound token reaches this header.
@@ -348,7 +378,7 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	witness := mtlsEdgeWitness(instance, apiHandler)
 	srv := &http.Server{
 		Addr: listen, TLSConfig: tlsConfig, Handler: inboundMTLSGateAtPort(
-			host, publicPort, store.boundMTLSLookup, witness,
+			host, publicPort, lookup, witness,
 		),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 8 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024,
@@ -360,6 +390,7 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	// infrastructure verifier/grant disables readiness proof, not actual
 	// certificate-bound admission. It shares the exact restricted auth role.
 	var readiness *http.Server
+	if readinessResolver != nil || readinessResolverV2 != nil {
 	if public, err := readMTLSFile("/run/mtls-issuer/control-verifier", 128, false); err == nil {
 		key, err := base64.RawURLEncoding.Strict().DecodeString(string(bytes.TrimSpace(public)))
 		if err == nil && len(key) == ed25519.PublicKeySize {
@@ -369,8 +400,12 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 				if listenErr != nil {
 					log.Print("private mTLS readiness listener unavailable")
 				} else {
+					handler := mtlsReadinessHandler(instance, ed25519.PublicKey(key), instanceSigner, readinessResolver)
+					if readinessResolverV2 != nil {
+						handler = versionedMTLSReadinessHandler(instance, ed25519.PublicKey(key), instanceSigner, readinessResolverV2)
+					}
 					readiness = &http.Server{
-						Handler:           mtlsReadinessHandler(instance, ed25519.PublicKey(key), instanceSigner, store.resolveMTLSReadiness),
+						Handler:           handler,
 						ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
 						WriteTimeout: 3 * time.Second, IdleTimeout: 5 * time.Second,
 						MaxHeaderBytes: 4096, ErrorLog: log.New(io.Discard, "", 0),
@@ -383,6 +418,7 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 				}
 			}
 		}
+	}
 	}
 	stopped := make(chan struct{})
 	go func() {

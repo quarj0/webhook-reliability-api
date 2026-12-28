@@ -28,7 +28,8 @@ def signed_header(raw, secret, timestamp):
 
 
 class PaystackSignatureTests(TestCase):
-    def test_modern_timestamped_signature_and_multiple_versions(self):
+    @patch("apps.billing.signatures.time.time", return_value=1_800_000_000)
+    def test_modern_timestamped_signature_and_multiple_versions(self, _clock):
         raw = b'{"event":"charge.success"}'
         now = int(time.time())
         good = signed_header(raw, "whsec_example", now)
@@ -39,6 +40,11 @@ class PaystackSignatureTests(TestCase):
         self.assertFalse(verify_paystack_signature(
             raw + b" ", {"paystack-signature": good}, webhook_secret="whsec_example",
         ))
+        for offset in (-300, 300):
+            self.assertTrue(verify_paystack_signature(
+                raw, {"paystack-signature": signed_header(raw, "whsec_example", now + offset)},
+                webhook_secret="whsec_example",
+            ))
         self.assertFalse(verify_paystack_signature(
             raw, {"paystack-signature": signed_header(raw, "whsec_example", now - 301)},
             webhook_secret="whsec_example",

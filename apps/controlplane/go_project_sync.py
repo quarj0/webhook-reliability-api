@@ -28,6 +28,7 @@ ENVIRONMENT_UNAVAILABLE = "The project execution environment is not yet supporte
 class IntakeConfiguration:
     disabled_reason: str | None = None
     limit: int | None = 0
+    retention_days: int | None = settings.WEBHOOK_FREE_LOG_RETENTION_DAYS
     keys: tuple[tuple[bytes, datetime | None], ...] = ()
     destinations: tuple[tuple[UUID, str], ...] = ()
     polling_destinations: tuple[tuple[UUID, str], ...] = ()
@@ -40,7 +41,6 @@ class IntakeConfiguration:
     environment: str = Project.Environment.PRODUCTION
     key_scopes: dict[bytes, list[str] | None] = field(default_factory=dict)
     mtls: MTLSConfiguration = field(default_factory=MTLSConfiguration)
-    retention_days: int = settings.WEBHOOK_FREE_LOG_RETENTION_DAYS
 
 
 class ProjectSyncConflict(Exception):
@@ -86,6 +86,7 @@ def read_configuration(
 
 def read_locked_configuration(
     project_id, delivery_key, inbound_key, *, fleet=False, mtls_authority_deadline=None,
+    versioned_plan=None,
 ):
     """Read within the caller's source transaction; a fleet grant supplies its own quota."""
     project = (
@@ -150,7 +151,7 @@ def read_locked_configuration(
         return IntakeConfiguration(
             limit=limit,
             keys=active_keys,
-        retention_days=history_days(project.account_id) if not fleet else None,
+            retention_days=history_days(project.account_id) if not fleet else None,
             destinations=destination_names,
             polling_destinations=polling_destinations,
             environment=project.environment,
@@ -172,7 +173,11 @@ def read_locked_configuration(
     # The fleet reader is the only publisher of customer Auto-Replay
     # policies. Commercial eligibility is derived uniformly from the
     # canonical workspace plan; global runtime commissioning is separate.
-    plan = feature_tier(project.account_id)
+    if versioned_plan is not None and (
+        not fleet or versioned_plan not in {"free","flex","team","custom","unavailable"}
+    ):
+        return IntakeConfiguration(disabled_reason="Invalid versioned fleet plan witness.")
+    plan = versioned_plan if versioned_plan is not None else feature_tier(project.account_id)
     extended = fleet and plan in FEATURE_PLANS["advanced_recovery"]
     selected = {}
     if fleet:
@@ -222,6 +227,7 @@ def read_locked_configuration(
     mtls = mtls_snapshot(
         project, destinations, required_configs, delivery_key, fleet=fleet,
         authority_deadline=mtls_authority_deadline,
+        **({"versioned_plan": versioned_plan} if versioned_plan is not None else {}),
     )
     trusted_reference_ids = set()
     trusted_reference_inert_ids = set()
@@ -435,3 +441,4 @@ def sync_destinations(cursor, project_id, destinations):
              AND NOT (id = ANY(%s::uuid[]))""",
         (project_id, ids),
     )
+

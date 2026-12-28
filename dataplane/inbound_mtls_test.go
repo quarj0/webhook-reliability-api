@@ -63,11 +63,15 @@ func inboundTestLeaf(t *testing.T, ca *x509.Certificate, signer *ecdsa.PrivateKe
 
 type inboundMTLSFixtureStore struct {
 	ingressStore
-	calls atomic.Int32
+	calls      atomic.Int32
+	rawPayload string
 }
 
 func (s *inboundMTLSFixtureStore) accept(_ context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
 	if key != fixtureInternal || len(input.Deliveries) != 1 {
+		return nil, false, errAuthorization
+	}
+	if size := input.rawPayloadSizes[input.Deliveries[0].Endpoint]; size != measureRawPayload([]byte(s.rawPayload), rawOutboundJSON) {
 		return nil, false, errAuthorization
 	}
 	s.calls.Add(1)
@@ -124,7 +128,7 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 	}
 	fingerprint := sha256.Sum256(clientPair.Certificate[0])
 	key := sha256.Sum256([]byte(inboundFixtureKey))
-	store := &inboundMTLSFixtureStore{}
+	store := &inboundMTLSFixtureStore{rawPayload: `{ }`}
 	var scopeActive atomic.Bool
 	scopeActive.Store(true)
 	handler := inboundMTLSGate(inboundFixtureHost, func(_ context.Context, cert, external [32]byte) (boundMTLSIdentity, error) {
@@ -143,7 +147,7 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 		return &http.Client{Transport: tr, Timeout: 3 * time.Second}
 	}
 	send := func(c *http.Client, path, token string) (int, error) {
-		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(`{"endpoint":"10000000-0000-4000-8000-000000000002","event_type":"fixture","payload":{}}`))
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(`{"endpoint":"10000000-0000-4000-8000-000000000002","event_type":"fixture","payload":{ }}`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -233,7 +237,7 @@ func TestInboundMTLSDevSeparatePublicPortAndSNI(t *testing.T) {
 	}
 	fingerprint := sha256.Sum256(clientPair.Certificate[0])
 	token := sha256.Sum256([]byte(inboundFixtureKey))
-	store := &inboundMTLSFixtureStore{}
+	store := &inboundMTLSFixtureStore{rawPayload: `{}`}
 	handler := inboundMTLSGateAtPort(inboundFixtureHost, "8443",
 		func(_ context.Context, cert, external [32]byte) (boundMTLSIdentity, error) {
 			if cert != fingerprint || external != token {

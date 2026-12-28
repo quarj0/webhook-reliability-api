@@ -181,6 +181,58 @@ func main() {
 		log.Fatal("choose either managed inbound configuration or the private pilot file")
 	}
 	intake := newGroupedIntake(postgresStore{writer})
+	var writes ingressStore = intake
+	var inbound inboundAcceptor = intake
+	var billingRuntime *commissionedBillingRuntime
+	var billingSchema bool
+	err = writer.QueryRow(startup, `
+		SELECT to_regclass('hookstride_data.versioned_billing_router_runtime') IS NOT NULL`).Scan(&billingSchema)
+	if err != nil {
+		log.Fatal("billing schema identity unavailable")
+	}
+	billingConfig := billingRuntimeConfig{
+		routerDSN: os.Getenv("HOOKSTRIDE_BILLING_ROUTER_DATABASE_URL"),
+		outboundDSN: os.Getenv("HOOKSTRIDE_BILLING_OUTBOUND_DATABASE_URL"),
+		inboundDSN: os.Getenv("HOOKSTRIDE_BILLING_INBOUND_DATABASE_URL"),
+		target: os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID"),
+		manifest: os.Getenv("HOOKSTRIDE_BILLING_RUNTIME_MANIFEST"),
+	}
+	if billingSchema || billingConfig.routerDSN != "" || billingConfig.outboundDSN != "" ||
+		billingConfig.inboundDSN != "" || billingConfig.manifest != "" {
+		if !billingSchema || !fleet || idleSelection || len(sources) != 0 ||
+			os.Args[1] != "serve-public-ingress" || managedSources == nil || !managedSources.commissioned {
+			log.Fatal("versioned billing requires commissioned fleet source authority")
+		}
+		billingRuntime, err = openCommissionedBillingRuntime(startup, writer, billingConfig)
+		if err != nil {
+			log.Fatal("versioned billing role commissioning unavailable")
+		}
+		defer billingRuntime.Close()
+		intake = newGroupedIntake(postgresStore{billingRuntime.legacy})
+		router := postgresBillingRouteClassifier{db: billingRuntime.router}
+		if err := configureMixedBillingManagedSource(managedSources, billingRuntime.inbound, router); err != nil {
+			log.Fatal("versioned managed source authority unavailable")
+		}
+		mixed := mixedBillingIntake{
+			ingressStore:     intake,
+			legacyInbound:    intake,
+			versioned:        eventPlanOutboundStore{postgresStore{db: billingRuntime.outbound}},
+			versionedInbound: eventPlanInboundStore{db: billingRuntime.inbound},
+			router:           router,
+		}
+		writes, inbound = mixed, mixed
+		go billingRuntime.maintain(ctx)
+		var normalHoldWorker bool
+		holdErr := billingRuntime.legacy.QueryRow(startup, `
+			SELECT to_regprocedure('hookstride_data.versioned_hold_worker_normal_contract()') IS NOT NULL`).Scan(&normalHoldWorker)
+		if holdErr != nil {
+			log.Print("Versioned hold worker capability unavailable; existing funded delivery continues")
+		} else if normalHoldWorker {
+			go runCommissionedVersionedHolds(ctx, billingRuntime.legacy,
+				os.Getenv("HOOKSTRIDE_BILLING_HOLD_WORKER_DATABASE_URL"),
+				billingConfig.target, billingConfig.manifest)
+		}
+	}
 	var admission *projectAdmission
 	if admissionEnabled {
 		admission = newRuntimeAdmission(postgresStore{ingressReader}, os.Getenv("HOOKSTRIDE_GO_BOUNDED_AUTH_WAIT") == "1")
@@ -222,7 +274,7 @@ func main() {
 	}
 	srv := http.Server{
 		Addr: listen,
-		Handler: api{previews: previews, sources: sources, managedSources: managedSources, inbound: intake,
+		Handler: api{previews: previews, sources: sources, managedSources: managedSources, inbound: inbound,
 			publicManagedIngress:     os.Args[1] == "serve-public-ingress",
 			previewAuthorization:     previewAuthorization,
 			scopedKeyCapability:      (postgresStore{ingressReader}).scopedEventKeyCapability,
@@ -231,7 +283,7 @@ func main() {
 			publicProjectAPI:         !idleSelection && fleet,
 			publicV2API:              publicV2,
 			pollingLease:             polling,
-			writes:                   intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
+			writes:                   writes, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:                      admission,
 			inboundVolumeReader:            postgresStore{metrics},
 			sourceStateReader:              postgresStore{metrics},
@@ -242,6 +294,9 @@ func main() {
 			recoveryNoticeReader:           postgresStore{metrics},
 			dashboardReplayAuthorization:   dashboardReplayAuthorization,
 			ready: func(ctx context.Context) error {
+				if billingRuntime != nil {
+					if err := billingRuntime.ready(); err != nil { return err }
+				}
 				if err := writer.Ping(ctx); err != nil {
 					return err
 				}
