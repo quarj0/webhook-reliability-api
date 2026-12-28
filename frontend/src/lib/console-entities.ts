@@ -10,6 +10,8 @@ export type BillingRecord = {
   reference: string;
   plan_code: string;
   amount_minor: number;
+  list_amount_minor?: number;
+  list_currency?: string;
   currency: string;
   status: string;
   created_at: string;

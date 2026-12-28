@@ -11,8 +11,8 @@ import type { useSandboxCheckout } from "../usd-sandbox-checkout";
 const labels = { free: "Free", flex: "Flex", team: "Team" } as const;
 const planHighlights = {
   free: ["signed_delivery", "automatic_retries", "delivery_logs", "manual_replay"],
-  flex: ["automatic_replay", "advanced_routing", "payload_transformations", "bulk_replay"],
-  team: ["team_invitations", "automatic_replay", "slack_alerts", "advanced_analytics"],
+  flex: ["customer_portal", "automatic_replay", "advanced_routing", "payload_transformations", "bulk_replay"],
+  team: ["customer_portal", "team_invitations", "automatic_replay", "slack_alerts", "advanced_analytics"],
 } as const;
 const card = "min-w-0 p-5 rounded-xl bg-[#111113] border flex flex-col justify-between space-y-4";
 const button = "w-full py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";

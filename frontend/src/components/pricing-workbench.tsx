@@ -18,7 +18,7 @@ const PLANS = [
     tagline:
       "Core reliability and Testing isolation for side projects and staging.",
     allowance: "50,000 credits / mo",
-    meta: "1 project · 7-day retention · Hookstride-branded portal",
+    meta: "1 project · 7-day retention",
     cta: "Start free",
     href: "/login?signup=1",
     featured: false,
@@ -92,7 +92,7 @@ const MATRIX_GROUPS = [
         "Email failure alerts and standard support",
         "All",
       ],
-      ["Hookstride-branded portal & scoped polling streams", "All"],
+      ["Scoped polling streams", "All"],
     ],
   },
   {

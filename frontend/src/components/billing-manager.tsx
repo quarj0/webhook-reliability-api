@@ -8,8 +8,9 @@ import { useSandboxCheckout, useUsdCheckout } from "@/components/usd-sandbox-che
 import {
   CurrencySettlementNote,
   DisplayCurrencyProvider,
+  useDisplayCurrency,
 } from "@/components/display-currency";
-import { formatMoney } from "@/lib/display-currency";
+import { formatMoney, paymentHistoryDisplay } from "@/lib/display-currency";
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { parseNotificationCredits } from "@/lib/notification-credits";
@@ -30,6 +31,7 @@ const featureLabels = {
   automatic_replay: "Automatic replay",
   automatic_renewal: "Optional automatic renewal",
   advanced_routing: "Advanced routing",
+  customer_portal: "White-label customer portal",
   payload_transformations: "Payload transformations",
   slack_alerts: "Slack alerts",
   paid_notification_credits: "Notification credit purchases",
@@ -57,9 +59,27 @@ type BillingManagerProps = {
   usdCheckout: ReturnType<typeof useUsdCheckout>;
 };
 
+type Payment = BillingResponse["records"][number];
+
+function originalUsd(item: Payment) {
+  if (item.currency === "USD" || item.amount_minor === 0) return item.amount_minor;
+  const amount = item.list_amount_minor;
+  return item.list_currency === "USD" && typeof amount === "number" &&
+    Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+}
+
+function HistoryAmount({item}: {item: Payment}) {
+  const {rates, loaded} = useDisplayCurrency();
+  const original = originalUsd(item);
+  if (original !== null) return money("USD", original);
+  if (item.currency !== "GHS" || (loaded && !rates)) return "USD unavailable";
+  if (!rates) return <span className="inline-block h-3 w-16 rounded bg-zinc-800 motion-safe:animate-pulse" aria-label="Loading USD amount"/>;
+  return <span title="Estimated using the current exchange rate">{paymentHistoryDisplay(item.amount_minor, "GHS", "USD", rates).label}</span>;
+}
+
 export function BillingManager(props: BillingManagerProps) {
   return (
-    <DisplayCurrencyProvider>
+    <DisplayCurrencyProvider requireRates={props.initial.records.some(item => item.currency === "GHS" && originalUsd(item) === null)}>
       <BillingManagerContent {...props} />
     </DisplayCurrencyProvider>
   );
@@ -403,7 +423,7 @@ function BillingManagerContent({
                   <td className="py-3 px-4 font-mono text-zinc-400 whitespace-nowrap"><DashboardDate value={item.created_at}/></td>
                   <td className="py-3 px-4 text-zinc-200">{title(item.plan_code.replaceAll("_", " "))}</td>
                   <td className="py-3 px-4 font-mono text-[11px] text-zinc-400"><code>{item.reference}</code></td>
-                  <td className="py-3 px-4 font-mono text-zinc-100 whitespace-nowrap">{money(item.currency, item.amount_minor)}</td>
+                  <td className="py-3 px-4 font-mono text-zinc-100 whitespace-nowrap"><HistoryAmount item={item}/></td>
                   <td className="py-3 px-4 text-right"><StatusPill status={paymentStatusLabel(item.status)} /></td>
                 </tr>
               ))}

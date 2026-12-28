@@ -9,6 +9,7 @@ import { PortalAdmin } from "./portal-admin";
 export function CustomerPortalSection({
   activeEnvironment,
   projectId,
+  onBilling,
   triggerToast,
   isSandboxEnv,
   portalMerchantUrl,
@@ -18,7 +19,7 @@ export function CustomerPortalSection({
   setPortalMerchantUrl,
   setPortalSubscribedEvents,
 }) {
-  if(activeEnvironment==="Production")return <PortalAdmin project={projectId}/>;
+  if(activeEnvironment==="Production")return <PortalAdmin project={projectId} onBilling={onBilling}/>;
   return (
           <div className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 pb-3">

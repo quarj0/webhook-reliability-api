@@ -30,7 +30,7 @@ const CurrencyContext = createContext<{
 } | null>(null);
 const STORAGE_KEY = "hookstride:display-currency:v1";
 
-export function DisplayCurrencyProvider({ children, usdList = false }: { children: ReactNode; usdList?: boolean }) {
+export function DisplayCurrencyProvider({ children, usdList = false, requireRates = false }: { children: ReactNode; usdList?: boolean; requireRates?: boolean }) {
   const [currency, setCurrency] = useState<DisplayCurrency>(
     DEFAULT_DISPLAY_CURRENCY,
   );
@@ -62,7 +62,7 @@ export function DisplayCurrencyProvider({ children, usdList = false }: { childre
   }, []);
   useEffect(() => {
     // Only settlement prices can be displayed without exchange rates.
-    if (!preferenceLoaded || currency === (usdList ? "USD" : SETTLEMENT_CURRENCY) || requested.current)
+    if (!preferenceLoaded || (!requireRates && currency === (usdList ? "USD" : SETTLEMENT_CURRENCY)) || requested.current)
       return;
     requested.current = true;
     void fetch("/api/display-currency")
@@ -83,7 +83,7 @@ export function DisplayCurrencyProvider({ children, usdList = false }: { childre
       .catch(() => {
         if (mounted.current) setFailed(true);
       });
-  }, [currency, preferenceLoaded, usdList]);
+  }, [currency, preferenceLoaded, usdList, requireRates]);
   function choose(value: DisplayCurrency) {
     setCurrency(value);
     try {

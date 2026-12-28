@@ -807,6 +807,10 @@ test('Production Billing navigates from Overview and reloads the exact verified 
     await expect(plans.getByRole('article').filter({hasText:'Team'})).toContainText(/USD\s*16\.99/);
     await expect(plans).toContainText('25,000 event credits');
     await expect(plans).toContainText('250,000 events / period');
+    const history=page.getByRole('region',{name:'Payment history table'});
+    await expect(history).toContainText('USD 16.99');
+    await expect(history).toContainText('≈ USD 5.90');
+    await expect(history).not.toContainText('GHS');
     await expect(page.getByText(/Local dashboard preview|Local billing preview|PREVIEW_FLEX_/)).toHaveCount(0);
     await expect(page.locator('aside')).toContainText('Billing BFF fixture');
     await expect(page.getByRole('button',{name:'Get Flex quote'})).toBeVisible();
@@ -1311,6 +1315,19 @@ test('live API key trash requires exact name and deletes active, revoked and exp
   await expect(row(names[0])).toHaveCount(0);
   expect(keys).toHaveLength(1);
   expect(await page.evaluate(()=>JSON.stringify(localStorage)+JSON.stringify(sessionStorage))).not.toContain(ids[0]);
+});
+
+test('Production customer portal requires an upgrade on Free',async({page})=>{
+  const project='11111111-1111-1111-1111-111111111111', account='22222222-2222-2222-2222-222222222222';
+  await page.route('**/api/dashboard/live**',route=>route.fulfill({json:{
+    user:{id:12,email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:account,account_name:'Fixture',role:'owner'}],
+    projects:[{id:project,account_id:account,account_name:'Fixture',name:'Project',slug:'project',environment:'production',role:'owner',is_active:true}]}}));
+  await page.route('**/portal-sessions',route=>route.fulfill({status:403,json:{detail:"Customer Portal requires Flex or higher."}}));
+  await page.goto('/dashboard?mode=production&section=portal');
+  await expect(page.getByText('Customer Portal · Requires Flex+')).toBeVisible();
+  await expect(page.getByLabel('Portal Brand Name')).toHaveCount(0);
+  await page.getByRole('button',{name:'View upgrade options'}).click();
+  await expect(page).toHaveURL(/section=billing/);
 });
 
 test('Production customer portal scopes subscriptions and revokes access',async({page,context})=>{

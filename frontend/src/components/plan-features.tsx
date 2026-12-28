@@ -37,7 +37,7 @@ const planContent: Record<
       "Production & Testing environments with Test Webhook Studio",
       "Email failure alerts",
       "Credit exhaustion protection for up to 24 hours",
-      "Hookstride-branded customer portal & event polling streams",
+      "Event polling streams",
     ],
     retentionLabel: "7-day event retention",
     limits: [1, 3, 3, "No plan cap", 5, 100, 1, 1],

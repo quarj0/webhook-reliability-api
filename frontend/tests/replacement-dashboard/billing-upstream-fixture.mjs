@@ -38,7 +38,11 @@ export async function billingFixture(request, response) {
         credits_per_purchase:25000, monthly_event_quota:null},
       team:{amount_major:173, currency:"GHS", description:"Backend-priced Team", billing_kind:"prepaid",
         credits_per_purchase:0, monthly_event_quota:250000}},
-      records:[],
+      records:[{reference:"whr_a15b700facade0000000000000000001",plan_code:"team",
+        currency:"GHS",amount_minor:17300,list_currency:"USD",list_amount_minor:1699,
+        status:"success",created_at:"2026-01-01T00:00:00Z"},
+        {reference:"whr_a15b700facade0000000000000000002",plan_code:"flex",currency:"GHS",
+         amount_minor:5900,status:"success",created_at:"2025-12-01T00:00:00Z"}],
     });
   }
   if (!usdOnly && request.method === "POST" && request.url === root + "billing/flex-checkout/") {

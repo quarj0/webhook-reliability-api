@@ -39,7 +39,6 @@ const TIERS = [
     features: [
       "Inbound & outbound webhooks, signing, retries & manual DLQ replay",
       "Delivery Inspector, searchable logs & email failure alerts",
-      "Hookstride-branded customer portal",
       "Credit exhaustion protection for up to 24 hours",
     ],
   },

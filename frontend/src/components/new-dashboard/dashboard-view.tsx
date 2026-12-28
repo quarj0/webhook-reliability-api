@@ -828,7 +828,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
 
                 {/* Customer-facing webhook portal preview */}
                 {!showNoProjectEmptyState && activeNav === "portal" && (
-                  <CustomerPortalSection
+                  <CustomerPortalSection onBilling={() => setActiveNav("billing")}
                     key={activeProjectId} projectId={activeProjectId}
                     activeEnvironment={activeEnvironment}
                     setSelectedEventId={setSelectedEventId}
