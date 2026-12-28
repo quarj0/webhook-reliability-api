@@ -243,42 +243,7 @@ BEGIN
  THEN RAISE EXCEPTION USING ERRCODE='HS401',MESSAGE='invalid private command scope'; END IF;
  IF EXISTS(SELECT FROM unnest(ARRAY['actor','session','membership','workspace','project','handoff','request_id']) field
     WHERE jsonb_typeof(command->field) IS DISTINCT FROM 'string'
-      OR command->>field COLLATE "C"!~'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}
-   parsed:=(command->>'destination')::uuid;
-   IF NOT EXISTS(SELECT FROM public.webhooks_endpoint e
-       JOIN hookstride_data.destinations d ON d.project_id=e.project_id AND d.id=e.id
-       WHERE e.id=parsed AND e.project_id=(command->>'project')::uuid
-         AND e.is_active AND e.transport='http' AND d.active AND d.transport='http'
-       FOR SHARE OF e,d NOWAIT)
-   THEN RAISE EXCEPTION USING ERRCODE='HS404',MESSAGE='private destination unavailable'; END IF;
- END IF;
- RETURN hookstride_data.versioned_private_control_scope(
-   (command->>'actor')::uuid,(command->>'session')::uuid,(command->>'membership')::uuid,
-   (command->>'workspace')::uuid,(command->>'project')::uuid,(command->>'handoff')::uuid,
-   generation,command->>'role',action,expires,command->>'mfa_mode'='deferred');
-EXCEPTION WHEN invalid_text_representation OR numeric_value_out_of_range OR lock_not_available THEN
- RAISE EXCEPTION USING ERRCODE='HS401',MESSAGE='invalid private command scope';
-END;
-$scope$;
-REVOKE ALL ON FUNCTION hookstride_data.versioned_private_control_command_scope(jsonb,uuid,text,text) FROM PUBLIC;
-
-CREATE FUNCTION hookstride_data.versioned_private_control_capability(command jsonb,key_id text)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $cap$
-DECLARE pin record; generation bigint; selected_plan text;
-BEGIN
- SELECT * INTO STRICT pin FROM hookstride_data.versioned_private_control_role_state('private_control_listener');
- IF command->>'action' NOT IN('studio_capability','replay_capability') THEN
-   RAISE EXCEPTION USING ERRCODE='HS401',MESSAGE='invalid private capability'; END IF;
- generation:=hookstride_data.versioned_private_control_command_scope(
-   command,pin.target_id,pin.runtime_manifest_digest,key_id);
- selected_plan:=hookstride_data.versioned_replay_current_plan((command->>'project')::uuid);
- RETURN jsonb_build_object('contract',command->>'contract','project',command->>'project',
-  'workspace',command->>'workspace','handoff',command->>'handoff','generation',generation,
-  'single',true,'bulk',coalesce(selected_plan IN('flex','team','custom'),false),'max_batch',25);
-END;
-$cap$;
-REVOKE ALL ON FUNCTION hookstride_data.versioned_private_control_capability(jsonb,text) FROM PUBLIC;
-
+      OR (command->>field) COLLATE "C"!~'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
       OR command->>field='00000000-0000-0000-0000-000000000000')
  THEN RAISE EXCEPTION USING ERRCODE='HS401',MESSAGE='invalid private command identity'; END IF;
  IF action IN('studio','quick','studio_capability') THEN
