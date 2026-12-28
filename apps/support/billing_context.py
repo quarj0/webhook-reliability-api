@@ -64,7 +64,46 @@ def verified_read_reply(question, project, user):
             "before reviewing billing.",
             None,
         )
+    membership = AccountMembership.objects.filter(
+        user=user, account=project.account, is_active=True,
+    ).first()
+    if membership is None:
+        return ("Choose a project you can access to read its allowance.", "select_project")
     facts = usage_snapshot(project)
+    if facts.get("schema_version") == 2:
+        snapshot = facts["versioned_balance"]
+        if not snapshot["available"]:
+            return (
+                "The verified workspace credit balance is temporarily unavailable. "
+                "I cannot infer another plan or remaining credits.",
+                "project_actions",
+            )
+        bands = []
+        for lot in snapshot["balances"][:6]:
+            policy = (
+                "grandfathered event credits" if lot["policy"] == "event-v1"
+                else "64 KiB payload units"
+            )
+            bands.append(
+                f"{lot['kind'].title()}: **{lot['remaining']:,}** remaining of "
+                f"**{lot['allocated']:,}** {policy}"
+            )
+        summary = (
+            f"The verified workspace plan is **{snapshot['plan'].title()}**. "
+            "Separate balances: " + "; ".join(bands) + ". "
+            "These units are not interchangeable and are not delivered-event counts."
+        )
+        if len(snapshot["balances"]) > 6:
+            summary += " Review the remaining individual credit lots in billing."
+        if not snapshot["runtime_available"]:
+            summary += " Current delivery admission readiness could not be verified."
+        if re.search(r"\b(?:payment|transaction|receipt|refund)\w*\b", text):
+            summary += (
+                " The workspace owner can review recorded payments in Project assistance."
+                if membership.role == AccountMembership.Role.OWNER
+                else " Payment history is restricted to the workspace owner."
+            )
+        return summary, "project_actions"
     label = facts["effective_plan"]
     window = {
         "calendar_month": "the current calendar month",
@@ -93,9 +132,6 @@ def verified_read_reply(question, project, user):
         "Accepted-event totals are not delivered-event totals or credit balances; "
         "use the recorded billing terms for the applicable metering unit."
     )
-    membership = AccountMembership.objects.filter(
-        user=user, account=project.account, is_active=True
-    ).first()
     if re.search(r"\b(?:payment|transaction|receipt|refund)\w*\b", text):
         summary += (
             " The workspace owner can review recorded payments in Project assistance."

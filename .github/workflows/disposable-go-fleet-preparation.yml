@@ -4,6 +4,14 @@ on:
     branches: ['**']
     paths:
       - .github/workflows/disposable-go-fleet-preparation.yml
+      - apps/billing/workspace_downgrade.py
+      - apps/billing/control_api.py
+      - tests/test_workspace_team_downgrade.py
+      - tests/test_go_workspace_escrow.py
+      - apps/controlplane/go_replay_publisher_preflight.py
+      - tests/test_go_replay_publisher_preflight.py
+      - tests/test_go_fleet_commission_preflight.py
+      - deploy/go-staging/render-auto-replay-install.sh
       - apps/controlplane/go_fleet_preparation.py
       - apps/controlplane/go_project_sync.py
       - apps/api_keys/**
@@ -95,6 +103,14 @@ on:
     branches: [backend-dev]
     paths:
       - .github/workflows/disposable-go-fleet-preparation.yml
+      - apps/billing/workspace_downgrade.py
+      - apps/billing/control_api.py
+      - tests/test_workspace_team_downgrade.py
+      - tests/test_go_workspace_escrow.py
+      - apps/controlplane/go_replay_publisher_preflight.py
+      - tests/test_go_replay_publisher_preflight.py
+      - tests/test_go_fleet_commission_preflight.py
+      - deploy/go-staging/render-auto-replay-install.sh
       - apps/destinations/mtls*.py
       - apps/destinations/inbound_mtls*.py
       - apps/destinations/migrations/**
@@ -163,6 +179,47 @@ jobs:
       - name: Build disposable Go fixture
         working-directory: dataplane
         run: go build -o "$RUNNER_TEMP/hookstride-go-fleet" .
+      - name: Verify optional replay publisher absence and exact installed role
+        env:
+          GO_PORT: ${{ job.services.go.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          HOOKSTRIDE_REPLAY_PREFLIGHT_FIXTURE: "1"
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_TEST_BINARY="$RUNNER_TEMP/hookstride-go-fleet"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/replay-preflight.xml" tests/test_go_replay_publisher_preflight.py
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "replay-preflight.xml").findall(".//testcase")
+          assert len(cases) == 1 and len(cases[0]) == 0
+          assert cases[0].get("name") == "test_replay_publisher_absence_partial_and_exact_installed_role"
+          PY
+      - name: Verify interim Team downgrade against real source and Go paid grant
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          GO_PORT: ${{ job.services.go.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          export HOOKSTRIDE_ESCROW_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
+          HOOKSTRIDE_DATA_PLANE_DATABASE_URL="$HOOKSTRIDE_ESCROW_TEST_DATABASE_URL" "$RUNNER_TEMP/hookstride-go-fleet" init-schema
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/downgrade.xml" \
+            tests/test_workspace_team_downgrade.py \
+            tests/test_go_workspace_escrow.py::GoWorkspaceEscrowIntegrationTests::test_legacy_team_nonrenewal_preserves_paid_usage_and_reports_reconciliation
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "downgrade.xml").findall(".//testcase")
+          names = {case.get("name") for case in cases if len(case) == 0}
+          assert len(cases) == 11 and len(names) == 11, "owner/session/escrow downgrade fixture did not pass"
+          assert "test_legacy_team_nonrenewal_preserves_paid_usage_and_reports_reconciliation" in names
+          PY
       - name: Verify fleet preparation across both PostgreSQL databases
         env:
           DJANGO_PORT: ${{ job.services.django.ports[5432] }}

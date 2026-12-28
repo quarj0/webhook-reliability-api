@@ -46,6 +46,10 @@ from apps.billing.views import (
     _reconcile_verified_payment,
     usd_checkout_scope,
 )
+from apps.billing.workspace_downgrade import (
+    lock_workspace_renewal_owner,
+    workspace_downgrade_state,
+)
 from apps.billing.workspace_entitlements import (
     commercial_plan,
     flex_credits,
@@ -60,6 +64,7 @@ from apps.controlplane.models import (
     BillingRecord,
     BillingRefund,
     ProjectSubscription,
+    WorkspaceAuditEvent,
 )
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.ingress.route_conditions import legacy_advanced_route_plan_available
@@ -157,7 +162,7 @@ def _workspace_plan_access(project, notification_credits):
 
 
 class BillingOverviewView(ControlPlaneAuthenticatedView):
-    @extend_schema(responses={200: dict})
+    @extend_schema(responses={200: dict, 503: dict})
     def get(self, request, project_id):
         project = _owner(request.user, project_id)
         subscription = project.subscription
@@ -169,6 +174,54 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
         refunds = BillingRefund.objects.filter(
             billing_record__subscription=subscription,
         ).select_related("billing_record").order_by("-updated_at")[:50]
+        allowance = usage_snapshot(project)
+        if allowance.get("schema_version") == 2:
+            # Do not present legacy payment offers, renewal dates, or quota
+            # as the currently purchased versioned authority. Historical
+            # records remain readable through the same owner scope.
+            verified = allowance["versioned_balance"]
+            return Response({
+                "schema_version": 2,
+                "billing_authority": "versioned",
+                "legacy_checkout_available": False,
+                "workspace_allowance": allowance,
+                "commercial_plan": verified["plan"],
+                "subscription": None,
+                "workspace_team_change": None,
+                "workspace_downgrade": None,
+                "plans": {},
+                "notification_credits": credit_snapshot(project.account_id),
+                "records": [
+                    {
+                        "reference": record.external_id,
+                        "plan_code": record.plan_code,
+                        "amount_minor": record.amount_minor,
+                        "currency": record.currency,
+                        "status": record.customer_status,
+                        "created_at": record.created_at,
+                        **({
+                            "list_amount_minor": record.usdcheckoutquote.list_amount_minor,
+                            "list_currency": "USD",
+                        } if hasattr(record, "usdcheckoutquote") else {}),
+                    }
+                    for record in records
+                ],
+                "refunds": [
+                    {
+                        "id": str(refund.id),
+                        "payment_reference": refund.billing_record.external_id,
+                        "refund_reference": refund.refund_reference,
+                        "amount_minor": refund.amount_minor,
+                        "currency": refund.currency,
+                        "status": refund.status,
+                        "requires_review": refund.requires_review,
+                        "entitlement_adjusted": refund.entitlement_adjusted,
+                        "updated_at": refund.updated_at,
+                    }
+                    for refund in refunds
+                ],
+            }, status=200 if verified["available"] else 503,
+                headers={"Cache-Control": "private, no-store"})
         notification_credits = credit_snapshot(project.account_id)
         plans = _plan_catalog()
         preview = staging_catalog_preview(
@@ -178,6 +231,8 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
             override=bool(os.getenv("BILLING_PLANS_JSON", "").strip()),
             revised=settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG,
         )
+        team_change = workspace_team_change(project.account_id)
+        current_plan = commercial_plan(project.account_id)
         return Response(
             {
                 "refunds": [
@@ -194,9 +249,12 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     }
                     for refund in refunds
                 ],
-                "workspace_allowance": usage_snapshot(project),
+                "workspace_allowance": allowance,
                 "workspace_plan_features": _workspace_plan_access(project, notification_credits),
-                "workspace_team_change": workspace_team_change(project.account_id),
+                "workspace_team_change": team_change,
+                "workspace_downgrade": workspace_downgrade_state(
+                    project.account_id, team=team_change, plan=current_plan,
+                ),
                 "notification_credits": notification_credits,
                 "subscription": {
                     "plan_code": subscription.plan_code,
@@ -219,7 +277,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                 "resource_limits": _resource_limits_catalog(),
                 "resource_limits_unlimited": sorted(UNLIMITED_CONNECTION_RESOURCES),
                 "plan_quote_verification": True,
-                "commercial_plan": commercial_plan(project.account_id),
+                "commercial_plan": current_plan,
                 "plan_limits": {
                     plan: {
                         "retention_days": days,
@@ -463,10 +521,77 @@ class BillingRenewalView(ControlPlaneAuthenticatedView):
 
 
 class WorkspaceTeamRenewalView(ControlPlaneAuthenticatedView):
-    @extend_schema(request=None, responses={200: dict})
+    @extend_schema(request=None, responses={200: dict, 409: dict})
     def delete(self, request, project_id):
-        project = _owner(request.user, project_id)
-        return Response(cancel_workspace_team_renewal(project.account_id))
+        with transaction.atomic():
+            project = lock_workspace_renewal_owner(request, project_id)
+            from apps.billing.versioned_balance_api import has_versioned_allowance_history
+
+            if has_versioned_allowance_history(project.account_id):
+                return Response({
+                    "code": "VERSIONED_BILLING_REQUIRED",
+                    "detail": "Use the current versioned billing authority.",
+                }, status=409)
+            return Response(cancel_workspace_team_renewal(project.account_id))
+
+
+class WorkspaceDowngradeSerializer(serializers.Serializer):
+    target_plan = serializers.ChoiceField(choices=["free"])
+    expected_paid_until = serializers.DateTimeField()
+    confirm = serializers.BooleanField()
+
+    def validate(self, attrs):
+        if set(self.initial_data) != {"target_plan", "expected_paid_until", "confirm"}:
+            raise serializers.ValidationError("Confirm the exact Free fallback and paid end date.")
+        if self.initial_data["confirm"] is not True:
+            raise serializers.ValidationError("Explicit downgrade confirmation is required.")
+        return attrs
+
+
+class WorkspaceDowngradeView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=WorkspaceDowngradeSerializer, responses={200: dict, 409: dict})
+    def post(self, request, project_id):
+        serializer = WorkspaceDowngradeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        expected = serializer.validated_data["expected_paid_until"]
+        with transaction.atomic():
+            project = lock_workspace_renewal_owner(request, project_id)
+            from apps.billing.versioned_balance_api import has_versioned_allowance_history
+
+            if has_versioned_allowance_history(project.account_id):
+                return Response({
+                    "code": "VERSIONED_BILLING_REQUIRED",
+                    "detail": "Use the current versioned billing authority.",
+                }, status=409)
+            before = workspace_downgrade_state(project.account_id)
+            if (
+                before["state"] not in {"available", "nonrenewing"}
+                or before["paid_until"] != expected
+            ):
+                return Response({
+                    "detail": "The workspace billing state changed; refresh before confirming.",
+                    "workspace_downgrade": before,
+                }, status=409)
+            if before["state"] == "available":
+                # Existing provider consent and every pending payment record
+                # remain historically auditable. Only future renewal authority
+                # is removed; do not contact Paystack or edit a paid grant.
+                cancel_workspace_team_renewal(project.account_id)
+                after = workspace_downgrade_state(project.account_id)
+                if after["state"] != "nonrenewing" or after["paid_until"] != expected:
+                    raise ValidationError(
+                        "The workspace billing state changed; no change was made."
+                    )
+                WorkspaceAuditEvent.objects.create(
+                    account_id=project.account_id, actor=request.user,
+                    action="workspace_team_nonrenewal", subject=str(project.pk),
+                    metadata={"paid_until": expected.isoformat(), "target_plan": "free"},
+                )
+            else:
+                # A duplicate confirmation cannot create another audit event
+                # or imply a new entitlement. The pass was already nonrenewing.
+                after = before
+            return Response({"workspace_downgrade": after})
 
 
 class BillingVerifyView(ControlPlaneAuthenticatedView):

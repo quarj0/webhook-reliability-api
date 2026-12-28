@@ -134,3 +134,29 @@ provider retry is idempotent and a nonce cannot be reused for another receipt.
 The independent actual ordinary edge/origin commissioning receipt, actual
 runtime key mount and reviewed restricted meter integration are still
 required. Never treat this synthetic test as a live edge or billing receipt.
+
+
+## Dashboard balance read contract
+
+The ordinary authenticated `GET /control/v2/projects/{project_id}/allowance/`
+keeps the current schema-1 response for a never-versioned workspace, including
+the existing restricted Go usage observation. Pending paid checkout alone does
+not change that contract.
+
+An activated versioned source history selects `allowance.schema_version=2`
+and the exact nested `versioned_balance` receipt. This path never calls the
+legacy observer. It reads the separate immutable lot/period policies under the
+same workspace advisory and source account lock as billing writes, rechecks the
+selected project's active membership, and records an actual database observation
+time when the exact balance is available. A missing or busy verifier produces
+HTTP 503 with a schema-2 unavailable receipt, never another plan or zero credit.
+Legacy arithmetic fields are null: do not sum grandfathered `event-v1` credits
+with `payload-64kib-v1` units. The actual purchased bands have separate
+`allocated`, `consumed`, `remaining`, `policy`, period dates and rollover terms.
+
+The owner billing overview reports the same versioned receipt, keeps authorized
+project payment history, and does not present legacy offers or renewal
+configuration as the current purchased terms. The interim legacy Team downgrade
+and renewal DELETE are refused once versioned history exists. The future
+dashboard needs the explicit schema-2 contract before any live versioned
+commissioning; schema-1 customers and the existing DEV QA are unchanged.

@@ -1,6 +1,6 @@
 """projects API controllers for the Hookstride Control API."""
 
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -10,6 +10,7 @@ from rest_framework import status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.billing.go_allowance_observation import observe_current_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
@@ -70,6 +71,9 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         responses=ControlProjectSerializer(many=True),
     )
     def get(self, request):
+        # An ambiguous environment cannot produce a scoped inventory receipt.
+        if len(request.query_params.getlist("environment")) > 1:
+            raise ValidationError({"environment": ["Choose exactly one environment."]})
         filters = ProjectEnvironmentFilterSerializer(data=request.query_params)
         filters.is_valid(raise_exception=True)
         environment = filters.validated_data["environment"]
@@ -98,7 +102,14 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
             and request.headers.get("X-Hookstride-Project-Report") == "1"
         ):
             _attach_project_reports(projects, rows)
-        return Response(rows, headers={"Cache-Control": "private, no-store"})
+        # This receipt confirms the actual authenticated, environment-scoped
+        # inventory above, including empty results. It is not an authorization
+        # token: callers must still validate the requested project and role
+        # against these fresh rows and the operation's own authorization.
+        return Response(rows, headers={
+            "Cache-Control": "private, no-store",
+            "X-Hookstride-Project-Environment": f"v1:{environment}",
+        })
 
     @extend_schema(request=ProjectCreateSerializer, responses={201: ControlProjectSerializer})
     @transaction.atomic
@@ -236,3 +247,90 @@ class ProjectUsageView(ControlPlaneAuthenticatedView):
                 ),
             }
         )
+
+
+class ProjectAllowanceView(ControlPlaneAuthenticatedView):
+    """Fresh, scoped allowance only: no usage-row creation or history query."""
+
+    @extend_schema(responses={200: dict, 503: dict})
+    def get(self, request, project_id):
+        from apps.billing.versioned_balance_api import (
+            dashboard_allowance_envelope,
+            dashboard_balance_snapshot,
+            has_versioned_allowance_history,
+            unavailable,
+        )
+
+        # Atomic read snapshot prevents a concurrent usage publication from
+        # producing a newer timestamp paired with older counters (or vice versa).
+        with transaction.atomic():
+            # A normal hosted request is a standalone transaction. TestCase or
+            # an enclosing transaction must never attempt to reset isolation.
+            if connection.vendor == "postgresql" and len(connection.atomic_blocks) == 1:
+                with connection.cursor() as cursor:
+                    cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                    cursor.execute("SET LOCAL statement_timeout = '3s'")
+            project, membership = get_project_membership(request.user, project_id)
+            if project.environment != Project.Environment.PRODUCTION:
+                raise PermissionDenied("This allowance is only available for Production projects.")
+            try:
+                with transaction.atomic():
+                    has_history = has_versioned_allowance_history(project.account_id)
+            except DatabaseError:
+                has_history = True
+            if not has_history:
+                period = current_period_start()
+                observation, complete, basis = observe_current_workspace(project, period)
+                return Response({
+                    "project": str(project.pk),
+                    "workspace": str(project.account_id),
+                    "environment": project.environment,
+                    "allowance": usage_snapshot(
+                        project, observation=observation, observation_complete=complete,
+                        observation_basis=basis, observation_period=period,
+                    ),
+                }, headers={"Cache-Control": "private, no-store"})
+
+        # Same-DB versioned authority needs non-mutating row/advisory locks;
+        # it must not use the old private legacy observer or its read-only
+        # transaction. The new helper acquires the exact workspace fence.
+        def check_scope():
+            from apps.controlplane.models import ControlToken
+
+            current_project = Project.objects.select_for_update(nowait=True).filter(
+                pk=project.pk, account_id=project.account_id, is_active=True,
+                environment=Project.Environment.PRODUCTION,
+            ).first()
+            member = AccountMembership.objects.select_for_update(nowait=True).filter(
+                pk=membership.pk, account_id=project.account_id,
+                user_id=request.user.pk, is_active=True,
+            ).first()
+            if member is None or current_project is None:
+                raise PermissionDenied("The authorized project scope is unavailable.")
+            if isinstance(request.auth, ControlToken):
+                token = (
+                    ControlToken.objects.select_related("user").select_for_update(nowait=True)
+                    .filter(pk=request.auth.pk, user_id=request.user.pk).first()
+                )
+                if token is None or not token.is_usable():
+                    raise PermissionDenied("The authenticated session is unavailable.")
+                if token.login_method == ControlToken.LoginMethod.SAML:
+                    from apps.security.saml_scope import _validated_saml_scope
+
+                    if getattr(request.auth, "saml_account_id", None) != project.account_id:
+                        raise PermissionDenied("This project is outside the workspace session.")
+                    _validated_saml_scope(
+                        token, lock=True, account_id=project.account_id,
+                        membership_id=member.pk,
+                    )
+
+        snapshot = dashboard_balance_snapshot(
+            project.account_id, check_scope=check_scope,
+        ) or unavailable()
+        return Response({
+            "project": str(project.pk),
+            "workspace": str(project.account_id),
+            "environment": project.environment,
+            "allowance": dashboard_allowance_envelope(snapshot),
+        }, status=200 if snapshot["available"] else 503,
+            headers={"Cache-Control": "private, no-store"})

@@ -28,6 +28,7 @@ from apps.billing.control_api import (
     BillingRenewalView,
     BillingVerifyView,
     FlexBillingCheckoutView,
+    WorkspaceDowngradeView,
     WorkspaceTeamRenewalView,
 )
 from apps.billing.usd_checkout_api import UsdCheckoutView, UsdQuoteView
@@ -576,6 +577,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/billing/workspace-team-renewal/",
         WorkspaceTeamRenewalView.as_view(),
         name="control-workspace-team-renewal",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/workspace-downgrade/",
+        WorkspaceDowngradeView.as_view(),
+        name="control-workspace-downgrade",
     ),
     path(
         "projects/<uuid:project_id>/billing/verify/",

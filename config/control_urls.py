@@ -18,6 +18,7 @@ def control_urlpatterns():
     from apps.events.advanced_analytics import ProjectAdvancedAnalyticsView
     from apps.ingress.control_api import IncomingBindingDetailView, IncomingRegistrationRotateView
     from apps.ingress.registration import V2RegisterReferenceView
+    from apps.projects.api_views import ProjectAllowanceView
     from apps.security.cli_device_api import (
         CLIDeviceDecideView,
         CLIDeviceInspectView,
@@ -48,6 +49,13 @@ def control_urlpatterns():
                 name="control-cli-device-decide",
             ),
         ]
+    )
+    routes.append(
+        path(
+            "control/v2/projects/<uuid:project_id>/allowance/",
+            ProjectAllowanceView.as_view(),
+            name="control-project-allowance",
+        )
     )
     routes.append(
         path(

@@ -453,6 +453,72 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 )
                 if plan=="custom":
                     self.assertEqual(balance.data["delivery_capacity_per_second"],100)
+                allowance_path=f"/control/v2/projects/{project.pk}/allowance/"
+                with patch(
+                    "apps.projects.api_views.observe_current_workspace",
+                    side_effect=AssertionError(
+                        "versioned authority must not use legacy observation",
+                    ),
+                ):
+                    allowance=client.get(allowance_path,secure=True)
+                self.assertEqual(allowance.status_code,200,allowance.data)
+                self.assertEqual(allowance["Cache-Control"],"private, no-store")
+                data=allowance.data["allowance"]
+                self.assertEqual(data["schema_version"],2)
+                self.assertEqual(data["effective_plan"],plan)
+                self.assertIsNone(data["event_quota"])
+                self.assertIsNone(data["workspace_monthly_events"])
+                self.assertIsNone(data["events_remaining"])
+                self.assertEqual(data["versioned_balance"]["balances"],balance.data["balances"])
+                self.assertIsNotNone(data["versioned_balance"]["observed_at"])
+                self.assertTrue(data["versioned_balance"]["runtime_available"])
+                from apps.support.billing_context import verified_read_reply
+
+                support_reply,_=verified_read_reply(
+                    "How many credits remain?",project,owner,
+                )
+                self.assertIn("64 KiB payload units",support_reply)
+                self.assertIn(f"{selection['event_units']-1:,}",support_reply)
+                self.assertNotIn("No configured event cap",support_reply)
+                overview=client.get(prefix,secure=True)
+                self.assertEqual(overview.status_code,200,overview.data)
+                self.assertEqual(overview.data["billing_authority"],"versioned")
+                self.assertFalse(overview.data["legacy_checkout_available"])
+                self.assertIsNone(overview.data["subscription"])
+                self.assertIsNone(overview.data["workspace_downgrade"])
+                self.assertEqual(overview.data["plans"],{})
+                self.assertEqual(
+                    overview.data["workspace_allowance"]["versioned_balance"]["balances"],
+                    balance.data["balances"],
+                )
+                self.assertEqual(
+                    client.delete(prefix+"workspace-team-renewal/",secure=True).status_code,409,
+                )
+                self.assertEqual(
+                    client.post(prefix+"workspace-downgrade/",{
+                        "confirm":True,"target_plan":"free",
+                        "expected_paid_until":timezone.now().isoformat(),
+                    },format="json",secure=True).status_code,409,
+                )
+                foreign_owner=verified_user(
+                    email=f"foreign-allowance-{plan}@example.invalid",
+                    workspace_name=f"Foreign QA {plan}",
+                )
+                foreign=client_for(foreign_owner).get(allowance_path,secure=True)
+                self.assertIn(foreign.status_code,{403,404})
+                self.assertNotIn("allowance",foreign.data)
+                # A real second restricted TLS session holds the same
+                # workspace advisory lock. A busy read must not show zero or
+                # fall back to a schema-1 Free/Team balance.
+                with connect(qa.dsn("router"),autocommit=True) as blocker,blocker.transaction():
+                    blocker.execute(
+                        "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+                        (f"hookstride-go-escrow:{workspace}",),
+                    )
+                    busy=client.get(allowance_path,secure=True)
+                    self.assertEqual(busy.status_code,503,busy.data)
+                    self.assertFalse(busy.data["allowance"]["versioned_balance"]["available"])
+                    self.assertIsNone(busy.data["allowance"]["events_remaining"])
                 self._exercise_paid_refund_lifecycle(
                     qa,workspace,project,plan,purchase,charge,payment,env,client,prefix,prepare,
                 )
@@ -611,6 +677,13 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
             self.assertEqual(len(after.data["balances"]),1)
             self.assertEqual(after.data["balances"][0]["remaining"],25000)
             self.assertTrue(after.data["balances"][0]["rollover"])
+            allowance=client.get(f"/control/v2/projects/{project.pk}/allowance/",secure=True)
+            self.assertEqual(allowance.status_code,200,allowance.data)
+            self.assertEqual(allowance.data["allowance"]["effective_plan"],"flex")
+            self.assertEqual(
+                allowance.data["allowance"]["versioned_balance"]["balances"],
+                after.data["balances"],
+            )
             qa.go_test("TestVersionedNewProjectCommissionHTTPS",{
                 **env,"HOOKSTRIDE_NEW_PROJECT_MODE":"funded-residual",
             })
@@ -628,6 +701,12 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
             after=client.get(prefix+"versioned-balance/",secure=True)
             self.assertFalse(after.data["runtime_available"])
             self.assertIsNone(after.data["plan"])
+            allowance=client.get(f"/control/v2/projects/{project.pk}/allowance/",secure=True)
+            self.assertEqual(allowance.status_code,503,allowance.data)
+            self.assertEqual(allowance.data["allowance"]["schema_version"],2)
+            self.assertIsNone(allowance.data["allowance"]["effective_plan"])
+            self.assertIsNone(allowance.data["allowance"]["workspace_monthly_events"])
+            self.assertIsNone(allowance.data["allowance"]["versioned_balance"]["balances"])
             with connection.cursor() as cursor:
                 cursor.execute(
                     "SELECT count(*) FROM hookstride_data.events WHERE project_id=%s",(project.pk,),

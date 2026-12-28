@@ -115,7 +115,7 @@ _private_v2_marker = "X-Hookstride-Private-History-V2"
 _private_history_fixed_paths = frozenset({
     "events/", "events/export/", "stats/", "delivery-metrics/", "delivery-throughput/",
     "delivery-history-revision/", "delivery-security/", "destinations/observability/",
-    "advanced-analytics/",
+    "advanced-analytics/", "workspace-allowance/",
     "recovery-notices/", "inbound-source-volume/",
 })
 _uuid_path = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"

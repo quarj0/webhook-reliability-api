@@ -717,6 +717,7 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
         actions = available_actions(membership)
         if cli_workspace_id is not None:
             actions = [action for action in actions if action in CLI_ACTIONS]
+        usage = usage_snapshot(project)
         response = Response(
             {
                 "project": {
@@ -726,9 +727,10 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
                     "is_active": project.is_active,
                 },
                 "subscription": (
-                    ProjectSubscriptionSerializer(subscription).data if subscription else None
+                    ProjectSubscriptionSerializer(subscription).data
+                    if subscription and usage.get("schema_version") != 2 else None
                 ),
-                "usage": usage_snapshot(project),
+                "usage": usage,
                 "role": membership.role,
                 "workspace": {"id": str(project.account_id), "name": project.account.name},
                 "available_actions": actions,

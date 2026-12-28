@@ -168,10 +168,16 @@ def workspace_team_change(account_id):
     paid = tuple(active_paid_subscriptions(account_id))
     team = [row for row in paid if row.plan_code == "team"]
     ends = [row.current_period_end for row in team]
+    renewals = _workspace_team_renewals(account_id)
     return {
         "active": bool(team),
         "paid_until": max(ends) if ends and all(ends) else None,
-        "renewal_configured": _workspace_team_renewals(account_id).exists(),
+        "renewal_configured": renewals.exists(),
+        "renewal_enabled": renewals.filter(
+            provider=ProjectSubscription.Provider.DIRECT, plan_code="team",
+            metadata__has_key="renewal_token",
+        ).exclude(metadata__renewal_token="").exclude(metadata__renewal_token=None).exists(),
+        "renewal_consent_pending": renewals.filter(metadata__has_key="renewal_reference").exists(),
         "payment_pending": BillingRecord.objects.filter(
             subscription__project__account_id=account_id,
             plan_code="team",

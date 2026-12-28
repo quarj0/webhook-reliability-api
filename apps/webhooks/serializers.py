@@ -92,11 +92,13 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
     def get_event_quota(self, obj: UsageMonthly) -> int | None:
         return self._allowance(obj)["event_quota"]
 
-    def get_workspace_plan(self, obj: UsageMonthly) -> str:
+    def get_workspace_plan(self, obj: UsageMonthly) -> str | None:
         return self._allowance(obj)["effective_plan"]
 
-    def get_workspace_monthly_events(self, obj: UsageMonthly) -> int:
+    def get_workspace_monthly_events(self, obj: UsageMonthly) -> int | None:
         allowance = self._allowance(obj)
+        if allowance.get("schema_version") == 2:
+            return None
         if obj.period_start.isoformat() == allowance["period_start"]:
             return allowance["workspace_monthly_events"]
         if not hasattr(self, "_monthly_usage"):

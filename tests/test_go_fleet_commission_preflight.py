@@ -1,3 +1,4 @@
+from io import StringIO
 from unittest.mock import patch
 from uuid import UUID
 
@@ -90,6 +91,51 @@ def test_polling_rejects_unpinned_publisher_before_workspace_scan(preflight, mon
     guards.assert_not_called()
     account.objects.filter.assert_not_called()
     commission.assert_not_called()
+
+
+def test_missing_explicit_replay_authority_fail_closed(preflight, monkeypatch):
+    from apps.controlplane.management.commands import commission_go_fleet
+
+    identity, guards, commission, account, _ = preflight
+    target = commission_go_fleet.psycopg.connect.return_value.__enter__.return_value
+    target.info.dbname = "hookstride_go_staging"
+    monkeypatch.setenv(
+        "HOOKSTRIDE_GO_STAGING_REPLAY_PUBLISHER_DSN", "postgresql://fixture",
+    )
+    with (
+        patch(f"{MODULE}.replay_publisher_ready", return_value=False),
+        pytest.raises(CommandError, match="missing or incomplete"),
+    ):
+        Command().handle(check=True, apply=False, expected_target_id=TARGET)
+    identity.assert_not_called()
+    guards.assert_not_called()
+    commission.assert_not_called()
+    account.objects.filter.assert_not_called()
+
+
+def test_missing_optional_replay_keeps_ordinary_core_preflight(preflight, monkeypatch):
+    from apps.controlplane.management.commands import commission_go_fleet
+
+    identity, guards, commission, account, _ = preflight
+    target = commission_go_fleet.psycopg.connect.return_value.__enter__.return_value
+    target.info.dbname = "hookstride_go_staging"
+    target.info.user = "hookstride_go_fleet_publisher"
+    target.execute.return_value.fetchone.return_value = (True,)
+    monkeypatch.setenv(
+        "HOOKSTRIDE_GO_STAGING_POLLING_PUBLISHER_DSN",
+        "postgresql://hookstride_go_fleet_publisher:fixture@127.0.0.1/"
+        "hookstride_go_staging?sslmode=disable",
+    )
+    monkeypatch.setenv("HOOKSTRIDE_GO_FLEET_PUBLISHER_LOGIN", "hookstride_go_fleet_publisher")
+    stderr = StringIO()
+    with patch(f"{MODULE}.replay_publisher_ready", return_value=False) as replay:
+        Command(stderr=stderr).handle(check=True, apply=False, expected_target_id=TARGET)
+    replay.assert_called_once_with(target, TARGET)
+    identity.assert_called_once()
+    guards.assert_called_once()
+    assert "ordinary delivery remains available" in stderr.getvalue()
+    commission.assert_not_called()
+    account.objects.filter.assert_not_called()
 
 
 @pytest.mark.django_db(transaction=True)

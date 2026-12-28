@@ -6,7 +6,12 @@ from rest_framework.response import Response
 
 from .custom_runtime import custom_workspace_active_terms, custom_workspace_resource_plan
 from .event_plan_runtime import versioned_workspace_resource_plan
-from .models import CustomWorkspacePeriod
+from .models import (
+    CustomGoPeriodAllocation,
+    CustomWorkspacePeriod,
+    EventPlanFreePeriod,
+    EventPlanPurchase,
+)
 from .payment_intents_api import PaymentIntentBase
 from .session_authority import locked_billing_owner
 
@@ -108,6 +113,103 @@ def balance_snapshot(workspace_id):
             }
             for kind, policy, allocated, consumed, starts, ends, _, _, _, _ in rows
         ],
+    }
+
+
+def has_versioned_allowance_history(workspace_id):
+    """Pending payment alone must not replace the existing legacy allowance."""
+    periods = EventPlanFreePeriod.objects.filter(workspace_id=workspace_id).order_by().values(
+        "workspace_id",
+    )
+    purchases = EventPlanPurchase.objects.filter(
+        workspace_id=workspace_id, activated_at__isnull=False,
+    ).order_by().values("workspace_id")
+    custom = CustomWorkspacePeriod.objects.filter(
+        workspace_id=workspace_id, starts_at__isnull=False,
+    ).order_by().values("workspace_id")
+    allocations = CustomGoPeriodAllocation.objects.filter(
+        workspace_id=workspace_id, activation_confirmed_at__isnull=False,
+    ).order_by().values("workspace_id")
+    return periods.union(purchases, custom, allocations, all=True).exists()
+
+
+def dashboard_balance_snapshot(workspace_id, *, check_scope=None):
+    """Read exact separated lots under the same source/target workspace fence.
+
+    None is reserved for a workspace with no activated versioned history.
+    A missing reader, busy workspace, or expired witness is unavailable, not
+    an inferred zero balance or a return to schema 1.
+    """
+    try:
+        with transaction.atomic():
+            has_history = has_versioned_allowance_history(workspace_id)
+    except DatabaseError:
+        return unavailable()
+    if not has_history:
+        return None
+    if connection.vendor != "postgresql":
+        return unavailable()
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0))",
+                (f"hookstride-go-escrow:{workspace_id}",),
+            )
+            if cursor.fetchone() != (True,):
+                return unavailable()
+            cursor.execute(
+                "SELECT id FROM public.webhooks_account WHERE id=%s AND is_active "
+                "FOR NO KEY UPDATE NOWAIT",
+                (workspace_id,),
+            )
+            if cursor.fetchone() != (workspace_id,):
+                return unavailable()
+            if check_scope is not None:
+                check_scope()
+            result = balance_snapshot(workspace_id)
+            if not result["available"]:
+                return unavailable()
+            cursor.execute("SELECT clock_timestamp()")
+            observed = cursor.fetchone()[0]
+            if any(
+                row["ends_at"] is not None and row["ends_at"] <= observed
+                for row in result["balances"]
+            ):
+                return unavailable()
+            return {**result, "observed_at": observed}
+    except DatabaseError:
+        return unavailable()
+
+
+def dashboard_allowance_envelope(snapshot):
+    """Keep historical event counters separate from purchased-unit balances."""
+    from apps.webhooks.usage import current_period_start
+
+    return {
+        "schema_version": 2,
+        "versioned_balance": snapshot,
+        "period_start": current_period_start().isoformat(),
+        "effective_plan": snapshot["plan"],
+        "plan_status": "versioned" if snapshot["available"] else "unavailable",
+        # Compatibility fields remain unknown; old readers must not aggregate
+        # payload units together with grandfathered event-v1 lots.
+        "events_accepted": None,
+        "workspace_events_accepted": None,
+        "workspace_go_events_reconciled": None,
+        "workspace_go_events_reserved": None,
+        "workspace_go_usage_observed_at": None,
+        "workspace_allowance_observation_version": 2,
+        "workspace_allowance_live": False,
+        "workspace_allowance_observation_basis": None,
+        "workspace_monthly_events": None,
+        "workspace_allowance_calendar_used": None,
+        "allowance_type": "versioned",
+        "allowance_window": "versioned",
+        "event_quota": None,
+        "events_remaining": None,
+        "team_periods": [],
+        "flex_credits_remaining": None,
+        "workspace_flex_credits_remaining": None,
     }
 
 
