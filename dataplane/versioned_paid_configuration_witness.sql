@@ -68,7 +68,7 @@ BEGIN
       SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)
    OR NOT pg_try_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||requested_workspace::text,0))
  THEN RETURN; END IF;
- RETURN QUERY SELECT 'event_plan'::text,p.id,p.activation_digest,p.versioned_activation_xid
+ RETURN QUERY SELECT 'event_plan'::text,p.id,p.activation_digest::text,p.versioned_activation_xid
    FROM public.billing_eventplanpurchase p JOIN hookstride_data.event_plan_meter_lots l
       ON l.purchase_id=p.id AND l.workspace_id=p.workspace_id AND l.policy='payload-64kib-v1'
    WHERE p.workspace_id=requested_workspace AND p.versioned_activation_xid=pg_current_xact_id()
@@ -80,7 +80,7 @@ BEGIN
       AND hookstride_data.event_plan_meter_source_matches(l)
    FOR SHARE OF p,l NOWAIT;
  IF to_regclass('hookstride_data.custom_period_grants') IS NOT NULL THEN
-   RETURN QUERY SELECT 'custom'::text,p.id,p.activation_digest,p.versioned_activation_xid
+   RETURN QUERY SELECT 'custom'::text,p.id,p.activation_digest::text,p.versioned_activation_xid
    FROM public.billing_customworkspaceperiod p JOIN hookstride_data.custom_period_grants g
       ON g.period_id=p.id AND g.workspace_id=p.workspace_id
    WHERE p.workspace_id=requested_workspace AND p.versioned_activation_xid=pg_current_xact_id()
