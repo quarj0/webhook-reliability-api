@@ -844,6 +844,165 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
         old.refresh_from_db()
         self.assertEqual(old.consumed,3)
 
+
+    def _exercise_versioned_private_control_source(self,project,workspace,router_login,tls):
+        from apps.controlplane.models import (
+            AccountMembership,
+            ControlToken,
+            UserMFA,
+            UserPublicIdentity,
+        )
+        from apps.security.models import (
+            WorkspaceSAMLBinding,
+            WorkspaceSAMLConfiguration,
+            WorkspaceSAMLSession,
+        )
+        from apps.security.saml_entitlement import workspace_saml_authority
+
+        project.refresh_from_db()
+        actor,_=UserPublicIdentity.objects.get_or_create(user=self.owner)
+        member=AccountMembership.objects.get(account_id=workspace,user=self.owner,is_active=True)
+        token,raw_session=ControlToken.issue(
+            user=self.owner,name="Dashboard session",expires_at=timezone.now()+timedelta(hours=1),
+            mfa_verified=True,login_method="email_code",
+        )
+        self.assertTrue(UserMFA.objects.filter(user=self.owner,confirmed_at__isnull=False).exists())
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT config_generation FROM hookstride_data.projects WHERE id=%s",
+                (project.pk,),
+            )
+            generation=cursor.fetchone()[0]
+        def arguments(**changes):
+            values={
+                "actor_id":actor.public_id,"token_id":token.pk,"membership_id":member.pk,
+                "workspace":workspace,"project":project.pk,"handoff":project.django_admission_epoch,
+                "generation":generation,"role":member.role,"action":"studio",
+                "expires":int(timezone.now().timestamp())+15,"deferred":False,
+            }
+            values.update(changes)
+            return tuple(values.values())
+        statement=("SELECT hookstride_data.versioned_private_control_scope("
+                   "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)")
+        def accepted(**changes):
+            with connection.cursor() as cursor:
+                cursor.execute(statement,arguments(**changes))
+                self.assertEqual(cursor.fetchone(),(generation,))
+        def denied(**changes):
+            with (
+                self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor,
+            ):
+                cursor.execute(statement,arguments(**changes))
+
+        accepted()
+        accepted(action="studio_capability",generation=0)
+        accepted(action="replay")
+        accepted(action="bulk_replay")
+        from rest_framework.request import Request
+        from rest_framework.test import APIRequestFactory
+
+        from apps.events.versioned_control_command import DOMAIN, prepare_command, signer
+
+        request=Request(APIRequestFactory().post(
+            "/private-fixture/",HTTP_AUTHORIZATION="Bearer "+raw_session,
+        ))
+        request.user=self.owner
+        request.auth=token
+        endpoint=Endpoint.objects.filter(project=project,is_active=True,transport="http").first()
+        with override_settings(SECRET_KEY="synthetic-control-signing-root-"+"x"*64):
+            body,key_id,signature=prepare_command(
+                request,project.pk,action="quick",request_id=uuid4(),destination_id=endpoint.pk,
+            )
+            self.assertFalse(connection.in_atomic_block)
+            expected_key,private=signer()
+            self.assertEqual(key_id,expected_key)
+            private.public_key().verify(base64.urlsafe_b64decode(signature+"=="),DOMAIN+body)
+            import json
+
+            signed=json.loads(body)
+            self.assertEqual(
+                (signed["actor"],signed["session"],signed["membership"],signed["target"],
+                 signed["manifest"],signed["generation"],signed["destination"]),
+                (str(actor.public_id),str(token.pk),str(member.pk),str(self.target),"b"*64,
+                 generation,str(endpoint.pk)),
+            )
+            self.assertNotIn(raw_session.encode(),body)
+            result=subprocess.run(
+                [os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"],
+                 "-test.run","^TestVersionedControlCommandPythonEnvelope$","-test.v"],
+                timeout=10,check=False,capture_output=True,text=True,
+                env={
+                    "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                    "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_BODY":base64.b64encode(body).decode(),
+                    "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_PUBLIC":base64.b64encode(
+                        private.public_key().public_bytes_raw(),
+                    ).decode(),
+                    "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_KEYID":key_id,
+                    "HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_SIGNATURE":signature,
+                },
+            )
+            self.assertEqual(result.returncode,0,result.stdout[-3000:])
+            self.assertIn("--- PASS: TestVersionedControlCommandPythonEnvelope",result.stdout)
+            from rest_framework.exceptions import PermissionDenied
+
+            with transaction.atomic(),self.assertRaises(PermissionDenied):
+                prepare_command(
+                    request,project.pk,action="quick",request_id=uuid4(),destination_id=endpoint.pk,
+                )
+        for changes in (
+            {"actor_id":uuid4()},{"token_id":uuid4()},{"membership_id":uuid4()},
+            {"workspace":uuid4()},{"project":uuid4()},{"handoff":uuid4()},
+            {"generation":generation+1},{"role":"viewer"},{"deferred":True},
+            {"expires":int(timezone.now().timestamp())-1},{"action":"unknown"},
+        ):
+            with self.subTest(private_scope=tuple(changes)):
+                denied(**changes)
+        with transaction.atomic():
+            ControlToken.objects.filter(pk=token.pk).update(is_active=False)
+            denied()
+            transaction.set_rollback(True)
+        with transaction.atomic():
+            AccountMembership.objects.filter(pk=member.pk).update(role="viewer")
+            denied()
+            transaction.set_rollback(True)
+        with transaction.atomic():
+            UserMFA.objects.filter(user=self.owner).update(confirmed_at=None)
+            denied()
+            transaction.set_rollback(True)
+        with connect(tls(router_login),autocommit=True) as wrong_role,self.assertRaises(Error):
+            wrong_role.execute(statement,arguments())
+        # A real exact Team-bound source session must retain the same
+        # versioned paid purchase, membership and configuration revision.
+        authority=workspace_saml_authority(workspace)
+        self.assertIsNotNone(authority)
+        configuration=WorkspaceSAMLConfiguration.objects.create(
+            account_id=workspace,certificate_expires_at=timezone.now()+timedelta(hours=1),
+            **authority.binding(),
+        )
+        binding=WorkspaceSAMLBinding.objects.create(
+            membership=member,configuration=configuration,
+            configuration_revision=configuration.revision,trust_updated_at=configuration.updated_at,
+            membership_updated_at=member.updated_at,subject_digest="a"*64,
+        )
+        saml,_=ControlToken.issue(
+            user=self.owner,name="Dashboard session",expires_at=timezone.now()+timedelta(hours=1),
+            mfa_verified=True,login_method="saml",
+        )
+        WorkspaceSAMLSession.objects.create(
+            token=saml,binding=binding,configuration_revision=configuration.revision,
+        )
+        accepted(token_id=saml.pk)
+        with transaction.atomic():
+            WorkspaceSAMLConfiguration.objects.filter(pk=configuration.pk).update(revision=uuid4())
+            denied(token_id=saml.pk)
+            transaction.set_rollback(True)
+        with transaction.atomic():
+            WorkspaceSAMLConfiguration.objects.filter(pk=configuration.pk).update(
+                versioned_team_activation_digest="f"*64,
+            )
+            denied(token_id=saml.pk)
+            transaction.set_rollback(True)
+
     def test_actual_active_legacy_free_paid_configuration_atomic(self):
         from apps.billing.operational_readiness import operational_evidence
         from apps.controlplane.go_versioned_project_commission import (
@@ -894,7 +1053,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 "versioned_paid_activation_configuration.sql",
                 "versioned_paid_configuration_witness.sql","versioned_paid_inbound_projection.sql",
                 "versioned_paid_polling_projection.sql","versioned_paid_mtls_projection.sql",
-                "versioned_paid_replay_projection.sql",
+                "versioned_paid_replay_projection.sql","versioned_private_control_source.sql",
             ):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
             cursor.execute(
@@ -1257,6 +1416,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                     with patch(gate,return_value=True):
                         purchase=activate_paid_event_plan(**args,prepare_delivery=prepare)
             self.assertIsNotNone(purchase.activated_at)
+            self._exercise_versioned_private_control_source(project,workspace,router_login,tls)
             from apps.destinations.auto_replay import runtime_replay_receipt
 
             project.refresh_from_db()

@@ -17,6 +17,7 @@ on:
       - review/dev-versioned-paid-mtls-atomic-20261228
       - review/dev-versioned-paid-replay-atomic-20261228
       - review/dev-versioned-billing-current-contract-parity-20261228
+      - review/dev-versioned-private-control-source-20261228
       - review/dev-versioned-billing-live-dev-parity-20261228
       - review/dev-versioned-billing-current-dev-compose-20261227
       - review/dev-custom-checkout-authority-20261226
