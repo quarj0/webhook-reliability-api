@@ -854,6 +854,26 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 )
 
         self.assertEqual(publish(),1)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT authority_kind,authority_id,authority_binding "
+                "FROM hookstride_data.versioned_mtls_source_paid_authorities(%s,%s)",
+                (project.pk, workspace),
+            )
+            rows = cursor.fetchall()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0][0], "custom" if plan == "custom" else "paid_purchase")
+            cursor.execute(
+                "SELECT * FROM hookstride_data.versioned_mtls_source_paid_authorities(%s,%s)",
+                (project.pk, uuid4()),
+            )
+            self.assertEqual(cursor.fetchall(), [])
+        with psycopg.connect(tls(reader), autocommit=True) as role:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                role.execute(
+                    "SELECT * FROM hookstride_data.versioned_mtls_source_paid_authorities(%s,%s)",
+                    (project.pk, workspace),
+                )
         scoped = readiness_scope(project)
         self.assertIsNotNone(scoped)
         self.assertIn("authority_sha256", scoped[0])

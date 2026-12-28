@@ -171,3 +171,37 @@ BEGIN
 END;
 $writer$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_mtls_writer_receipt(bytea,bytea,bytea,bytea,uuid,uuid,text,uuid) FROM PUBLIC;
+-- A source credential operation needs only typed paid authority metadata, not
+-- target-table SELECT. The exact source owner can inspect its own active
+-- Production tenant under the committed physical target and current roster.
+CREATE FUNCTION hookstride_data.versioned_mtls_source_paid_authorities(
+ tenant uuid,workspace uuid)
+RETURNS TABLE(authority_kind text,authority_id uuid,authority_binding text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $scope$
+DECLARE pin record; p record;
+BEGIN
+ IF current_setting('role',true) IS DISTINCT FROM 'none'
+    OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.webhooks_project'::regclass)
+    OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.destinations_inboundmtlscredential'::regclass)
+    OR NOT hookstride_data.versioned_mtls_inbound_pins_private()
+ THEN RETURN; END IF;
+ SELECT * INTO pin FROM hookstride_data.versioned_billing_connection_pin c WHERE c.singleton
+   AND c.commissioning_until>clock_timestamp() FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RETURN; END IF;
+ SELECT project.id INTO p FROM hookstride_data.projects project
+ JOIN public.webhooks_project source ON source.id=project.id AND source.account_id=workspace
+ JOIN public.webhooks_account account ON account.id=source.account_id
+ JOIN hookstride_data.workspace_intake_projects b ON b.project_id=project.id AND b.workspace_id=workspace
+ WHERE project.id=tenant AND project.versioned_billing_target_id=pin.target_id
+   AND project.active AND project.environment='production'
+   AND project.config_expires_at>clock_timestamp()
+   AND source.is_active AND source.environment='production' AND account.is_active
+ FOR SHARE OF project,source,account,b NOWAIT;
+ IF NOT FOUND THEN RETURN; END IF;
+ RETURN QUERY SELECT scope.authority_kind,scope.authority_id,scope.authority_binding
+ FROM hookstride_data.versioned_mtls_paid_scope(
+   tenant,workspace,pin.target_id,pin.runtime_manifest_digest,true) scope;
+EXCEPTION WHEN lock_not_available OR SQLSTATE 'HSB02' THEN RETURN;
+END;
+$scope$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_mtls_source_paid_authorities(uuid,uuid) FROM PUBLIC;
