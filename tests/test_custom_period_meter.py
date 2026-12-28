@@ -1155,6 +1155,69 @@ class CustomDebitRuntimeTests(TransactionTestCase):
                 )
                 self.assertEqual(cursor.fetchone()[0],50)
         run_actual_worker()
+        # Actual source-authorized mapped contract, restricted HTTPS intake,
+        # and subsequent normal worker all share the original paid meter.
+        from apps.controlplane.go_delivery_sync import seal_destinations
+        from apps.ingress.serializers import EndpointDeliveryContractSerializer
+
+        with override_settings(
+            WEBHOOK_SIGNING_KEYS={"fixture":base64.b64encode(b"s"*32).decode()},
+            WEBHOOK_SIGNING_ACTIVE_KEY_ID="fixture",
+            WEBHOOK_SIGNING_WRITE_MODE="encrypted",
+        ):
+            mapped_endpoint=Endpoint.objects.create(
+                project=self.project,name="Actual mapped delivery",
+                url="https://example.com/versioned-mapped-delivery",
+                signing_secret="synthetic-versioned-mapped-signing",
+            )
+            serializer=EndpointDeliveryContractSerializer(data={
+                "payload_format":"mapped","auth_mode":"signed",
+                "field_map":{"value":"payload.n","kind":"event.type","marker":{"const":"mapped"}},
+            })
+            serializer.is_valid(raise_exception=True)
+            contract=serializer.save(endpoint=mapped_endpoint)
+            sealed,_=seal_destinations(
+                project,[(mapped_endpoint.pk,mapped_endpoint.url,
+                          mapped_endpoint.signing_secret_ciphertext,mapped_endpoint.signing_protocol,
+                          mapped_endpoint.standard_signing_secret_ciphertext)],b"d"*32,
+                contracts={mapped_endpoint.pk:contract},
+            )
+        with connection.cursor() as cursor:
+            cursor.execute("INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+                           (project,mapped_endpoint.pk))
+            cursor.execute(
+                """INSERT INTO hookstride_data.destination_delivery
+                   (project_id,destination_id,config,expires_at)
+                   VALUES(%s,%s,%s,clock_timestamp()+interval '5 minutes')""",
+                (project,mapped_endpoint.pk,dict(sealed)[mapped_endpoint.pk]),
+            )
+            cursor.execute("UPDATE hookstride_data.event_plan_outbound_runtime "
+                           "SET authority_until=clock_timestamp()+interval '90 seconds'")
+            cursor.execute("UPDATE hookstride_data.custom_period_grants SET authority_until="
+                           "clock_timestamp()+interval '90 seconds' WHERE period_id=%s",
+                           (period.pk,))
+        mapped_worker_dsn=make_conninfo(
+            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+            user=worker_login,password="synthetic-custom-worker-only",sslmode="disable",
+        )
+        mapped_result=subprocess.run(
+            [worker_binary,"-test.run","^TestActualVersionedMappedDeliveryWorkerFixture$","-test.v"],
+            env={
+                "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                "HOOKSTRIDE_TRANSFORM_WRITER_DSN":runtime_dsn,
+                "HOOKSTRIDE_TRANSFORM_WORKER_DSN":mapped_worker_dsn,
+                "HOOKSTRIDE_TRANSFORM_ADMIN_DSN":dsn,
+                "HOOKSTRIDE_TRANSFORM_PROJECT":str(project),
+                "HOOKSTRIDE_TRANSFORM_WORKSPACE":str(workspace),
+                "HOOKSTRIDE_TRANSFORM_DESTINATION":str(mapped_endpoint.pk),
+            },capture_output=True,text=True,timeout=45,check=False,
+        )
+        self.assertEqual(mapped_result.returncode,0,mapped_result.stdout[-3000:])
+        self.assertIn(
+            "--- PASS: TestActualVersionedMappedDeliveryWorkerFixture",mapped_result.stdout,
+        )
+        expected_funded+=2
+        self.assertEqual(consumed(),expected_funded)
         # A delayed authority read must not mint a permit after the actual
         # lease expires. The synthetic test replaces only the source-rate
         # helper with a delay; the actual dispatch function stays unchanged.
