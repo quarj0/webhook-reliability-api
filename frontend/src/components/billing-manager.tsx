@@ -413,7 +413,7 @@ function BillingManagerContent({
           {" "}and <Link href="/terms" className="underline">Terms of Service</Link>.
         </p>}
       />
-      <CustomPlan project={projectId} plan={initial.commercial_plan} />
+      <CustomPlan key={projectId} project={projectId} plan={initial.commercial_plan} retention={initial.workspace_plan_features?.retention_days} />
       <section className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden min-w-0" aria-labelledby="history-heading">
         <div className="p-4 border-b border-zinc-800/90">
           <h2 id="history-heading" className="text-sm font-semibold text-zinc-100">Prepaid &amp; Subscription Payment History</h2>

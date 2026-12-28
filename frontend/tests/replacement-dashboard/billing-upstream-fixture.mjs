@@ -23,7 +23,7 @@ export async function billingFixture(request, response) {
     const selection={plan:"custom",event_units:1000000,workspace_projects:12,retention_days:90,delivery_capacity_per_second:50};
     if (request.url.endsWith("/verify/") ? body.quote!=="fixture-quote" :
         Object.entries(selection).some(([key,value])=>body[key]!==value)) return send(400,{});
-    return send(200,{...selection,amount_cents:10400,quote:"fixture-quote",currency:"USD",
+    return send(200,{...selection,line_items:[{code:"base",amount_cents:10000},{code:"additional_projects",amount_cents:400}],amount_cents:10400,quote:"fixture-quote",currency:"USD",
       payment_available:false,commercial_review_required:true});
   }
   if (request.method === "GET") switch (request.url) {
@@ -41,7 +41,13 @@ export async function billingFixture(request, response) {
         ...[[4,1250],[10,2450],[40,6200]].map(([n,price])=>({plan_code:"flex",flex_bundles:n,list_amount_minor:price,list_currency:"USD",credits_per_purchase:n*25000,monthly_event_quota:null})),
         {plan_code:"team",flex_bundles:1,list_amount_minor:3500,list_currency:"USD",credits_per_purchase:0,monthly_event_quota:250000},
       ]}) : send(404, {});
+    case root + "billing/commercial-entitlements/": return send(200,{
+      workspace_projects:{active:1,limit:1},enterprise_contract:{approved:false,valid_until:null},
+      security_entitlements:{mtls:{included:false},saml_sso:{included:false}},
+    });
     case root + "billing/": return send(200, {
+      plan_limits:{free:{retention_days:7,polling_groups:1},flex:{retention_days:30,polling_groups:3},team:{retention_days:90,polling_groups:10}},
+      plan_feature_catalog:{flex:{polling_streams:true}},
       plan_quote_verification:true, flex_max_bundles_per_checkout:4, free_monthly_event_quota:50000, workspace_allowance:usage,
       subscription:{plan_code:"free", provider:"direct", status:"active", current_period_end:null,
         flex_credits:0, auto_renew:false, auto_renew_available:true},

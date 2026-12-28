@@ -68,11 +68,15 @@ export function DashboardBillingPlans({
         const featureEntries = planHighlights[code]
           .filter(key => snapshot.plan_feature_catalog?.[code]?.[key] === true && features[key])
           .map(key => features[key]);
+        const limits = snapshot.plan_limits?.[code];
+        const history = limits?.retention_days ?? {free:7, flex:30, team:90}[code];
+        const groups = limits?.polling_groups ?? {free:1, flex:3, team:10}[code];
         if (snapshot.plan_feature_catalog?.[code]?.polling_streams) {
-          featureEntries.push({free:"1 polling consumer group", flex:"3 polling consumer groups", team:"10 polling consumer groups"}[code]);
+          if (validUnits(groups)) featureEntries.push(groups + " polling consumer group" + (groups === 1 ? "" : "s"));
           if (code !== "team") featureEntries.push(code === "free" ? "Limited AI support" : "Standard AI support");
         }
-        featureEntries.push({free: "7-day event history", flex: "30-day event history", team: "90-day event history"}[code], "Unlimited API keys");
+        if (validUnits(history) && history > 0) featureEntries.push(history + "-day event history");
+        featureEntries.push("Unlimited API keys");
         if (code === "free") {
           const limits = (snapshot.resource_limits as Record<string, Record<string, unknown>> | undefined)?.free;
           for (const [key, name] of [["active_projects", "project"], ["active_destinations", "destination"]]) {

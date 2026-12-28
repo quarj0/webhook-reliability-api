@@ -35,6 +35,7 @@ export type WorkspaceTeamChange = {
   next_plan: "free" | "flex";
 };
 export type BillingResponse = {
+  plan_limits?: Partial<Record<"free" | "flex" | "team", {retention_days:number; polling_groups:number}>>;
   commercial_plan?: "free" | "flex" | "team" | "custom";
   free_monthly_event_quota?: number | null;
   staging_catalog_preview?: unknown;

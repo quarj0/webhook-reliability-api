@@ -164,14 +164,14 @@ function catalog(
     const entry = (value.included as Record<string, unknown>)[key];
     if (typeof entry === "boolean") included[key] = entry;
   }
-  // Plan-derived by backend policies, not present in generic catalog.
-  included.automatic_replay = value.plan !== "free";
-  included.scheduled_replay = value.plan === "team" || value.plan === "custom";
-  included.team_invitations = value.plan !== "free";
-  included.mtls = value.plan !== "free";
-  included.white_label_portal = value.plan !== "free";
-  included.saml_sso = value.plan === "team" || value.plan === "custom";
-  included.priority_support = value.plan === "team" || value.plan === "custom";
+  // Older inventories only reported the base tier for these features.
+  included.automatic_replay ??= value.plan !== "free";
+  included.scheduled_replay ??= value.plan === "team" || value.plan === "custom";
+  included.team_invitations ??= value.plan !== "free";
+  included.mtls ??= value.plan !== "free";
+  included.white_label_portal ??= value.plan !== "free";
+  included.saml_sso ??= value.plan === "team" || value.plan === "custom";
+  included.priority_support ??= value.plan === "team" || value.plan === "custom";
   return { plan: value.plan, included };
 }
 

@@ -1,3 +1,5 @@
+export const RETENTION_OPTIONS = [...Array.from({ length: 84 }, (_, i) => i + 7), ...Array.from({ length: 9 }, (_, i) => 120 + i * 30)];
+
 export type PlanId = "free" | "flex" | "team" | "custom";
 
 export interface FlexPack {

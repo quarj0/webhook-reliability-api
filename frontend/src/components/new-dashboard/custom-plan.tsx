@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { RETENTION_OPTIONS } from "@/lib/billing-catalog";
+import { DashboardDate } from "../dashboard-date";
+import { useEffect, useState } from "react";
 import { formatMoney } from "@/lib/display-currency";
 import type { BillingResponse } from "@/lib/console-entities";
 
@@ -11,7 +13,13 @@ const fields = [
   ["delivery_capacity_per_second", "Deliveries per second", 50, 200, 25],
 ] as const;
 const button = "rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium px-4 py-2 disabled:opacity-50";
-type Estimate = {amount_cents:number; quote:string; expires_at_epoch_seconds:number};
+const itemLabels = {
+  base: "Base price", additional_event_units: "Additional event units",
+  additional_projects: "Additional projects", additional_retention: "Extended history",
+  additional_delivery_capacity: "Additional throughput",
+};
+type Item = {code:keyof typeof itemLabels; amount_cents:number};
+type Estimate = {line_items?:Item[];amount_cents:number; quote:string; expires_at_epoch_seconds:number};
 
 async function request(path:string, body?:object) {
   const response = await fetch(path, {cache:"no-store", ...(body ? {
@@ -21,7 +29,38 @@ async function request(path:string, body?:object) {
   return response.json();
 }
 
-export function CustomPlan({project,plan}:{project:string;plan:BillingResponse["commercial_plan"]}) {
+function WorkspaceTerms({base,retention}:{base:string;retention?:number}) {
+  const [terms,setTerms] = useState<{active:number;limit:number|null;until:string|null;security:string[]}>();
+  const [error,setError] = useState(false);
+  const [attempt,retry] = useState(0);
+  useEffect(()=>{
+    const controller = new AbortController();
+    void fetch(base+"commercial-entitlements",{cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(6000)])})
+      .then(async response=>{
+        if (!response.ok) throw new Error();
+        const {workspace_projects:projects,enterprise_contract:contract,security_entitlements:security} = await response.json();
+        if (!Number.isSafeInteger(projects.active) || projects.active<0 ||
+            !(projects.limit===null || (Number.isSafeInteger(projects.limit) && projects.limit>=0)) ||
+            typeof contract.approved!=="boolean" || (contract.approved && !Number.isFinite(Date.parse(contract.valid_until)))) throw new Error();
+        if (!controller.signal.aborted) setTerms({
+          active:projects.active,limit:projects.limit,until:contract.approved?contract.valid_until:null,
+          security:[security?.mtls?.included===true?"mTLS":"",security?.saml_sso?.included===true?"SAML SSO":""].filter(Boolean),
+        });
+      }).catch(()=>{if (!controller.signal.aborted) setError(true);});
+    return ()=>controller.abort();
+  },[base,attempt]);
+  if (error) return <p role="status">Current workspace terms unavailable. <button type="button" className="text-indigo-300 underline" onClick={()=>{setError(false);retry(n=>n+1);}}>Retry</button></p>;
+  if (!terms) return <div role="status" aria-label="Loading workspace terms" className="h-9 rounded-lg bg-zinc-800/50 motion-safe:animate-pulse"/>;
+  return <div className="flex flex-wrap gap-x-4 gap-y-2 rounded-lg border border-zinc-800 bg-[#09090b] p-3 text-zinc-300">
+    <strong>Current workspace</strong>
+    <span>{terms.active}{terms.limit===null?"":" / "+terms.limit} projects</span>
+    {retention && <span>{retention}-day history</span>}
+    {terms.security.map(name=><span key={name}>{name} included</span>)}
+    {terms.until && <span>Agreement ends <DashboardDate value={terms.until}/></span>}
+  </div>;
+}
+
+export function CustomPlan({project,plan,retention}:{project:string;retention?:number;plan:BillingResponse["commercial_plan"]}) {
   const base = "/api/control/projects/"+project+"/billing/";
   const [open,setOpen] = useState(false);
   const [selection,setSelection] = useState<Record<string,number>>(
@@ -39,6 +78,9 @@ export function CustomPlan({project,plan}:{project:string;plan:BillingResponse["
       if (data.plan !== "custom" || data.currency !== "USD" || data.payment_available !== false ||
           !data.commercial_review_required || !Number.isSafeInteger(data.amount_cents) ||
           data.amount_cents <= 0 || !data.quote || fields.some(([key])=>data[key]!==selection[key])) throw new Error();
+      if (data.line_items!==undefined && (!Array.isArray(data.line_items) ||
+          !data.line_items.every((item:Item)=>Object.hasOwn(itemLabels,item.code) && Number.isSafeInteger(item.amount_cents) && item.amount_cents>=0) ||
+          data.line_items.reduce((sum:number,item:Item)=>sum+item.amount_cents,0)!==data.amount_cents)) throw new Error();
       setEstimate(data);
     } catch { setMessage("Could not confirm the estimate. Check the selected capacity and try again."); }
     finally { setBusy(false); }
@@ -89,15 +131,24 @@ export function CustomPlan({project,plan}:{project:string;plan:BillingResponse["
         <button type="button" aria-expanded={open} className={button} onClick={()=>setOpen(!open)}>{open?"Close":active?"Review capacity":"Configure Custom"}</button>
       </div>
     </div>
-    {open && <form onSubmit={e=>{e.preventDefault();void review();}} className="space-y-4">
+    {open && <form onSubmit={e=>{e.preventDefault();if(!busy && !estimate) void review();}} className="space-y-4">
+      <WorkspaceTerms base={base} retention={retention}/>
       <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {fields.map(([key,label,min,max,step])=><label key={key} className="text-zinc-400">{label}
-          <input required type="number" min={min} max={max} step={step} defaultValue={selection[key]}
+          {key==="retention_days" ? <select value={selection[key]} className="mt-1 w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-zinc-100"
+            onChange={e=>{setSelection({...selection,[key]:Number(e.target.value)});setEstimate(undefined);setMessage("");setSubmitted(false);}}>
+            {RETENTION_OPTIONS.map(days=><option key={days} value={days}>{days} days</option>)}
+          </select> : <input required type="number" min={min} max={max} step={step} defaultValue={selection[key]}
             onChange={e=>{setSelection({...selection,[key]:e.target.valueAsNumber});setEstimate(undefined);setMessage("");setSubmitted(false);}}
-            className="mt-1 w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-zinc-100"/>
+            className="mt-1 w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-zinc-100"/>}
         </label>)}
       </fieldset>
       <p className="text-zinc-400">Estimates require commercial review. Requesting a quote sends these settings to Support without charging you or changing your plan.</p>
+      {estimate?.line_items && <dl className="space-y-2 rounded-lg border border-zinc-800 bg-[#09090b] p-3">
+        {estimate.line_items.filter(item=>item.amount_cents>0).map(item=><div key={item.code} className="flex justify-between gap-2">
+          <dt className="text-zinc-400">{itemLabels[item.code]}</dt><dd className="font-mono">{formatMoney("USD",item.amount_cents/100)}</dd>
+        </div>)}
+      </dl>}
       {estimate ? <div className="flex flex-wrap items-center gap-4">
         <strong className="font-mono text-sm">{formatMoney("USD",estimate.amount_cents/100)} / month</strong>
         {!submitted && <button type="button" disabled={busy} className={button} onClick={submit}>Request Custom quote</button>}

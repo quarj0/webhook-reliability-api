@@ -1,5 +1,6 @@
 "use client";
 
+import { RETENTION_OPTIONS } from "@/lib/billing-catalog";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -121,7 +122,7 @@ const TIERS = [
   },
 ];
 
-const RETENTION_OPTIONS = [...Array.from({ length: 84 }, (_, i) => i + 7), ...Array.from({ length: 9 }, (_, i) => 120 + i * 30)];
+
 
 const BILLING_FAQS = [
   {
