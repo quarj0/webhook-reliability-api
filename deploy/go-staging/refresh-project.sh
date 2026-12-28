@@ -26,7 +26,7 @@ record_status() {
     rm -f "$marker" || exit 1
 }
 
-refresh() {
+refresh_core() {
     # The pinned database is the ownership binding, not a feature switch.
     # A bound installation commissions automatically and must never fall back
     # to the legacy publisher after a failed preflight or partial handoff.
@@ -42,13 +42,6 @@ refresh() {
             python manage.py commission_go_fleet --apply \
                 --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || status=$?
         fi
-        # Mark core configuration success/failure before the independent
-        # sweep, and never retain a marker after a failed core refresh.
-        record_status "${1:-}" "$status" || status=1
-        # This is separate from individual workspace commissioning and has
-        # its own pinned-target and compatible-schema checks.
-        python manage.py sweep_go_credit_holds \
-            --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || echo "Credit hold admission unavailable; existing funded delivery is unaffected." >&2
         return "$status"
     fi
     echo "Go fleet is not commissioned; checking idle databases without granting delivery authority." >&2
@@ -59,20 +52,76 @@ refresh() {
         unset HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS
         python manage.py sync_go_project --enable-delivery --allow-idle
     ) || status=$?
-    record_status "${1:-}" "$status" || status=1
     return "$status"
 }
 
+# The scoped target key expiry is 120 seconds. Start cycles on a monotonic
+# 60-second cadence, not 60 seconds after expensive commissioning/sweep work.
+# Keep one owner/publisher lane; a hold sweep cannot overlap the next core
+# publication or indefinitely delay key renewal. No credential TTL is changed.
+clock_seconds() {
+    IFS=' ' read -r uptime _ < /proc/uptime
+    seconds=${uptime%%.*}
+    case "$seconds" in ''|*[!0-9]*) return 1;; esac
+    printf '%s\n' "$seconds"
+}
+
+sweep() {
+    if [ -z "${HOOKSTRIDE_GO_FLEET_TARGET_ID:-}" ]; then
+        return 0
+    fi
+    if [ "$#" -gt 0 ]; then
+        # TERM then KILL the subprocess group; the caller waits for timeout
+        # to reap it before touching any other grant. Each hold transaction
+        # is already atomic and independently retryable.
+        timeout --kill-after=2s "${1}s" python manage.py sweep_go_credit_holds \
+            --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" ||
+            echo "Credit hold admission unavailable; existing funded delivery is unaffected." >&2
+    else
+        python manage.py sweep_go_credit_holds \
+            --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" ||
+            echo "Credit hold admission unavailable; existing funded delivery is unaffected." >&2
+    fi
+}
+
 if [ "${1:-}" = --once ]; then
-    refresh
-    exit
+    status=0
+    refresh_core || status=$?
+    sweep
+    exit "$status"
 fi
 
 rm -f "$marker"
 trap 'exit 0' INT TERM
 
 while :; do
-    refresh record || :
-    sleep 60 &
-    wait "$!"
+    started=$(clock_seconds)
+    deadline=$((started + 60))
+    status=0
+    refresh_core || status=$?
+    finished=$(clock_seconds)
+    elapsed=$((finished - started))
+    # An entire core cycle lasting a lease lifetime cannot prove that its
+    # early publications are still current. Never advertise readiness for it.
+    if [ "$elapsed" -ge 120 ]; then
+        echo "Go core configuration exceeded its scoped credential lease window; readiness unavailable." >&2
+        status=1
+    fi
+    record_status record "$status" || status=1
+
+    remaining=$((deadline - finished))
+    if [ "$remaining" -gt 2 ]; then
+        budget=$((remaining - 2))
+        [ "$budget" -le 10 ] || budget=10
+        sweep "$budget"
+    elif [ -n "${HOOKSTRIDE_GO_FLEET_TARGET_ID:-}" ]; then
+        echo "Credit hold sweep deferred to protect core configuration freshness." >&2
+    fi
+    remaining=$((deadline - $(clock_seconds)))
+    if [ "$remaining" -gt 0 ]; then
+        sleep "$remaining" &
+        wait "$!"
+    else
+        echo "Go core refresh deadline exceeded (core wall time ${elapsed}s); retrying without an added sleep." >&2
+    fi
 done

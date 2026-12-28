@@ -24,11 +24,17 @@ def refresh(tmp_path):
         '[ "$(grep -c "commission_go_fleet --check" "$CALLS")" -gt 1 ]; then exit 1; fi\n'
         '  exit "${CHECK_EXIT:-0}"\n'
         'fi\n'
-        'if [ "$2" = prepare_go_fleet ]; then exit "${PREPARE_EXIT:-0}"; fi\n'
+        'if [ "$2" = prepare_go_fleet ]; then\n'
+        '  /bin/sleep "${PREPARE_DELAY:-0}"\n'
+        '  exit "${PREPARE_EXIT:-0}"; fi\n'
         'if [ "$2" = commission_go_fleet ] && [ "$3" = --apply ]; then '
         'exit "${APPLY_EXIT:-0}"; fi\n'
         'if [ "$2" = sweep_go_credit_holds ]; then\n'
         '  if [ -f "$MARKER" ]; then echo ready; else echo absent; fi >> "$SWEEP_MARKERS"\n'
+        '  if [ "$(grep -c "sweep_go_credit_holds" "$CALLS")" = 1 ]; then\n'
+        '    /bin/sleep "${SWEEP_DELAY:-0}"\n'
+        '  fi\n'
+        '  echo finished >> "$SWEEP_FINISHED"\n'
         '  exit "${SWEEP_EXIT:-0}"\n'
         'fi\n'
         'if [ "$2" = sync_go_project ]; then\n'
@@ -54,7 +60,9 @@ def refresh(tmp_path):
     )
     sleep = tmp_path / "sleep"
     sleep.write_text(
-        '#!/bin/sh\nif [ "${FAIL_SECOND_CHECK:-0}" = 1 ] && [ ! -f "$FIRST_SLEEP" ]; then\n'
+        '#!/bin/sh\nprintf "%s\\n" "$1" >> "$SLEEP_DELAYS"\n'
+        'if [ "${FAIL_SECOND_CHECK:-0}" = 1 ] && [ "${STOP_FIRST_SLEEP:-0}" = 0 ] && '
+        '[ ! -f "$FIRST_SLEEP" ]; then\n'
         '  : > "$FIRST_SLEEP"; exit 0\n'
         'fi\nexit 1\n'
     )
@@ -64,16 +72,24 @@ def refresh(tmp_path):
     marker = tmp_path / "marker"
     sweep_markers = tmp_path / "sweep-markers"
 
-    def run(*, recurring=False, **settings):
+    def run(*, recurring=False, timing=False, **settings):
         env = {
             "PATH": f"{tmp_path}:{os.defpath}", "CALLS": str(calls),
             "MARKER": str(marker), "SWEEP_MARKERS": str(sweep_markers),
-            "FIRST_SLEEP": str(tmp_path / "first-sleep"), **settings,
+            "FIRST_SLEEP": str(tmp_path / "first-sleep"),
+            "SLEEP_DELAYS": str(tmp_path / "sleep-delays"),
+            "SWEEP_FINISHED": str(tmp_path / "sweep-finished"), **settings,
         }
         result = subprocess.run(
             ["sh", str(SCRIPT), *([] if recurring else ["--once"])], env=env, capture_output=True,
-            text=True, timeout=5, check=False,
+            text=True, timeout=80 if timing else 5, check=False,
         )
+        if timing:
+            return (
+                result, sweep_markers.read_text().splitlines(), marker.exists(),
+                (tmp_path / "sleep-delays").read_text().splitlines(),
+                (tmp_path / "sweep-finished").read_text().splitlines(),
+            )
         if recurring:
             return result, sweep_markers.read_text().splitlines(), marker.exists()
         return result, calls.read_text().splitlines() if calls.exists() else []
@@ -195,6 +211,37 @@ def test_recurring_failed_core_removes_prior_success_marker_before_sweep(refresh
     )
     assert markers == ["ready", "absent"]
     assert not ready
+
+
+def test_slow_commission_and_hung_sweep_do_not_add_sixty_seconds_or_overlap(refresh):
+    result, markers, ready, delays, completed_sweeps = refresh(
+        recurring=True, timing=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET,
+        PREPARE_DELAY="2", SWEEP_DELAY="20", FAIL_SECOND_CHECK="1",
+    )
+    # The first real sweep is killed after at most ten seconds. The next core
+    # check actually runs serially, fails, and removes the preceding marker.
+    assert markers == ["ready", "absent"], result.stderr
+    assert completed_sweeps == ["finished"]
+    assert not ready
+    assert len(delays) == 2
+    assert 0 < int(delays[0]) <= 48
+    assert 0 < int(delays[1]) <= 60
+    assert "Credit hold admission unavailable" in result.stderr
+
+
+def test_core_past_refresh_deadline_skips_sweep_and_retries_without_sleep(refresh):
+    result, markers, ready, delays, completed_sweeps = refresh(
+        recurring=True, timing=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET,
+        PREPARE_DELAY="62", FAIL_SECOND_CHECK="1", STOP_FIRST_SLEEP="1",
+    )
+    # The first cycle genuinely exceeds 60 seconds. Its sweep is deferred;
+    # the second preflight occurs before any sleep and fails closed.
+    assert markers == ["absent"], result.stderr
+    assert completed_sweeps == ["finished"]
+    assert len(delays) == 1
+    assert not ready
+    assert "Credit hold sweep deferred" in result.stderr
+    assert "Go core refresh deadline exceeded" in result.stderr
 
 
 def test_sync_image_files_support_django_startup(tmp_path):
