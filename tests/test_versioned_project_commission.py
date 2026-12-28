@@ -355,7 +355,10 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
         # above, not a synthetic hand-inserted source projection.
         cfg=connection.settings_dict
         key=b"b"*32
-        with override_settings(WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(key).decode()):
+        with override_settings(
+            WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(key).decode(),
+            WEBHOOK_INGRESS_ENABLED=True,
+        ):
             source=IncomingSource.objects.create(
                 project=project,name="Actual publisher source",provider="custom",
                 go_managed=True,signing_secret="synthetic-versioned-custom-source-secret",
