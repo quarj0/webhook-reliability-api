@@ -3253,6 +3253,172 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     )
                     self.assertEqual(cursor.fetchone(),(False,True))
 
+    def test_normal_versioned_hold_runtime_releases_actual_held_receipt(self):
+        from urllib.parse import quote, urlencode
+
+        from apps.webhooks.models import APIKey
+
+        destination=Endpoint.objects.create(
+            project=self.project,name="Normal hold receiver",url="https://example.invalid/hold",
+        )
+        key=hashlib.sha256(b"whrk_synthetic_normal_hold").digest()
+        APIKey.objects.create(
+            project=self.project,name="Normal hold source",prefix="normal-hold-src",
+            key_hash=key.hex(),last_four="hold",
+        )
+        self.addCleanup(self._drop_router_fixture_role)
+        with connection.cursor() as cursor:
+            for filename in (
+                "versioned_outbound_acceptance_witness.sql",
+                "polling_control_authority.sql","polling_runtime_authority.sql",
+                "polling_role_readiness.sql","polling_lease_schema.sql","polling_leases.sql",
+                "polling_projection.sql","event_plan_polling.sql","event_plan_holds.sql",
+                "event_plan_outbound_acceptance.sql","event_plan_funded_retention.sql",
+                "event_plan_inbound_acceptance.sql","event_plan_inbound_holds.sql",
+                "versioned_billing_router.sql","versioned_billing_role_heartbeat.sql",
+                "versioned_billing_connection_identity.sql","versioned_hold_worker_runtime.sql",
+            ):
+                cursor.execute((ROOT/"dataplane"/filename).read_text())
+            cursor.execute(
+                "INSERT INTO hookstride_data.destinations(project_id,id) VALUES(%s,%s)",
+                (self.project.pk,destination.pk),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.api_keys(digest,project_id,scopes) VALUES(%s,%s,NULL)",
+                (key,self.project.pk),
+            )
+            roles={
+                "billing_hold_base_fixture":("versioned_billing_connection_identity()",),
+                "event_plan_normal_hold_fixture":(
+                    "versioned_billing_connection_identity()",
+                    "event_plan_hold_heartbeat(uuid,text)",
+                    "event_plan_due_holds(uuid,text,integer,boolean)",
+                    "process_event_plan_hold(uuid,uuid,boolean)",
+                    "event_plan_defer_hold(uuid,uuid)",
+                ),
+                "event_plan_outbound_fixture":(
+                    "versioned_billing_connection_identity()",
+                    "versioned_billing_role_heartbeat(text,uuid,text)",
+                    "event_plan_accept_outbound(bytea,text,text,text,jsonb,uuid,boolean)",
+                ),
+            }
+            for role,signatures in roles.items():
+                cursor.execute(
+                    f"CREATE ROLE {role} LOGIN NOINHERIT PASSWORD 'synthetic-normal-hold'",
+                )
+                cursor.execute(f"GRANT USAGE ON SCHEMA hookstride_data TO {role}")
+                for signature in signatures:
+                    cursor.execute(f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} "
+                                   f"TO {role}")
+            cursor.execute(
+                """INSERT INTO hookstride_data.versioned_billing_connection_pin
+                   (singleton,base_login_oid,target_id,runtime_manifest_digest,database_oid,
+                    system_identifier_sha256,server_address,server_port,commissioning_until)
+                   SELECT true,'billing_hold_base_fixture'::regrole::oid,%s,%s,d.oid,
+                      encode(sha256(convert_to(c.system_identifier::text,'UTF8')),'hex'),
+                      inet_server_addr(),inet_server_port(),clock_timestamp()+interval '1 hour'
+                   FROM pg_database d CROSS JOIN pg_control_system() c
+                   WHERE d.datname=current_database()""",(self.target,"b"*64),
+            )
+            for kind,role in (
+                ("hold_worker","event_plan_normal_hold_fixture"),
+                ("outbound","event_plan_outbound_fixture"),
+            ):
+                cursor.execute(
+                    """INSERT INTO hookstride_data.versioned_billing_role_commission
+                       (kind,login_oid,target_id,runtime_manifest_digest,commissioning_until)
+                       VALUES(%s,%s::regrole::oid,%s,%s,clock_timestamp()+interval '1 hour')""",
+                    (kind,role,self.target,"b"*64),
+                )
+            cursor.execute(
+                """INSERT INTO hookstride_data.event_plan_outbound_runtime
+                   (singleton,login_oid,target_id,runtime_manifest_digest,authority_until)
+                   VALUES(true,'event_plan_outbound_fixture'::regrole::oid,%s,%s,
+                          clock_timestamp()-interval '1 second')""",(self.target,"b"*64),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.event_plan_hold_runtime
+                   VALUES(true,%s,'event_plan_normal_hold_fixture'::regrole::oid,%s,
+                          clock_timestamp()-interval '1 second',
+                          clock_timestamp()+interval '10 minutes')""",(self.target,"b"*64),
+            )
+        period=self._activate_free()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT lot_id FROM hookstride_data.event_plan_meter_lots WHERE free_period_id=%s",
+                (period.pk,),
+            )
+            lot=cursor.fetchone()[0]
+        for index in range(12499):
+            if index%500==0:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """UPDATE hookstride_data.event_plan_meter_lots
+                           SET authority_until=least(clock_timestamp()+interval '100 seconds',
+                                                     period_ends_at) WHERE lot_id=%s""",(lot,),
+                    )
+            self.assertEqual(self.debit(),("payload-64kib-v1",4,False))
+        self.assertEqual(self.debit(size=131073),("payload-64kib-v1",3,False))
+        cfg=connection.settings_dict
+        ca=os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"]
+        self.assertTrue(Path(ca).is_file())
+        def tls(role):
+            query=urlencode({"sslmode":"verify-full","sslrootcert":ca})
+            return (f"postgresql://{role}:synthetic-normal-hold@{cfg['HOST']}:{cfg['PORT']}/"
+                    f"{quote(cfg['NAME'],safe='')}?{query}")
+        runner=os.environ["HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY"]
+        def run(mode,event_id=""):
+            result=subprocess.run(
+                [runner,"-test.run","^TestCommissionedVersionedHoldRuntimeActualHTTPS$","-test.v"],
+                timeout=35,check=False,capture_output=True,text=True,
+                env={
+                    "PATH":os.defpath,"RUNNER_ENVIRONMENT":"github-hosted",
+                    "HOOKSTRIDE_NORMAL_HOLD_BASE_DSN":tls("billing_hold_base_fixture"),
+                    "HOOKSTRIDE_NORMAL_HOLD_WORKER_DSN":tls("event_plan_normal_hold_fixture"),
+                    "HOOKSTRIDE_NORMAL_HOLD_OUTBOUND_DSN":tls("event_plan_outbound_fixture"),
+                    "HOOKSTRIDE_NORMAL_HOLD_TARGET":str(self.target),
+                    "HOOKSTRIDE_NORMAL_HOLD_DESTINATION":str(destination.pk),
+                    "HOOKSTRIDE_NORMAL_HOLD_MODE":mode,
+                    "HOOKSTRIDE_NORMAL_HOLD_EVENT_ID":str(event_id),
+                },
+            )
+            self.assertEqual(result.returncode,0,result.stdout[-3000:])
+            self.assertIn("--- PASS: TestCommissionedVersionedHoldRuntimeActualHTTPS",result.stdout)
+        run("accept")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT h.state,i.event_id,e.status
+                   FROM hookstride_data.event_plan_holds h
+                   JOIN hookstride_data.event_plan_hold_items i ON i.hold_id=h.id
+                   JOIN hookstride_data.events e ON e.id=i.event_id
+                   WHERE h.receipt_key='actual-normal-hold'""",
+            )
+            state,event_id,status=cursor.fetchone()
+            self.assertEqual((state,status),("held","held_for_credits"))
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.delivery_outbox WHERE event_id=%s",
+                (event_id,),
+            )
+            self.assertEqual(cursor.fetchone(),(0,))
+        self.assertEqual(self.consumed(lot),49999)
+        purchase=self.make_purchase()
+        with patch("apps.billing.event_plan_runtime.activation_runtime_ready",return_value=True):
+            activate_paid_event_plan(
+                workspace_id=self.project.account_id,purchase_id=purchase.pk,target_id=self.target,
+            )
+        run("release",event_id)
+        period.refresh_from_db()
+        self.assertEqual((period.seal_reason,period.consumed),("paid_transition",49999))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT e.status,r.units,o.event_id=e.id
+                   FROM hookstride_data.events e
+                   JOIN hookstride_data.event_plan_meter_receipts r ON r.receipt_id=e.id
+                   JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id WHERE e.id=%s""",
+                (event_id,),
+            )
+            self.assertEqual(cursor.fetchone(),("pending",2,True))
+
     def test_restricted_versioned_router_lineage_and_legacy_commit_fence(self):
         from urllib.parse import quote, urlencode
 
@@ -3704,7 +3870,8 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         with connection.cursor() as cursor:
             for role in ("event_plan_router_fixture","event_plan_outbound_fixture",
                          "event_plan_inbound_fixture","billing_base_fixture",
-                         "event_plan_scope_fixture"):
+                         "event_plan_scope_fixture","billing_hold_base_fixture",
+                         "event_plan_normal_hold_fixture"):
                 cursor.execute("SELECT EXISTS(SELECT FROM pg_roles WHERE rolname=%s)",(role,))
                 if cursor.fetchone()[0]:
                     cursor.execute(f"DROP OWNED BY {role}")

@@ -222,6 +222,16 @@ func main() {
 		}
 		writes, inbound = mixed, mixed
 		go billingRuntime.maintain(ctx)
+		var normalHoldWorker bool
+		holdErr := billingRuntime.legacy.QueryRow(startup, `
+			SELECT to_regprocedure('hookstride_data.versioned_hold_worker_normal_contract()') IS NOT NULL`).Scan(&normalHoldWorker)
+		if holdErr != nil {
+			log.Print("Versioned hold worker capability unavailable; existing funded delivery continues")
+		} else if normalHoldWorker {
+			go runCommissionedVersionedHolds(ctx, billingRuntime.legacy,
+				os.Getenv("HOOKSTRIDE_BILLING_HOLD_WORKER_DATABASE_URL"),
+				billingConfig.target, billingConfig.manifest)
+		}
 	}
 	var admission *projectAdmission
 	if admissionEnabled {
