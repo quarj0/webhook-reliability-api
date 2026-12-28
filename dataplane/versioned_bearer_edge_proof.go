@@ -41,11 +41,13 @@ type bearerEdgeNotification struct {
 	rawBytes    int
 	edgeNonce string
 	edgeProofDigest [32]byte
+	edgeIssuedAt time.Time
 }
 
 type bearerEdgeObservation struct {
 	nonce string
 	proofDigest [32]byte
+	issuedAt time.Time
 }
 
 func exactBearerEdgeHost(host string) bool {
@@ -164,7 +166,7 @@ func verifyBearerEdgeProof(
 	// The later restricted admission transaction must bind this nonce and
 	// proof digest to its exact canonical provider receipt. No independent
 	// debit or source readiness can be inferred from this helper alone.
-	return bearerEdgeObservation{nonce: parts[6], proofDigest: sha256.Sum256(proof)}, true
+	return bearerEdgeObservation{nonce: parts[6], proofDigest: sha256.Sum256(proof), issuedAt: time.Unix(stamp,0).UTC()}, true
 }
 
 // Reject duplicate object keys at every nesting level before interpreting
@@ -288,5 +290,6 @@ func verifyBearerProviderNotification(
 	result.fingerprint = sha256.Sum256(raw)
 	result.rawBytes = len(raw)
 	result.edgeNonce, result.edgeProofDigest = observed.nonce, observed.proofDigest
+	result.edgeIssuedAt = observed.issuedAt
 	return result, nil
 }

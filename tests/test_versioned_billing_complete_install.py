@@ -122,6 +122,8 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 "versioned_hold_expiry_notice", "event_plan_hold_runtime",
                 "versioned_mtls_inbound_binding", "versioned_paid_configuration_witness",
                 "versioned_paid_configuration_receipts", "versioned_paid_owner_projection_witness",
+                "versioned_bearer_proof_runtime", "versioned_bearer_receipt_origins",
+                "versioned_bearer_edge_nonces",
             ):
                 cursor.execute(f"SELECT count(*) FROM hookstride_data.{relation}")
                 self.assertEqual(cursor.fetchone(), (0,), relation)
@@ -177,6 +179,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
             HOOKSTRIDE_FRONTEND_ORIGIN="https://dashboard.example.invalid",
         ):
             qa=FullBillingQA(self,manifest)
+            self._exercise_bearer_receipt_proof(qa)
             cases=(
                 ("flex",{"plan":"flex","event_units":25000},500,451234),
                 ("team",{"plan":"team","event_units":250000},3500,451235),
@@ -189,6 +192,295 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 self._exercise_full_paid_family(
                     qa,manifest,plan,selection,usd_cents,provider_id,
                 )
+
+
+    def _exercise_bearer_receipt_proof(self, qa):
+        import base64
+        import hashlib
+        from datetime import timedelta
+        from uuid import uuid4
+
+        from django.db import DatabaseError
+        from django.test import override_settings
+        from django.utils import timezone
+        from psycopg import Error, connect
+
+        from apps.controlplane.go_inbound_sync import seal_managed_source_projection
+        from apps.controlplane.passwordless import verified_user
+        from apps.ingress.models import EventRoute, IncomingSource
+        from apps.webhooks.models import Endpoint, Project
+        from tests.project_fixtures import create_test_project
+        from tests.versioned_billing_qa_fixture import PASSWORD
+
+        # A never-versioned synthetic workspace permits its existing legacy
+        # provider rows. This proves receipt binding only: no new paid provider
+        # shape, source setup, event acceptance, hold or financial grant.
+        owner = verified_user(
+            email="bearer-proof-fixture@example.invalid", workspace_name="Bearer proof fixture",
+        )
+        project = create_test_project(owner)
+        Project.objects.filter(pk=project.pk,django_admission_epoch__isnull=True).update(
+            django_admission_epoch=uuid4(),
+        )
+        project.refresh_from_db()
+        endpoint = Endpoint.objects.create(
+            project=project, name="Synthetic proof receiver", url="https://example.com/fixture",
+        )
+        cases = (
+            ("telegram", "synthetic-telegram-token_123", '{"update_id":6423,"message":{"x":1}}',
+             "6423", "telegram.update"),
+            ("chargebee", "Basic "+base64.b64encode(b"synthetic:chargebee-secret").decode(),
+             '{"id":"ev_fixture","event_type":"subscription_created","content":{"x":1}}',
+             "ev_fixture", "subscription_created"),
+        )
+        sources = {}
+        for provider, secret, _, _, event_type in cases:
+            source = IncomingSource.objects.create(
+                project=project, provider=provider, name=f"Synthetic {provider} proof",
+                go_managed=True, signing_secret=secret, routing="rules",
+            )
+            EventRoute.objects.create(source=source, endpoint=endpoint, event_pattern=event_type)
+            sources[provider] = source
+        with override_settings(GO_INBOUND_ORIGIN="https://api-dev.hookstride.com"):
+            sealed, revisions = seal_managed_source_projection(
+                project.pk, b"b"*32, fleet=True, trusted_reference_ids=set(),
+            )
+        snapshots = dict(sealed)
+        self.assertEqual(set(snapshots), {source.pk for source in sources.values()})
+        activation = uuid4()
+        login = "billing_full_qa_bearer_proof"
+        profile = "d"*64
+        signature = (
+            "uuid,uuid,uuid,bytea,text,text,text,text,uuid,boolean,uuid,bytea,"
+            "timestamptz,text,text"
+        )
+        wrapper = "hookstride_data.versioned_bearer_bind_receipt"
+        internal = "hookstride_data.bind_versioned_bearer_receipt"
+        placeholders = ",".join(["%s"]*15)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.projects(id,active,environment,monthly_limit,
+                       config_expires_at) VALUES(%s,true,'production',0,
+                       clock_timestamp()+interval '110 seconds')""", (project.pk,),
+            )
+            cursor.execute(
+                "INSERT INTO hookstride_data.workspace_intake_projects VALUES(%s,%s)",
+                (project.pk,project.account_id),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.managed_inbound_authority
+                   (project_id,activation_id,expires_at)
+                   VALUES(%s,%s,clock_timestamp()+interval '110 seconds')""",
+                (project.pk,activation),
+            )
+            for source in sources.values():
+                cursor.execute(
+                    """INSERT INTO hookstride_data.inbound_source_configs
+                       (id,project_id,config,expires_at,control_revision)
+                       VALUES(%s,%s,%s,clock_timestamp()+interval '110 seconds',%s)""",
+                    (source.pk,project.pk,snapshots[source.pk],revisions[source.pk]),
+                )
+            cursor.execute(f"CREATE ROLE {login} LOGIN NOINHERIT PASSWORD '{PASSWORD}'")
+            qa.created.append(login)
+            cursor.execute(f"GRANT USAGE ON SCHEMA hookstride_data TO {login}")
+            cursor.execute(f"GRANT EXECUTE ON FUNCTION {wrapper}({signature}) TO {login}")
+            cursor.execute(
+                """INSERT INTO hookstride_data.versioned_bearer_proof_runtime
+                   VALUES(true,%s::regrole::oid,%s,%s,'api-qa.example.com',%s,
+                          clock_timestamp()+interval '110 seconds')""",
+                (login,qa.target,qa.manifest,profile),
+            )
+            cursor.execute("SELECT hookstride_data.versioned_bearer_proof_tables_private()")
+            self.assertEqual(cursor.fetchone(),(True,))
+        cfg = connection.settings_dict
+        dsn = make_conninfo(
+            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],user=login,password=PASSWORD,
+            sslmode="verify-full",sslrootcert=os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"],
+        )
+
+        def arguments(source, provider, body, key, event_type, receipt, duplicate=True):
+            return [
+                source.pk,project.pk,activation,hashlib.sha256(snapshots[source.pk]).digest(),
+                provider,body,key,event_type,receipt,duplicate,uuid4(),
+                hashlib.sha256(uuid4().bytes).digest(),timezone.now().replace(microsecond=0),
+                "api-qa.example.com",profile,
+            ]
+
+        def refused(role, values, expected):
+            with self.assertRaises(Error) as error:
+                role.execute(f"SELECT {wrapper}({placeholders})", values)
+            self.assertEqual(error.exception.sqlstate, expected)
+
+        for provider, _, body, key, event_type in cases:
+            source = sources[provider]
+            receipt = uuid4()
+            fingerprint = hashlib.sha256(body.encode()).digest()
+            values = arguments(source,provider,body,key,event_type,receipt,duplicate=False)
+            # Synthetic owner creates the canonical receipt and its origin in
+            # the same physical transaction. A future intake wrapper will do
+            # this after actual admission; no accepted event/debit here.
+            with transaction.atomic(),connection.cursor() as cursor:
+                cursor.execute(
+                    """INSERT INTO hookstride_data.inbound_receipts
+                       (project_id,source_id,external_id,id,fingerprint,routed)
+                       VALUES(%s,%s,%s,%s,%s,0)""",
+                    (project.pk,source.pk,key,receipt,fingerprint),
+                )
+                cursor.execute(f"SELECT {internal}({placeholders})",values)
+                self.assertEqual(cursor.fetchone(),(True,))
+            # Genuine synthetic HTTPS edge HMAC, HTTP origin and separate
+            # restricted verify-full PostgreSQL session. Same proof replay is
+            # rejected; fresh nonce can bind only the identical old receipt.
+            qa.go_test("TestVersionedBearerReceiptRestrictedHTTPS",{
+                "HOOKSTRIDE_BEARER_PROOF_DSN":dsn,
+                "HOOKSTRIDE_BEARER_PROOF_PROVIDER":provider,
+                "HOOKSTRIDE_BEARER_PROOF_SOURCE":str(source.pk),
+                "HOOKSTRIDE_BEARER_PROOF_PROJECT":str(project.pk),
+                "HOOKSTRIDE_BEARER_PROOF_ACTIVATION":str(activation),
+                "HOOKSTRIDE_BEARER_PROOF_RECEIPT":str(receipt),
+                "HOOKSTRIDE_BEARER_PROOF_PROFILE":profile,
+                "HOOKSTRIDE_BEARER_PROOF_NONCE_ONE":str(uuid4()),
+                "HOOKSTRIDE_BEARER_PROOF_NONCE_TWO":str(uuid4()),
+                "HOOKSTRIDE_BEARER_PROOF_BODY":base64.b64encode(body.encode()).decode(),
+                "HOOKSTRIDE_BEARER_PROOF_SNAPSHOT":values[3].hex(),
+            })
+            with connect(dsn,autocommit=True) as role:
+                for sql in (
+                    "SELECT * FROM hookstride_data.versioned_bearer_edge_nonces",
+                    f"SELECT {internal}({','.join(['NULL']*15)})",
+                ):
+                    with self.assertRaises(Error) as denied:
+                        role.execute(sql)
+                    self.assertEqual(denied.exception.sqlstate,"42501")
+                historical = arguments(source,provider,body,key,event_type,receipt,duplicate=False)
+                refused(role,historical,"HSB02")
+                foreign = arguments(source,provider,body,key,event_type,receipt)
+                foreign[1] = uuid4()
+                refused(role,foreign,"HSB02")
+                stale = arguments(source,provider,body,key,event_type,receipt)
+                stale[12] -= timedelta(seconds=31)
+                refused(role,stale,"HSB02")
+                changed = arguments(source,provider,body,key,event_type,receipt)
+                changed[13] = "other.example.com"
+                refused(role,changed,"HSB02")
+                changed = arguments(source,provider,body,key,event_type,receipt)
+                changed[14] = "e"*64
+                refused(role,changed,"HSB02")
+                ambiguous = arguments(source,provider,body,key,event_type,receipt)
+                ambiguous[5] = body[:-1]+',"x":{"a":1,"a":2}}'
+                refused(role,ambiguous,"22023")
+                with connection.cursor() as cursor:
+                    cursor.execute(f"GRANT EXECUTE ON FUNCTION {wrapper}({signature}) TO PUBLIC")
+                try:
+                    refused(role,arguments(source,provider,body,key,event_type,receipt),"HSB02")
+                finally:
+                    with connection.cursor() as cursor:
+                        cursor.execute(f"REVOKE ALL ON FUNCTION {wrapper}({signature}) FROM PUBLIC")
+            with connect(qa.dsn("inbound"),autocommit=True) as ordinary:
+                refused(ordinary,arguments(source,provider,body,key,event_type,receipt),"42501")
+            # Historical unbound legacy receipt must not become a bearer
+            # origin by supplying a fresh edge nonce after its transaction.
+            orphan = uuid4()
+            orphan_key = "6424" if provider=="telegram" else "ev_orphan"
+            orphan_body = body.replace(key,orphan_key)
+            orphan_digest = hashlib.sha256(orphan_body.encode()).digest()
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """INSERT INTO hookstride_data.inbound_receipts
+                       (project_id,source_id,external_id,id,fingerprint,routed)
+                       VALUES(%s,%s,%s,%s,%s,0)""",
+                    (project.pk,source.pk,orphan_key,orphan,orphan_digest),
+                )
+            with connect(dsn,autocommit=True) as role:
+                refused(role,arguments(source,provider,orphan_body,orphan_key,event_type,orphan),
+                        "HSB02")
+            # A direct owner origin stamp still needs its current-XID nonce
+            # witness; the entire receipt is rolled back at commit.
+            fake = uuid4()
+            fake_key = "6425" if provider=="telegram" else "ev_unbound"
+            fake_body = body.replace(key,fake_key)
+            fake_digest = hashlib.sha256(fake_body.encode()).digest()
+            with (
+                self.assertRaises(DatabaseError) as no_nonce,
+                transaction.atomic(),connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    """INSERT INTO hookstride_data.inbound_receipts
+                       (project_id,source_id,external_id,id,fingerprint,routed)
+                       VALUES(%s,%s,%s,%s,%s,0)""",
+                    (project.pk,source.pk,fake_key,fake,fake_digest),
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.versioned_bearer_receipt_origins(
+                       receipt_id,project_id,source_id,external_key,workspace_id,target_id,
+                       activation_id,snapshot_sha256,provider,event_type,fingerprint,raw_bytes,
+                       first_nonce,first_proof_digest)
+                       VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                    (fake,project.pk,source.pk,fake_key,project.account_id,qa.target,activation,
+                     values[3],provider,event_type,fake_digest,len(fake_body.encode()),uuid4(),
+                     hashlib.sha256(uuid4().bytes).digest()),
+                )
+                cursor.execute(
+                    "SELECT count(*) FROM hookstride_data.versioned_bearer_receipt_origins "
+                    "WHERE receipt_id=%s",(fake,),
+                )
+                self.assertEqual(cursor.fetchone(),(1,))
+            self.assertEqual(no_nonce.exception.__cause__.sqlstate,"HSB02")
+            self.assertIn("bearer origin lacks nonce witness",str(no_nonce.exception))
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT count(*) FROM hookstride_data.inbound_receipts WHERE id=%s",
+                               (fake,))
+                self.assertEqual(cursor.fetchone(),(0,))
+                cursor.execute(
+                    """SELECT count(*),count(*) FILTER(WHERE duplicate)
+                       FROM hookstride_data.versioned_bearer_edge_nonces WHERE receipt_id=%s""",
+                    (receipt,),
+                )
+                self.assertEqual(cursor.fetchone(),(3,2))
+                cursor.execute(
+                    """SELECT raw_bytes,fingerprint
+                       FROM hookstride_data.versioned_bearer_receipt_origins
+                       WHERE receipt_id=%s""",(receipt,),
+                )
+                self.assertEqual(cursor.fetchone(),(len(body.encode()),fingerprint))
+            with (
+                self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "DELETE FROM hookstride_data.versioned_bearer_edge_nonces WHERE nonce=%s",
+                    (values[10],),
+                )
+            with (
+                self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "DELETE FROM hookstride_data.versioned_bearer_receipt_origins "
+                    "WHERE receipt_id=%s",
+                    (receipt,),
+                )
+            # An actual source revision change makes the old ciphertext and
+            # proof scope unavailable even for a duplicate.
+            source.name += " revised"
+            source.save(update_fields=["name","updated_at"])
+            with connect(dsn,autocommit=True) as role:
+                refused(role,arguments(source,provider,body,key,event_type,receipt),"HSB02")
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM hookstride_data.versioned_bearer_receipt_origins")
+            self.assertEqual(cursor.fetchone(),(2,))
+            cursor.execute("SELECT count(*) FROM hookstride_data.versioned_bearer_edge_nonces")
+            self.assertEqual(cursor.fetchone(),(6,))
+            cursor.execute("SELECT hookstride_data.prune_versioned_bearer_nonces(100)")
+            self.assertEqual(cursor.fetchone(),(0,))
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.event_plan_meter_receipts "
+                "WHERE project_id=%s",
+                (project.pk,),
+            )
+            self.assertEqual(cursor.fetchone(),(0,))
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.events WHERE project_id=%s",(project.pk,),
+            )
+            self.assertEqual(cursor.fetchone(),(0,))
 
     def _exercise_full_paid_family(self,qa,manifest,plan,selection,usd_cents,provider_id):
         from datetime import timedelta

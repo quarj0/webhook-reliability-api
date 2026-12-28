@@ -22,6 +22,10 @@ const bearerFixtureNonce = "f58f65db-87c7-48fb-8c3a-e173dd1cbe79"
 const bearerFixtureToken = "synthetic-telegram-token_123"
 
 func signBearerFixture(r *http.Request, raw, key []byte, stamp int64, source, provider string) {
+	signBearerFixtureNonce(r, raw, key, stamp, source, provider, bearerFixtureNonce)
+}
+
+func signBearerFixtureNonce(r *http.Request, raw, key []byte, stamp int64, source, provider, nonce string) {
 	// Synthetic HTTPS edge only. The production edge key/route is not
 	// provisioned by this fixture. Client-supplied proof is always replaced.
 	r.Header.Del(bearerEdgeProofHeader)
@@ -30,7 +34,7 @@ func signBearerFixture(r *http.Request, raw, key []byte, stamp int64, source, pr
 	credentialTag, _ := bearerCredentialBinding(provider, r.Header, key)
 	proof := strings.Join([]string{
 		"hookstride-bearer-edge-v1", bearerFixtureHost, http.MethodPost, r.URL.EscapedPath(),
-		source, strconv.FormatInt(stamp, 10), bearerFixtureNonce, hex.EncodeToString(digest[:]),
+		source, strconv.FormatInt(stamp, 10), nonce, hex.EncodeToString(digest[:]),
 		provider, credentialTag,
 	}, "\n")
 	mac := hmac.New(sha256.New, key)
@@ -71,7 +75,8 @@ func TestVersionedBearerEdgeExactProviderIdentity(t *testing.T) {
 				}
 				if got.key != tc.keyID || got.eventType != tc.eventType ||
 					got.fingerprint != sha256.Sum256(tc.body) || got.rawBytes != len(tc.body) ||
-					got.edgeNonce != bearerFixtureNonce || got.edgeProofDigest == ([32]byte{}) {
+					got.edgeNonce != bearerFixtureNonce || got.edgeProofDigest == ([32]byte{}) ||
+					!got.edgeIssuedAt.Equal(now) {
 					http.Error(w, "identity differs", 422)
 					return
 				}

@@ -160,3 +160,34 @@ configuration as the current purchased terms. The interim legacy Team downgrade
 and renewal DELETE are refused once versioned history exists. The future
 dashboard needs the explicit schema-2 contract before any live versioned
 commissioning; schema-1 customers and the existing DEV QA are unchanged.
+
+
+### Dormant exact bearer receipt and nonce proof
+
+The review-only atomic schema now also installs private origin and edge-nonce
+witness tables. The owner-only primitive requires a canonical inbound receipt
+created in the current top-level transaction for a first proof, exact current
+source/project/workspace and encrypted configuration, original raw-byte digest,
+bounded provider-specific identity, and a fresh version-4 nonce. Its first
+origin and nonce must commit together. Historical retries can attach only a
+new nonce to an already-bound identical receipt; an unbound legacy receipt
+cannot be relabeled. Nonces are immutable for at least 24 hours, and the
+bounded owner-only cleanup cannot erase a recent replay fence.
+
+A distinct restricted proof login is independently pinned to the same actual
+TLS PostgreSQL database, target/manifest, host and edge-profile digest. It has
+no table, sequence, delegation or general acceptance access. The synthetic
+full-schema fixture creates an inert never-versioned source and a canonical
+receipt origin in a disposable owner transaction, then passes real local HTTPS
+edge HMAC proof through the restricted PostgreSQL function. Reusing that proof
+fails; a fresh provider retry can bind the same receipt without another debit.
+No raw provider credential or payload is stored in the nonce witness.
+
+This **does not yet implement ordinary bearer event admission**. The future
+dedicated acceptance wrapper must create the actual receipt/event/queue/hold
+and its metering proof, call the private bind in that same transaction, and
+rollback everything if the nonce fails. The separate actual edge signer,
+runtime login/authority lease, source shape compatibility and restricted
+admission routing remain review/commissioning prerequisites; Telegram and
+Chargebee are still excluded from the normal metered-provider roster. No live
+role, endpoint, grant, charge, edge configuration or provider call is added.
