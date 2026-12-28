@@ -328,6 +328,8 @@ def commission_workspace(
             allocation.source == WorkspaceGoAllocation.Source.FREE
             and active_paid_subscriptions(workspace_id, now=now).filter(plan_code="team").exists()
         ):
+            if refresh_only:
+                raise GoEscrowConflict("Team upgrade requires a commissioning sweep.")
             allocation = upgrade_free_to_team(
                 target, workspace_id=workspace_id, allocation_id=allocation.pk, scope=scope,
             )
