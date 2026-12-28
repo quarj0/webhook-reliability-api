@@ -142,16 +142,15 @@ BEGIN
  JOIN public.webhooks_endpoint e ON e.id=r.endpoint_id
  WHERE r.source_id=h.inbound_source_id AND r.is_active FOR SHARE OF r,e NOWAIT;
  RETURN NOT EXISTS(SELECT FROM hookstride_data.event_plan_hold_items i
-   WHERE i.hold_id=h.id AND NOT EXISTS(
+   LEFT JOIN hookstride_data.events event ON event.id=i.event_id AND event.project_id=h.project_id
+   WHERE i.hold_id=h.id AND (event.id IS NULL OR NOT EXISTS(
      SELECT FROM public.ingress_eventroute r JOIN public.webhooks_endpoint e
        ON e.id=r.endpoint_id AND e.project_id=h.project_id AND e.is_active
      JOIN hookstride_data.destinations d ON d.id=e.id AND d.project_id=e.project_id
        AND d.active AND d.transport=e.transport AND d.transport=i.queue_kind
      WHERE r.source_id=h.inbound_source_id AND r.endpoint_id=i.destination_id AND r.is_active
-       AND r.match_path='' AND r.match_value='' AND r.conditions='{}'::jsonb
-       AND r.condition_signature='' AND r.condition_pattern=''
-       AND (r.event_pattern=h.inbound_event_type OR (right(r.event_pattern,1)='*'
-        AND left(h.inbound_event_type,length(r.event_pattern)-1)=left(r.event_pattern,length(r.event_pattern)-1)))));
+       AND hookstride_data.versioned_inbound_route_matches(r,event.payload,h.inbound_event_type,
+           hookstride_data.versioned_inbound_paid_route(source_scope)))));
 END;
 $hold$;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_inbound_hold_eligible(uuid) FROM PUBLIC;
@@ -165,14 +164,13 @@ DECLARE scope_row hookstride_data.event_plan_inbound_source_projection%ROWTYPE;
  original jsonb; raw_bytes integer; n integer; physical_items integer; storage_bytes bigint;
  h_id uuid; event_id uuid; destination uuid; queue_kind text; now_at timestamptz; deadline timestamptz;
  capacity hookstride_data.credit_hold_runtime%ROWTYPE; totals record; exhausted boolean:=false;
- expected_destinations uuid[];
+ expected_destinations uuid[]; checked record;
 BEGIN
  scope_row:=hookstride_data.event_plan_inbound_scope(requested_source,tenant,target,manifest);
  IF scope_row.source_id IS NULL THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold scope unavailable'; END IF;
  PERFORM hookstride_data.event_plan_hold_authority(scope_row.workspace_id,tenant,target,manifest);
  PERFORM hookstride_data.event_plan_hold_worker_pin(target,manifest);
  IF raw_json IS NULL OR octet_length(raw_json) NOT BETWEEN 1 AND 262144
-    OR fingerprint IS DISTINCT FROM sha256(convert_to(raw_json,'UTF8'))
     OR requested_destinations IS NULL OR cardinality(requested_destinations)>25
     OR cardinality(requested_destinations)<>(SELECT count(DISTINCT id) FROM unnest(requested_destinations) ids(id))
     OR verified_type IS NULL OR verified_type COLLATE "C" !~ '^[ -~]{1,160}$'
@@ -181,6 +179,11 @@ BEGIN
  original:=raw_json::jsonb;
  IF jsonb_typeof(original) IS DISTINCT FROM 'object' THEN
     RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid inbound hold body'; END IF;
+ SELECT * INTO checked FROM hookstride_data.versioned_inbound_notification_identity(
+    scope_row.provider,raw_json,external_key);
+ IF checked.fingerprint IS DISTINCT FROM fingerprint OR checked.event_key IS DISTINCT FROM external_key
+    OR checked.event_type IS DISTINCT FROM verified_type
+ THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='inbound hold identity differs'; END IF;
  raw_bytes:=octet_length(raw_json); n:=cardinality(requested_destinations);
  physical_items:=greatest(1,n);
  IF NOT EXISTS(SELECT FROM hookstride_data.inbound_receipts r
@@ -194,15 +197,14 @@ BEGIN
  WHERE r.source_id=requested_source AND r.is_active FOR SHARE OF r,e NOWAIT;
  IF EXISTS(SELECT FROM public.ingress_eventroute r JOIN public.webhooks_endpoint e ON e.id=r.endpoint_id
    WHERE r.source_id=requested_source AND r.is_active
-     AND (e.project_id<>tenant OR r.match_path<>'' OR r.match_value<>''
-          OR r.conditions IS DISTINCT FROM '{}'::jsonb OR r.condition_signature<>'' OR r.condition_pattern<>''))
+     AND e.project_id<>tenant)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold route unavailable'; END IF;
  SELECT coalesce(array_agg(DISTINCT r.endpoint_id ORDER BY r.endpoint_id),'{}'::uuid[])
  INTO expected_destinations FROM public.ingress_eventroute r
  JOIN public.webhooks_endpoint e ON e.id=r.endpoint_id AND e.project_id=tenant AND e.is_active
  WHERE r.source_id=requested_source AND r.is_active
-   AND (r.event_pattern=verified_type OR (right(r.event_pattern,1)='*'
-     AND left(verified_type,length(r.event_pattern)-1)=left(r.event_pattern,length(r.event_pattern)-1)));
+   AND hookstride_data.versioned_inbound_route_matches(r,original,verified_type,
+       hookstride_data.versioned_inbound_paid_route(scope_row));
  IF expected_destinations IS DISTINCT FROM ARRAY(SELECT id FROM unnest(requested_destinations) item(id) ORDER BY id)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound held route set differs'; END IF;
  FOREACH destination IN ARRAY requested_destinations LOOP

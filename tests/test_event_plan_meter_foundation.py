@@ -1351,10 +1351,25 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 **({"auto_replay_epoch":None,"auto_replay_preference":False}
                    if mode in ("polling","hold-inbound") and index==1 else {}),
             ) for index in range(2)]
-            for endpoint in endpoints:
-                EventRoute.objects.create(
-                    source=source,endpoint=endpoint,event_pattern=event_pattern,
-                )
+            for index, endpoint in enumerate(endpoints):
+                if mode=="advanced" or (mode=="hold-inbound" and index==0):
+                    from apps.ingress.route_conditions import condition_signature
+
+                    conditions=(
+                        {"mode":"all","rules":[{"path":"n","op":"eq","value":index+1},
+                           {"path":"nullable","op":"exists"}]}
+                        if mode=="advanced" else
+                        {"mode":"all","rules":[{"path":"id","op":"exists"}]}
+                    )
+                    EventRoute.objects.create(
+                        source=source,endpoint=endpoint,event_pattern="",
+                        condition_pattern=event_pattern,conditions=conditions,
+                        condition_signature=condition_signature(conditions),
+                    )
+                else:
+                    EventRoute.objects.create(
+                        source=source,endpoint=endpoint,event_pattern=event_pattern,
+                    )
             if mode=="expiry":
                 EventRoute.objects.create(
                     source=source,endpoint=endpoints[0],event_pattern="fixture.expiry",
@@ -4009,6 +4024,44 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
     def test_versioned_resend_provider_actual_signed_https(self):
         self._assert_managed_provider_billing("resend")
 
+    def test_versioned_gocardless_batch_atomic_signed_https(self):
+        self._assert_managed_provider_billing("gocardless")
+
+    def test_versioned_hubspot_batch_canonical_retry_signed_https(self):
+        self._assert_managed_provider_billing("hubspot")
+
+    def test_versioned_paid_advanced_typed_routing_actual_signed_https(self):
+        purchase=self.make_purchase()
+        with patch("apps.billing.event_plan_runtime.activation_runtime_ready",return_value=True):
+            purchase=activate_paid_event_plan(
+                workspace_id=self.project.account_id,purchase_id=purchase.pk,target_id=self.target,
+            )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT lot_id FROM hookstride_data.event_plan_meter_lots WHERE purchase_id=%s",
+                (purchase.pk,),
+            )
+            lot_id=cursor.fetchone()[0]
+        self._run_restricted_inbound("advanced",lot_id)
+        self.assertEqual(self.consumed(lot_id),4)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*),sum(units) FROM hookstride_data.event_plan_meter_receipts "
+                "WHERE kind='inbound'",
+            )
+            self.assertEqual(cursor.fetchone(),(3,4))
+            cursor.execute(
+                "SELECT count(*),count(DISTINCT destination_id) FROM hookstride_data.events",
+            )
+            self.assertEqual(cursor.fetchone(),(2,2))
+            with self.assertRaises(DatabaseError) as no_paid, transaction.atomic():
+                cursor.execute(
+                    "SELECT hookstride_data.versioned_inbound_route_matches("
+                    "r,'{\"n\":1,\"nullable\":null}'::jsonb,'fixture.fanout',false) "
+                    "FROM public.ingress_eventroute r WHERE r.conditions<>'{}'::jsonb",
+                )
+            self.assertEqual(no_paid.exception.__cause__.sqlstate,"HSB02")
+
     def test_versioned_full_body_provider_identity_exact_roster(self):
         import json
 
@@ -4130,6 +4183,33 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     "%s,%s::jsonb,%s,%s)", (provider, original, raw_digest, signed_header),
                 )
                 self.assertEqual(cursor.fetchone(), expected, provider)
+            canonical = (
+                r'{"a":{"x":2},"b":"back\\slash","z":[1.00e+2,'
+                r'"\u003c\u003e\u0026\u2028",null]}'
+            )
+            raw = (
+                r'{"z":[1.00e+2,"<>&\u2028",null],"a":{"x":1,"x":2},'
+                r'"\u0062":"back\\slash"}'
+            )
+            cursor.execute(
+                "SELECT hookstride_data.versioned_go_canonical_json(%s::json,0)",(raw,),
+            )
+            self.assertEqual(cursor.fetchone(),(canonical,))
+            predicates = (
+                ({"mode":"all","rules":[{"path":"a.b","op":"exists"}]},'{"a":{"b":null}}',True),
+                ({"mode":"all","rules":[{"path":"a.b","op":"exists"}]},'{"a":{}}',False),
+                ({"mode":"all","rules":[{"path":"n","op":"eq","value":1}]},'{"n":true}',False),
+                ({"mode":"all","rules":[{"path":"n","op":"eq","value":1}]},'{"n":1.0}',True),
+                ({"mode":"any","rules":[{"path":"a","op":"exists"},
+                    {"path":"b","op":"eq","value":None}]},'{"b":null}',True),
+            )
+            for conditions,body,expected in predicates:
+                cursor.execute(
+                    "SELECT hookstride_data.versioned_inbound_typed_conditions("
+                    "%s::jsonb,%s::jsonb)",
+                    (json.dumps(conditions),body),
+                )
+                self.assertEqual(cursor.fetchone(),(expected,))
             for provider in (
                 "braintree","hubspot","gocardless","okta","twilio","mailgun","unknown",
             ):

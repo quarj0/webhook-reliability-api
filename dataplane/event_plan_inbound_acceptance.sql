@@ -135,19 +135,126 @@ END;
 $provider$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_full_body_inbound_identity(text,jsonb,bytea,text) FROM PUBLIC;
 
+-- Both batch schemes authenticate the complete envelope. Individual records
+-- retain their unchanged raw byte length and the existing Go canonical retry
+-- identity. No envelope overhead, attempt counter, or transformed payload
+-- is used to select the charge.
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_chargeable_inbound_provider(provider text)
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $batch$
+ SELECT hookstride_data.versioned_full_body_inbound_provider(provider)
+     OR provider IN('gocardless','hubspot')
+$batch$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_chargeable_inbound_provider(text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_go_json_string(value text)
+RETURNS text LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog AS $batch$
+ SELECT replace(replace(replace(replace(replace(to_json(value)::text,
+     '&',chr(92)||'u0026'),'<',chr(92)||'u003c'),'>',chr(92)||'u003e'),
+     chr(8232),chr(92)||'u2028'),chr(8233),chr(92)||'u2029')
+$batch$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_go_json_string(text) FROM PUBLIC;
+
+-- Match encoding/json with UseNumber: preserve the exact number token,
+-- decode/escape strings, use last duplicate object key with sorted UTF8 keys,
+-- and keep array ordering. jsonb::text alone is not the existing identity.
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_go_canonical_json(source_json json,depth integer)
+RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT SET search_path=pg_catalog AS $batch$
+DECLARE result text; kind text:=json_typeof(source_json);
+BEGIN
+ IF depth NOT BETWEEN 0 AND 128
+ THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='batch notification nesting exceeds safe bounds'; END IF;
+ CASE kind
+ WHEN 'object' THEN
+   SELECT '{'||coalesce(string_agg(
+      hookstride_data.versioned_go_json_string(last_key.key)||':'||
+      hookstride_data.versioned_go_canonical_json(last_key.value,depth+1),
+      ',' ORDER BY last_key.key COLLATE "C"),'')||'}' INTO result
+   FROM (
+     SELECT DISTINCT ON(entry.key COLLATE "C") entry.key,entry.value
+       FROM json_each(source_json) WITH ORDINALITY entry(key,value,ordinality)
+       ORDER BY entry.key COLLATE "C",entry.ordinality DESC
+   ) last_key;
+ WHEN 'array' THEN
+   SELECT '['||coalesce(string_agg(hookstride_data.versioned_go_canonical_json(entry.value,depth+1),
+       ',' ORDER BY entry.ordinality),'')||']' INTO result
+     FROM json_array_elements(source_json) WITH ORDINALITY entry(value,ordinality);
+ WHEN 'string' THEN result:=hookstride_data.versioned_go_json_string(source_json#>>'{}');
+ WHEN 'number' THEN result:=btrim(source_json::text,chr(32)||chr(9)||chr(13)||chr(10));
+ WHEN 'boolean' THEN result:=source_json::text;
+ WHEN 'null' THEN result:='null';
+ ELSE RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid batch notification JSON';
+ END CASE;
+ RETURN result;
+END;
+$batch$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_go_canonical_json(json,integer) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_inbound_notification_identity(
+ provider text, raw_json text, external_key text
+) RETURNS TABLE(event_key text,event_type text,fingerprint bytea)
+LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $batch$
+DECLARE original jsonb:=raw_json::jsonb; lexical json:=raw_json::json; canonical text;
+ resource text; action text;
+BEGIN
+ IF provider IS NULL OR NOT hookstride_data.versioned_chargeable_inbound_provider(provider)
+    OR jsonb_typeof(original) IS DISTINCT FROM 'object'
+    OR octet_length(raw_json) NOT BETWEEN 1 AND 262144
+ THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid measured inbound notification'; END IF;
+ IF provider NOT IN('gocardless','hubspot') THEN
+   fingerprint:=sha256(convert_to(raw_json,'UTF8'));
+   SELECT s.event_key,s.event_type INTO event_key,event_type
+     FROM hookstride_data.versioned_full_body_inbound_identity(provider,original,fingerprint,external_key) s;
+ ELSE
+   IF provider='hubspot' THEN
+     -- Remove exactly the top-level retry counter before canonicalizing the
+     -- remaining lexical values. Do not normalize their numeric tokens.
+     SELECT '{'||coalesce(string_agg(
+        hookstride_data.versioned_go_json_string(last_key.key)||':'||
+        hookstride_data.versioned_go_canonical_json(last_key.value,1),
+        ',' ORDER BY last_key.key COLLATE "C"),'')||'}' INTO canonical
+     FROM (
+       SELECT DISTINCT ON(entry.key COLLATE "C") entry.key,entry.value
+         FROM json_each(lexical) WITH ORDINALITY entry(key,value,ordinality)
+         WHERE entry.key<>'attemptNumber'
+         ORDER BY entry.key COLLATE "C",entry.ordinality DESC
+     ) last_key;
+     event_type:=CASE WHEN jsonb_typeof(original->'subscriptionType')='string'
+                         THEN original->>'subscriptionType' ELSE '' END;
+   ELSE
+     canonical:=hookstride_data.versioned_go_canonical_json(lexical,0);
+     event_key:=CASE WHEN jsonb_typeof(original->'id')='string' THEN original->>'id' ELSE '' END;
+     resource:=CASE WHEN jsonb_typeof(original->'resource_type')='string' THEN original->>'resource_type' ELSE '' END;
+     action:=CASE WHEN jsonb_typeof(original->'action')='string' THEN original->>'action' ELSE '' END;
+     IF resource='' OR action='' THEN
+        RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid batch notification type'; END IF;
+     event_type:=resource||'.'||action;
+   END IF;
+   IF canonical IS NULL OR octet_length(canonical)>1572864
+   THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid batch notification identity'; END IF;
+   fingerprint:=sha256(convert_to(canonical,'UTF8'));
+   IF provider='hubspot' THEN event_key:=encode(fingerprint,'hex'); END IF;
+ END IF;
+ IF event_key IS NULL OR octet_length(event_key) NOT BETWEEN 1 AND 255
+    OR event_type IS NULL OR event_type COLLATE "C" !~ '^[ -~]{1,160}$'
+ THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid measured inbound identity'; END IF;
+ RETURN NEXT;
+END;
+$batch$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_inbound_notification_identity(text,text,text) FROM PUBLIC;
+
 DO $provider_roster$
 BEGIN
  IF to_regclass('hookstride_data.event_plan_inbound_source_projection') IS NOT NULL
     AND NOT EXISTS(SELECT FROM pg_constraint c
        WHERE c.conrelid=to_regclass('hookstride_data.event_plan_inbound_source_projection')
-         AND c.conname='event_plan_inbound_full_body_provider_check'
+         AND c.conname='event_plan_inbound_chargeable_provider_check'
          AND c.contype='c' AND c.convalidated
          AND pg_get_expr(c.conbin,c.conrelid) IN(
-             'hookstride_data.versioned_full_body_inbound_provider(provider)',
-             'versioned_full_body_inbound_provider(provider)')
+             'hookstride_data.versioned_chargeable_inbound_provider(provider)',
+             'versioned_chargeable_inbound_provider(provider)')
          AND EXISTS(SELECT FROM pg_depend d WHERE d.classid='pg_constraint'::regclass
              AND d.objid=c.oid AND d.refclassid='pg_proc'::regclass
-             AND d.refobjid=to_regprocedure('hookstride_data.versioned_full_body_inbound_provider(text)')))
+             AND d.refobjid=to_regprocedure('hookstride_data.versioned_chargeable_inbound_provider(text)')))
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',
       MESSAGE='prior inbound provider schema requires reviewed migration'; END IF;
 END;
@@ -161,8 +268,8 @@ CREATE TABLE IF NOT EXISTS hookstride_data.event_plan_inbound_source_projection 
     custom_period_id uuid,
     CHECK(num_nonnulls(lot_id,custom_period_id)=1),
     activation_id uuid NOT NULL,
-    provider text NOT NULL CONSTRAINT event_plan_inbound_full_body_provider_check
-        CHECK(hookstride_data.versioned_full_body_inbound_provider(provider)),
+    provider text NOT NULL CONSTRAINT event_plan_inbound_chargeable_provider_check
+        CHECK(hookstride_data.versioned_chargeable_inbound_provider(provider)),
     source_revision timestamptz NOT NULL,
     snapshot_sha256 bytea NOT NULL CHECK(octet_length(snapshot_sha256)=32),
     expires_at timestamptz NOT NULL CHECK(isfinite(expires_at))
@@ -408,7 +515,7 @@ BEGIN
     WHERE r.source_id=requested_source AND r.workspace_id=workspace
       AND (expected_project IS NULL OR r.project_id=expected_project)
       AND r.target_id=expected_target AND r.expires_at>clock_timestamp()
-      AND hookstride_data.versioned_full_body_inbound_provider(src.provider) AND src.provider=r.provider AND src.routing='rules'
+      AND hookstride_data.versioned_chargeable_inbound_provider(src.provider) AND src.provider=r.provider AND src.routing='rules'
       AND src.reference_path='' AND (src.provider='shopify' OR src.go_managed) AND src.is_active
       AND src.updated_at=r.source_revision AND c.control_revision=r.source_revision
       AND sha256(c.config)=r.snapshot_sha256 AND c.expires_at>clock_timestamp()
@@ -472,7 +579,7 @@ BEGIN
     WHERE r.source_id=requested_source AND r.workspace_id=workspace
       AND (expected_project IS NULL OR r.project_id=expected_project)
       AND r.target_id=expected_target AND r.expires_at>clock_timestamp()
-      AND hookstride_data.versioned_full_body_inbound_provider(src.provider) AND src.provider=r.provider AND src.routing='rules'
+      AND hookstride_data.versioned_chargeable_inbound_provider(src.provider) AND src.provider=r.provider AND src.routing='rules'
       AND src.reference_path='' AND (src.provider='shopify' OR src.go_managed) AND src.is_active
       AND src.updated_at=r.source_revision AND c.control_revision=r.source_revision
       AND sha256(c.config)=r.snapshot_sha256 AND c.expires_at>clock_timestamp()
@@ -544,6 +651,101 @@ BEGIN
 END;
 $inbound$;
 REVOKE ALL ON FUNCTION hookstride_data.event_plan_inbound_snapshot(uuid,uuid) FROM PUBLIC;
+
+-- Typed predicates reproduce the existing managed Go route semantics. The
+-- protected source snapshot still binds the exact reviewed route config.
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_inbound_typed_conditions(
+ conditions jsonb, body jsonb
+) RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $typed$
+DECLARE rule jsonb; path text[]; actual jsonb; expected jsonb; matched boolean;
+ mode text; matches integer:=0; count_rules integer;
+BEGIN
+ IF jsonb_typeof(conditions) IS DISTINCT FROM 'object'
+    OR (SELECT count(*) FROM jsonb_object_keys(conditions))<>2
+    OR NOT conditions ?& ARRAY['mode','rules']
+    OR jsonb_typeof(conditions->'mode') IS DISTINCT FROM 'string'
+    OR conditions->>'mode' NOT IN('all','any')
+    OR jsonb_typeof(conditions->'rules') IS DISTINCT FROM 'array'
+    OR octet_length(conditions::text)>8192
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='invalid source typed conditions'; END IF;
+ mode:=conditions->>'mode'; count_rules:=jsonb_array_length(conditions->'rules');
+ IF count_rules NOT BETWEEN 1 AND 5 OR count_rules<>(
+    SELECT count(DISTINCT value::text) FROM jsonb_array_elements(conditions->'rules'))
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='invalid source typed conditions'; END IF;
+ FOR rule IN SELECT value FROM jsonb_array_elements(conditions->'rules') LOOP
+   IF jsonb_typeof(rule) IS DISTINCT FROM 'object'
+      OR jsonb_typeof(rule->'path') IS DISTINCT FROM 'string'
+      OR length(rule->>'path')>160
+      OR (rule->>'path') COLLATE "C" !~ '^[A-Za-z_][A-Za-z0-9_]*([.][A-Za-z_][A-Za-z0-9_]*)*$'
+      OR jsonb_typeof(rule->'op') IS DISTINCT FROM 'string'
+      OR rule->>'op' NOT IN('exists','eq')
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='invalid source typed condition'; END IF;
+   path:=string_to_array(rule->>'path','.');
+   IF cardinality(path)>8 OR path && ARRAY['__proto__','constructor','prototype']
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='invalid source typed path'; END IF;
+   actual:=body#>path;
+   IF rule->>'op'='exists' THEN
+     IF (SELECT count(*) FROM jsonb_object_keys(rule))<>2
+     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='invalid source existence predicate'; END IF;
+     matched:=actual IS NOT NULL;
+   ELSE
+     expected:=rule->'value';
+     IF (SELECT count(*) FROM jsonb_object_keys(rule))<>3 OR expected IS NULL
+        OR jsonb_typeof(expected) NOT IN('null','boolean','number','string')
+        OR (jsonb_typeof(expected)='string' AND length(expected#>>'{}')>255)
+     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='invalid source equality predicate'; END IF;
+     IF jsonb_typeof(expected)='number' AND abs((expected#>>'{}')::numeric)>9007199254740991
+     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='invalid source equality number'; END IF;
+     matched:=false;
+     IF actual IS NOT NULL AND jsonb_typeof(actual)=jsonb_typeof(expected) THEN
+       IF jsonb_typeof(expected)='number' THEN
+         -- Go decoding uses finite binary64 equality, not decimal identity.
+         BEGIN matched:=(actual#>>'{}')::double precision=(expected#>>'{}')::double precision;
+         EXCEPTION WHEN numeric_value_out_of_range THEN matched:=false; END;
+       ELSE matched:=actual=expected; END IF;
+     END IF;
+   END IF;
+   IF matched THEN matches:=matches+1; END IF;
+ END LOOP;
+ RETURN CASE mode WHEN 'all' THEN matches=count_rules ELSE matches>0 END;
+END;
+$typed$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_inbound_typed_conditions(jsonb,jsonb) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_inbound_route_matches(
+ source_route public.ingress_eventroute, original jsonb, event_type text, paid boolean
+) RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $typed$
+DECLARE pattern text; matched boolean:=true;
+BEGIN
+ IF source_route.match_path<>'' OR source_route.match_value<>''
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='unavailable legacy reference route'; END IF;
+ IF source_route.conditions='{}'::jsonb AND source_route.condition_signature='' AND source_route.condition_pattern='' THEN
+   pattern:=source_route.event_pattern;
+ ELSE
+   IF NOT paid OR source_route.event_pattern<>'' OR source_route.condition_signature !~ '^[0-9a-f]{64}$'
+       OR source_route.condition_pattern=''
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='paid typed route authority unavailable'; END IF;
+   pattern:=source_route.condition_pattern;
+   matched:=hookstride_data.versioned_inbound_typed_conditions(source_route.conditions,original);
+ END IF;
+ IF length(pattern)>160 OR pattern COLLATE "C" !~ '^([A-Za-z0-9._:-]+[*]?|[*])$'
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='invalid source route pattern'; END IF;
+ RETURN matched AND (pattern=event_type OR (right(pattern,1)='*'
+    AND left(event_type,length(pattern)-1)=left(pattern,length(pattern)-1)));
+END;
+$typed$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_inbound_route_matches(public.ingress_eventroute,jsonb,text,boolean) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_inbound_paid_route(
+ scope hookstride_data.event_plan_inbound_source_projection
+) RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog AS $typed$
+ SELECT scope.custom_period_id IS NOT NULL OR EXISTS(
+    SELECT FROM hookstride_data.event_plan_meter_lots l
+     WHERE l.lot_id=scope.lot_id AND l.workspace_id=scope.workspace_id AND l.target_id=scope.target_id
+       AND l.kind IN('flex','team') AND l.sealed_at IS NULL
+ )
+$typed$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_inbound_paid_route(hookstride_data.event_plan_inbound_source_projection) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION hookstride_data.event_plan_accept_inbound(
     requested_source uuid, requested_project uuid, requested_activation uuid,
@@ -626,25 +828,23 @@ BEGIN
          requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest
        ) IS DISTINCT FROM source_scope
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound financial authority unavailable'; END IF;
-    -- Initial review-only Custom HMAC/basic rules: independently derive
-    -- the exact active source routes, including commissioned polling. Advanced,
-    -- reference and transformed routes still need their own exact authority.
+    -- Independently derive current basic and paid typed routes. Reference and
+    -- transformed routes still require separately reviewed authority.
     PERFORM 1 FROM public.ingress_eventroute r
     JOIN public.webhooks_endpoint e ON e.id=r.endpoint_id
     WHERE r.source_id=requested_source AND r.is_active FOR SHARE OF r,e NOWAIT;
     IF EXISTS(SELECT FROM public.ingress_eventroute r
               JOIN public.webhooks_endpoint e ON e.id=r.endpoint_id
               WHERE r.source_id=requested_source AND r.is_active
-                AND (e.project_id<>requested_project OR r.match_path<>'' OR r.match_value<>''
-                     OR r.conditions IS DISTINCT FROM '{}'::jsonb OR r.condition_signature<>'' OR r.condition_pattern<>'' ))
-    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned advanced inbound route unavailable';
+                AND e.project_id<>requested_project)
+    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned foreign inbound route unavailable';
     END IF;
     SELECT coalesce(array_agg(DISTINCT r.endpoint_id ORDER BY r.endpoint_id),'{}'::uuid[])
     INTO expected_destinations FROM public.ingress_eventroute r
     JOIN public.webhooks_endpoint e ON e.id=r.endpoint_id AND e.project_id=requested_project
     WHERE r.source_id=requested_source AND r.is_active AND e.is_active
-      AND (r.event_pattern=verified_type OR (right(r.event_pattern,1)='*'
-           AND left(verified_type,length(r.event_pattern)-1)=left(r.event_pattern,length(r.event_pattern)-1)));
+      AND hookstride_data.versioned_inbound_route_matches(r,original,verified_type,
+          hookstride_data.versioned_inbound_paid_route(source_scope));
     IF expected_destinations IS DISTINCT FROM submitted_destinations
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='source destination set differs';
     END IF;
@@ -766,6 +966,16 @@ BEGIN
         END LOOP;
     END LOOP;
     FOREACH object_id IN ARRAY ARRAY[
+        'hookstride_data.versioned_full_body_inbound_provider(text)'::regprocedure::oid,
+        'hookstride_data.versioned_full_body_event_path(text)'::regprocedure::oid,
+        'hookstride_data.versioned_full_body_inbound_identity(text,jsonb,bytea,text)'::regprocedure::oid,
+        'hookstride_data.versioned_chargeable_inbound_provider(text)'::regprocedure::oid,
+        'hookstride_data.versioned_go_json_string(text)'::regprocedure::oid,
+        'hookstride_data.versioned_go_canonical_json(json,integer)'::regprocedure::oid,
+        'hookstride_data.versioned_inbound_notification_identity(text,text,text)'::regprocedure::oid,
+        'hookstride_data.versioned_inbound_typed_conditions(jsonb,jsonb)'::regprocedure::oid,
+        'hookstride_data.versioned_inbound_route_matches(public.ingress_eventroute,jsonb,text,boolean)'::regprocedure::oid,
+        'hookstride_data.versioned_inbound_paid_route(hookstride_data.event_plan_inbound_source_projection)'::regprocedure::oid,
         'hookstride_data.guard_versioned_inbound_witness()'::regprocedure::oid,
         'hookstride_data.require_consumed_versioned_inbound_witness()'::regprocedure::oid,
         'hookstride_data.event_plan_debit_inbound(uuid,uuid,bytea,integer)'::regprocedure::oid,
