@@ -8,9 +8,8 @@ import { useSandboxCheckout, useUsdCheckout } from "@/components/usd-sandbox-che
 import {
   CurrencySettlementNote,
   DisplayCurrencyProvider,
-  useDisplayCurrency,
 } from "@/components/display-currency";
-import { DISPLAY_CURRENCIES, validCurrencyChoice, formatMoney, paymentHistoryDisplay } from "@/lib/display-currency";
+import { formatMoney } from "@/lib/display-currency";
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { parseNotificationCredits } from "@/lib/notification-credits";
@@ -54,7 +53,6 @@ type BillingManagerProps = {
   initial: BillingResponse;
   allowance?: Usage["allowance"];
   reference?: string;
-  projectLabel?: string;
   onRefresh: () => void;
   usdCheckout: ReturnType<typeof useUsdCheckout>;
 };
@@ -72,25 +70,9 @@ function BillingManagerContent({
   initial,
   allowance,
   reference,
-  projectLabel,
   onRefresh,
   usdCheckout,
 }: BillingManagerProps) {
-  const { currency, rates, choose } = useDisplayCurrency();
-  const currencyPicker = (label: string) => <label className="inline-flex items-center gap-2 text-xs text-zinc-400">
-    {label}
-    <select className="bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-1.5 text-zinc-100"
-      value={currency} onChange={event => {
-        if (validCurrencyChoice(event.target.value)) choose(event.target.value);
-      }}>
-      {DISPLAY_CURRENCIES.map(code => <option key={code}>{code}</option>)}
-    </select>
-  </label>;
-  const paymentHistory = initial.records.map((record) => ({
-    record,
-    display: paymentHistoryDisplay(record.amount_minor, record.currency, currency, rates),
-  }));
-  const hasConvertedPayments = paymentHistory.some(({ display }) => display.estimated);
   const [busy, setBusy] = useState(false);
   const [quoteStale, setQuoteStale] = useState(false);
   const quoteVerified = initial.plan_quote_verification === true;
@@ -387,7 +369,6 @@ function BillingManagerContent({
           </label>
         ) : null}
         priceTools={usdCheckout.state === "legacy" && <div className="flex flex-wrap items-center gap-3 text-zinc-400">
-          {currencyPicker("Display currency")}
           <CurrencySettlementNote />
         </div>}
         providerNotice={<>
@@ -406,12 +387,8 @@ function BillingManagerContent({
       <section className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden min-w-0" aria-labelledby="history-heading">
         <div className="p-4 border-b border-zinc-800/90">
           <h2 id="history-heading" className="text-sm font-semibold text-zinc-100">Prepaid &amp; Subscription Payment History</h2>
-          <p className="text-xs text-zinc-400 mt-0.5">Prepaid and fixed-period billing with zero postpaid overage fees.</p>
-          {usdCheckout.state === "sandbox" && paymentHistory.length > 0 && currencyPicker("History currency")}
-          <p className="text-xs text-zinc-400">Payment attempts for {projectLabel || "this project"}.</p>
-          {hasConvertedPayments && <p className="text-xs text-zinc-400">Converted amounts use current rates. Select GHS to see settlement amounts.</p>}
         </div>
-        {paymentHistory.length ? <div className="overflow-x-auto" role="region" aria-label="Payment history table" tabIndex={0}>
+        {initial.records.length ? <div className="overflow-x-auto" role="region" aria-label="Payment history table" tabIndex={0}>
           <table className="w-full text-left border-collapse">
             <thead><tr className="border-b border-zinc-800/90 text-[11px] font-mono uppercase text-zinc-400 bg-[#0c0c0e]">
               <th scope="col" className="py-2.5 px-4">Date</th>
@@ -421,12 +398,12 @@ function BillingManagerContent({
               <th scope="col" className="py-2.5 px-4 text-right">Status</th>
             </tr></thead>
             <tbody className="divide-y divide-zinc-800/70 text-xs">
-              {paymentHistory.map(({ record: item, display }) => (
+              {initial.records.map((item) => (
                 <tr key={item.reference}>
                   <td className="py-3 px-4 font-mono text-zinc-400 whitespace-nowrap"><DashboardDate value={item.created_at}/></td>
                   <td className="py-3 px-4 text-zinc-200">{title(item.plan_code.replaceAll("_", " "))}</td>
                   <td className="py-3 px-4 font-mono text-[11px] text-zinc-400"><code>{item.reference}</code></td>
-                  <td className="py-3 px-4 font-mono text-zinc-100 whitespace-nowrap">{display.label}</td>
+                  <td className="py-3 px-4 font-mono text-zinc-100 whitespace-nowrap">{money(item.currency, item.amount_minor)}</td>
                   <td className="py-3 px-4 text-right"><StatusPill status={paymentStatusLabel(item.status)} /></td>
                 </tr>
               ))}

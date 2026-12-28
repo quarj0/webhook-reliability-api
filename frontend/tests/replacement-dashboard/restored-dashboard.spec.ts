@@ -1312,3 +1312,40 @@ test('live API key trash requires exact name and deletes active, revoked and exp
   expect(keys).toHaveLength(1);
   expect(await page.evaluate(()=>JSON.stringify(localStorage)+JSON.stringify(sessionStorage))).not.toContain(ids[0]);
 });
+
+test('Production customer portal scopes subscriptions and revokes access',async({page,context})=>{
+  const site="http://127.0.0.1:3213";
+  const project='11111111-1111-1111-1111-111111111111', account='22222222-2222-2222-2222-222222222222';
+  const brand={name:'Merchant',accent:'#6366f1',logo:'',hostname:'',verified:false};
+  const token='a'.repeat(43),expires=new Date(Date.now()+300000).toISOString();
+  await page.route('**/api/dashboard/live**',route=>route.fulfill({json:{
+    user:{id:12,email:'fixture@example.invalid'},capabilities:{},memberships:[{account_id:account,account_name:'Fixture',role:'owner'}],
+    projects:[{id:project,account_id:account,account_name:'Fixture',name:'Project',slug:'project',environment:'production',role:'owner',is_active:true}]}}));
+  const writes:unknown[]=[];
+  await page.route('**/portal-sessions',route=>{
+    const req=route.request();
+    if(req.method()==='GET')return route.fulfill({json:{plan:'team',brand,destinations:[{id:project,name:'Receiver',expires:null,
+      routes:[{id:account,source:'Store',event:'order.created',enabled:true},{id:project,source:'Other',event:'order.created',enabled:true}]}]}});
+    const body=req.postDataJSON();writes.push(body);
+    return route.fulfill({json:body.action==='issue'?{token,expires,hostname:''}:{revoked:true}});
+  });
+  await page.goto('/dashboard?mode=production&section=portal');
+  await page.getByLabel(/Store · order.created/).check();
+  await expect(page.getByLabel(/Other · order.created/)).toBeDisabled();
+  await page.getByRole('button',{name:'Create customer link'}).click();
+  const open=page.getByRole('link',{name:'Open portal'});
+  await expect(open).toHaveAttribute('href',site+'/portal#'+token);
+  expect(writes[0]).toEqual({action:'issue',destination:project,routes:[account]});
+  await context.route('**/api/customer-portal',route=>{
+    expect(route.request().headers()['x-portal-session']).toBe(token);
+    return route.fulfill({json:{brand,receiver:'example.invalid',expires,subscriptions:[{id:account,event:'order.created',enabled:true}]}});
+  });
+  const [guest]=await Promise.all([page.waitForEvent('popup'),open.click()]);
+  await expect(guest.getByText('Receiving host · example.invalid')).toBeVisible();
+  expect(guest.url()).not.toContain(token);
+  await guest.close();
+  page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:'Revoke link'}).click();
+  await expect(open).toHaveCount(0);
+  expect(writes[1]).toMatchObject({action:'revoke',destination:project});
+});

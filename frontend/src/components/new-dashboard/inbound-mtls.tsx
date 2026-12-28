@@ -3,7 +3,7 @@ import { DashboardDate } from "../dashboard-date";
 
 import { useEffect,useRef,useState,type FormEvent } from "react";
 import { Copy, Check, ShieldCheck } from "lucide-react";
-import { publicLeafOnly, parseInboundCredential,parseInboundIssue,parseInboundMTLS,type InboundMTLSStatus,type InboundMTLSMetadata } from "@/lib/inbound-mtls";
+import { parseInboundReadiness, publicLeafOnly, parseInboundCredential,parseInboundIssue,parseInboundMTLS,type InboundMTLSStatus,type InboundMTLSMetadata } from "@/lib/inbound-mtls";
 
 const secondary="rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-200 disabled:opacity-50";
 const primary="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-50";
@@ -37,6 +37,19 @@ export function InboundMTLS({projectId}:{projectId:string}){
       .finally(()=>{if(!controller.signal.aborted)setBusy(false);});
     return()=>{alive.current=false;controller.abort();};
   },[path,projectId,refresh]);
+
+  const [check, recheck] = useState(0);
+  const [proof, setProof] = useState<ReturnType<typeof parseInboundReadiness> | undefined>();
+  useEffect(() => {
+    if (!status?.entitled) return;
+    const controller = new AbortController();
+    setProof(undefined);
+    fetch(path+"?readiness=1", {cache:"no-store", credentials:"same-origin", signal:controller.signal})
+      .then(async response => response.ok ? parseInboundReadiness(await response.json()) : null)
+      .then(result => { if (!controller.signal.aborted) setProof(result); })
+      .catch(() => { if (!controller.signal.aborted) setProof(null); });
+    return () => controller.abort();
+  }, [path, status, check]);
 
   async function mutate(method:"POST"|"DELETE",data?:{name:string;certificate_pem:string;expires_days:number},id?:string){
     if(pending.current||secret)return;pending.current=true;setBusy(true);setError("");
@@ -77,10 +90,18 @@ export function InboundMTLS({projectId}:{projectId:string}){
     <div className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-indigo-300"/><h3 className="text-sm font-semibold text-zinc-100">Inbound client authentication (mTLS)</h3></div>
     <p className="text-xs text-zinc-400">Prepare a client-authentication certificate and separate send-only credential for a dedicated mutual TLS endpoint. This does not activate the listener. Never upload the client private key here.</p>
     {status&&<>
+      {status.entitled&&<div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+        <span role="status">{proof===undefined?"Checking listener…":!proof?.edge_attested?
+          "Listener readiness could not be verified.":!proof.project_projected?
+          "Listener verified. Project settings have not synced yet.":
+          "Listener verified and project synced. Delivery has not been tested."}</span>
+        <button type="button" className={secondary} disabled={busy||proof===undefined}
+          onClick={()=>recheck(n=>n+1)}>Check readiness</button>
+      </div>}
       {!status.entitled&&<p className="text-xs text-zinc-400">An active Flex, Team or eligible Custom plan is required to prepare new client credentials.</p>}
       {status.credentials.length===0&&<p className="text-xs text-zinc-400">No inbound client credentials prepared.</p>}
       {status.credentials.map(credential=><div key={credential.id} className="rounded-lg border border-zinc-800 p-3 space-y-2">
-        <p className="text-xs text-zinc-100 font-medium">{credential.name} · {credential.revoked_at?"Revoked":new Date(credential.expires_at)<=new Date()?"Expired":"Prepared"}</p>
+        <p className="text-xs text-zinc-100 font-medium">{credential.name} · {credential.revoked_at?"Revoked":new Date(credential.expires_at)<=new Date()?"Expired":proof?.edge_attested&&proof.project_projected&&proof.credentials.some(c=>c.id===credential.id&&c.projected)?"Synced":"Prepared"}</p>
         <p className="font-mono text-xs text-zinc-400">{credential.masked_key}</p>
         <p className="text-xs break-all text-zinc-400">Certificate SHA-256: {credential.certificate_fingerprint}</p>
         <p className="text-xs text-zinc-400">Expires <DashboardDate value={credential.expires_at}/></p>
@@ -96,7 +117,7 @@ export function InboundMTLS({projectId}:{projectId:string}){
       </form>}
     </>}
     {secret&&<div role="dialog" aria-modal="true" aria-label="One-time inbound credential" className="rounded-lg border border-indigo-700 bg-indigo-950/20 p-3 space-y-3">
-      <p className="text-xs text-zinc-100">Copy this send-only token now. It cannot be revealed again and is not yet usable until the dedicated listener is commissioned.</p>
+      <p className="text-xs text-zinc-100">Copy this send-only token now. It cannot be revealed again. Check that the credential is synced before use.</p>
       <code className="break-all text-xs text-zinc-100">{secret}</code>
       <div className="flex gap-2 justify-end"><button className={secondary} type="button" onClick={()=>void navigator.clipboard.writeText(secret).then(()=>setCopied(true)).catch(()=>setCopied(false))}>{copied?<Check className="w-3 h-3"/>:<Copy className="w-3 h-3"/>} {copied?"Copied":"Copy token"}</button><button className={secondary} type="button" onClick={()=>{setSecret("");setCopied(false);}}>Done</button></div>
     </div>}

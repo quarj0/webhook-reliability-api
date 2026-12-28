@@ -46,3 +46,18 @@ export function publicLeafOnly(pem: string) {
     && text.split("-----BEGIN").length === 2 && text.split("-----END").length === 2
     && !/PRIVATE KEY/i.test(text);
 }
+
+export function parseInboundReadiness(value: unknown) {
+  if (!row(value) || typeof value.edge_attested !== "boolean" ||
+      typeof value.project_projected !== "boolean" || value.funded_delivery_verified !== false ||
+      !Array.isArray(value.credentials) || value.credentials.length > 100) return null;
+  const credentials: {id:string; projected:boolean}[] = [];
+  for (const item of value.credentials) {
+    if (!row(item) || !validMTLSId(item.id) || typeof item.projected !== "boolean" ||
+        credentials.some(c => c.id === item.id)) return null;
+    credentials.push({id:item.id, projected:item.projected});
+  }
+  if (!value.edge_attested && (value.project_projected || credentials.length)) return null;
+  return {edge_attested:value.edge_attested, project_projected:value.project_projected,
+    funded_delivery_verified:false, credentials};
+}

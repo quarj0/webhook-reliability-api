@@ -43,7 +43,7 @@ test("Production destination certificate UI is capability gated, never persists 
   await expect(button).toBeVisible();
   await expect(page.getByRole("button",{name:"Client certificate Polling Receiver"})).toHaveCount(0);
   let state="not_configured";
-  let entitled=false;
+  let entitled=false, synced=false;
   const certificate="-----BEGIN CERTIFICATE-----\nPUBLIC-FIXTURE\n-----END CERTIFICATE-----";
   const privateKey="-----BEGIN PRIVATE KEY-----\nSYNTHETIC-FIXTURE-ONLY\n-----END PRIVATE KEY-----";
   const writes:unknown[]=[];
@@ -95,7 +95,7 @@ test("inbound mTLS preparation stays scoped and reveals token once without activ
   const token="whmtls_"+"b".repeat(64);
   const credential={id:destinationId,name:"QA client",masked_key:token.slice(0,15)+"…"+token.slice(-4),certificate_fingerprint:"a".repeat(64),certificate_expires_at:"2030-01-01T00:00:00Z",expires_at:"2030-01-01T00:00:00Z",created_at:"2026-12-21T00:00:00Z",revoked_at:null as string|null};
   let credentials:typeof credential[]=[];
-  let entitled=false;
+  let entitled=false, synced=false;
   const writes:unknown[]=[];
   await page.route("**/api/dashboard/live**",async route=>{
     const url=new URL(route.request().url());
@@ -105,6 +105,10 @@ test("inbound mTLS preparation stays scoped and reveals token once without activ
   });
   await page.route("**"+inbound+"**",async route=>{
     const req=route.request();
+    if(req.url().endsWith("?readiness=1"))return route.fulfill({json:{
+      edge_attested:synced,project_projected:synced,funded_delivery_verified:false,
+      credentials:synced?[{id:credential.id,projected:true}]:[]
+    }});
     if(req.method()==="POST"){writes.push(req.postDataJSON());credentials=[credential];return route.fulfill({status:201,json:{credential,token,runtime_available:false}});}
     if(req.method()==="DELETE"){writes.push("revoke");credential.revoked_at="2026-12-21T01:00:00Z";return route.fulfill({json:credential});}
     return route.fulfill({json:{project_id:projectId,environment:"production",entitled,runtime_available:false,credentials}});
@@ -128,10 +132,15 @@ test("inbound mTLS preparation stays scoped and reveals token once without activ
   await section.getByRole("button",{name:"Prepare inbound credential"}).click();
   const dialog=section.getByRole("dialog",{name:"One-time inbound credential"});
   await expect(dialog).toContainText(token);
-  await expect(dialog).toContainText("not yet usable");
+  await expect(dialog).toContainText("Check that the credential is synced");
   await expect(section.getByLabel("Public client-authentication leaf certificate (PEM)")).toHaveValue("");
   await dialog.getByRole("button",{name:"Done"}).click();
   await expect(section).not.toContainText(token);
+  await expect(section).toContainText("Listener readiness could not be verified");
+  synced=true;
+  await section.getByRole("button",{name:"Check readiness"}).click();
+  await expect(section).toContainText("QA client · Synced");
+  await expect(section).toContainText("Delivery has not been tested");
   await section.getByRole("button",{name:"Revoke credential"}).click();
   await section.getByRole("button",{name:"Confirm revocation"}).click();
   await expect(section).toContainText("QA client · Revoked");

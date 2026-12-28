@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
-import { publicLeafOnly, parseInboundCredential, parseInboundIssue, parseInboundMTLS, validMTLSId } from "@/lib/inbound-mtls";
+import { publicLeafOnly, parseInboundReadiness, parseInboundCredential, parseInboundIssue, parseInboundMTLS, validMTLSId } from "@/lib/inbound-mtls";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -47,11 +47,13 @@ export async function relayInbound(request:Request,projectId:string,method:"GET"
     const path=`/control/v2/projects/${projectId}/mtls/inbound/`;
     const data=method==="POST"?await input(request):null;
     if(method==="POST"&&!data)return denied(400);
-    const response=await djangoFetch(path+(method==="DELETE"?`credentials/${credentialId}/`:""),{
+    const readiness=method==="GET" && new URL(request.url).searchParams.get("readiness")==="1";
+    const response=await djangoFetch(path+(readiness?"readiness/":method==="DELETE"?`credentials/${credentialId}/`:""),{
       method,signal:AbortSignal.timeout(8000),...(data?{body:JSON.stringify(data)}:{})
     },token);
     if(response.status!==(method==="POST"?201:200))return denied(response.status);
     const raw=await response.json();
+    if(readiness){const parsed=parseInboundReadiness(raw);return parsed?result(parsed):denied(503);}
     if(method==="POST"){const parsed=parseInboundIssue(raw);return parsed?result(parsed,201):denied(503);}
     if(method==="DELETE"){const parsed=parseInboundCredential(raw);return parsed&&parsed.id===credentialId&&parsed.revoked_at?result(parsed):denied(503);}
     const parsed=parseInboundMTLS(raw,projectId);return parsed?result(parsed):denied(503);

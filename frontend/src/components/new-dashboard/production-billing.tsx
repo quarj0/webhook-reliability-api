@@ -90,7 +90,7 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
         Payment history and offers are temporarily unavailable. <button type="button" className="text-indigo-300 underline" onClick={refresh}>Retry</button>
       </p> : !data ? <p role="status">Loading payment history and offers…</p>
       : <BillingManager key={projectId + ":" + (reference ?? "")} projectId={projectId}
-        initial={data} allowance={snapshot?.allowance} onRefresh={refresh} projectLabel={project?.name}
+        initial={data} allowance={snapshot?.allowance} onRefresh={refresh}
         usdCheckout={usdCheckout}
         reference={checkoutReference(reference) ?? undefined} />}
   </section>;

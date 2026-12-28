@@ -35,12 +35,13 @@ export function PortalAdmin({project}:{project:string}){
     });
     return ()=>controller.abort();
   },[url,project,version]);
+  const expiry=settings?.destinations.find(d=>d.id===selected)?.expires;
   useEffect(()=>{
-    if(!link)return;
-    const timer=setTimeout(()=>{setLink(undefined);say("Link expired. Create a new link to continue.");},
-      Math.max(0,Date.parse(link.expires)-Date.now()));
+    if(!expiry)return;
+    const timer=setTimeout(()=>{setSettings(prev=>prev&&({...prev,destinations:prev.destinations.map(d=>d.id===selected?{...d,expires:null}:d)}));setLink(undefined);say("Link expired. Create a new link to continue.");},
+      Math.max(0,Date.parse(expiry)-Date.now()));
     return ()=>clearTimeout(timer);
-  },[link]);
+  },[expiry,selected]);
   if(!settings||!draft)return <div className={card}>{notice?<p>{notice} <button className="underline" onClick={()=>{say("");reload(v=>v+1);}}>Retry</button></p>:<div className="h-12 bg-zinc-800 rounded motion-safe:animate-pulse" aria-label="Loading portal"/>}</div>;
   const paid=["team","flex","custom"].includes(settings.plan);
   const domain=["team","custom"].includes(settings.plan);
@@ -111,9 +112,11 @@ export function PortalAdmin({project}:{project:string}){
           {settings.destinations.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
         </select></label>
         <p className="text-zinc-400">Choose which event subscriptions this customer can change. Only exact event connections are eligible. Each link allows one signed test using your event allowance.</p>
+        {!destination.routes.length&&<p className="text-zinc-400">This link allows a signed test only. To offer subscriptions, add an exact event connection in Inbound Sources.</p>}
         <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-2">
           {destination.routes.map(row=><label key={row.id} className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#09090b] p-3">
-            <input type="checkbox" checked={routes.includes(row.id)} onChange={e=>setRoutes(e.target.checked?[...routes,row.id]:routes.filter(id=>id!==row.id))}/>
+            <input type="checkbox" checked={routes.includes(row.id)}
+              disabled={!routes.includes(row.id)&&(routes.length>=100||destination.routes.some(other=>other.event===row.event&&routes.includes(other.id)))} onChange={e=>setRoutes(e.target.checked?[...routes,row.id]:routes.filter(id=>id!==row.id))}/>
             <span className="break-all">{row.source} · {row.event} ({row.enabled?"On":"Off"})</span>
           </label>)}
         </div>
@@ -125,6 +128,7 @@ export function PortalAdmin({project}:{project:string}){
         {link&&<>
           <input aria-label="Private portal link" className={field} readOnly value={origin+"/portal#"+link.token} onFocus={e=>e.target.select()}/>
           <div className="flex flex-wrap gap-2">
+            <a className={secondary} href={origin+"/portal#"+link.token} target="_blank" rel="noopener noreferrer">Open portal</a>
             <button className={secondary} onClick={()=>copy(origin+"/portal#"+link.token)}>Copy link</button>
             {brand.verified&&link.hostname===brand.hostname&&<button className={secondary} onClick={()=>copy("https://"+brand.hostname+"/portal#"+link.token)}>Copy custom link</button>}
             <button className={secondary} onClick={()=>copy('<customer-webhooks session="'+link.token+'"></customer-webhooks>\n<script src="'+origin+'/customer-webhooks.js" defer></script>')}>Copy embed code</button>
