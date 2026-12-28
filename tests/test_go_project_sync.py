@@ -1660,6 +1660,28 @@ def test_scoped_event_key_control_to_go_projection(
                     "DELETE FROM hookstride_data.projects WHERE id=%s", (foreign_project,),
                 )
 
+        # Reprojection must never extend the authoritative source deadline.
+        # Exercise actual elapsed source expiry, not a mocked authorization.
+        short, short_raw = APIKey.issue(
+            project=project, name="Short source lease", scopes=key.scopes,
+            expires_at=timezone.now() + timedelta(seconds=5),
+        )
+        project_keys()
+        with psycopg.connect(dsn) as target:
+            projected_expiry = target.execute(
+                """SELECT expires_at FROM hookstride_data.api_keys
+                   WHERE digest=%s AND project_id=%s""",
+                (scoped_go_digest(bytes.fromhex(short.key_hash)), project.pk),
+            ).fetchone()[0]
+        assert projected_expiry == short.expires_at
+        time.sleep(max(0, (short.expires_at - timezone.now()).total_seconds()) + 0.2)
+        assert not short.is_usable()
+        project_keys()
+        short_headers = {"Authorization": f"Bearer {short_raw}"}
+        assert client.post("/api/v2/events/", headers=short_headers, json=body).status_code == 401
+        assert client.get(path, headers=short_headers).status_code == 404
+        short.revoke()
+
         new, replacement = APIKey.issue(
             project=project, name=key.name, scopes=key.scopes, replacing=key,
             expires_at=key.expires_at,

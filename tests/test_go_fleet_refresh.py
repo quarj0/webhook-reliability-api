@@ -26,6 +26,8 @@ def refresh(tmp_path):
         '  exit "${CHECK_EXIT:-0}"\n'
         'fi\n'
         'if [ "$2" = prepare_go_fleet ]; then\n'
+        '  if [ "${IGNORE_CORE_TERM:-0}" = 1 ]; then trap "" TERM; fi\n'
+        '  echo running >> "$CORE_RUNNING"\n'
         '  /bin/sleep "${PREPARE_DELAY:-0}"\n'
         '  exit "${PREPARE_EXIT:-0}"; fi\n'
         'if [ "$2" = commission_go_fleet ] && [ "$3" = --apply ]; then '
@@ -79,7 +81,8 @@ def refresh(tmp_path):
             "MARKER": str(marker), "SWEEP_MARKERS": str(sweep_markers),
             "FIRST_SLEEP": str(tmp_path / "first-sleep"),
             "SLEEP_DELAYS": str(tmp_path / "sleep-delays"),
-            "SWEEP_FINISHED": str(tmp_path / "sweep-finished"), **settings,
+            "SWEEP_FINISHED": str(tmp_path / "sweep-finished"),
+            "CORE_RUNNING": str(tmp_path / "core-running"), **settings,
         }
         if shutdown:
             with subprocess.Popen(
@@ -88,14 +91,17 @@ def refresh(tmp_path):
             ) as process:
                 try:
                     deadline = time.monotonic() + 5
-                    observed = calls if shutdown == "core" else sweep_markers
-                    needle = "prepare_go_fleet" if shutdown == "core" else "ready"
+                    observed = tmp_path / "core-running" if shutdown == "core" else sweep_markers
+                    needle = "running" if shutdown == "core" else "ready"
                     while not observed.exists() or needle not in observed.read_text():
                         assert process.poll() is None and time.monotonic() < deadline
                         time.sleep(0.02)
+                    stopping = time.monotonic()
                     process.terminate()
                     _, stderr = process.communicate(timeout=5)
                     assert process.returncode == 0, stderr
+                    if settings.get("IGNORE_CORE_TERM") == "1":
+                        assert 1.5 <= time.monotonic() - stopping < 5
                     assert not marker.exists()
                     assert not (tmp_path / "sweep-finished").exists()
                 finally:
@@ -279,7 +285,7 @@ def test_shutdown_removes_readiness_and_reaps_running_hold_sweep(refresh):
 def test_shutdown_during_core_leaves_no_ready_marker_or_child(refresh):
     refresh(
         recurring=True, shutdown="core", HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET,
-        PREPARE_DELAY="20",
+        PREPARE_DELAY="20", IGNORE_CORE_TERM="1",
     )
 
 
