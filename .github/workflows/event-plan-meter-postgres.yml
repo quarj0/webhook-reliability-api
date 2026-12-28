@@ -24,6 +24,7 @@ on:
       - review/dev-versioned-mtls-runtime-wire-20261228
       - review/dev-versioned-runtime-payment-preflight-20261228
       - review/dev-versioned-canonical-studio-session-20261228
+      - review/dev-versioned-full-runtime-qa-20261228
       - review/dev-versioned-normal-hold-runtime-20261228
       - review/dev-versioned-billing-live-dev-parity-20261228
       - review/dev-versioned-free-calendar-lifecycle-20261227
@@ -74,6 +75,8 @@ on:
       - 'dataplane/workspace_budget.sql'
       - 'tests/test_event_plan_meter_foundation.py'
       - 'tests/test_versioned_billing_complete_install.py'
+      - 'tests/versioned_billing_qa_fixture.py'
+      - 'dataplane/versioned_billing_full_qa_test.go'
       - 'dataplane/versioned_full_body_provider_roster_test.go'
       - 'apps/controlplane/**'
       - 'apps/security/**'
@@ -331,12 +334,16 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_EVENT_PLAN_TEST_GO_BINARY="$RUNNER_TEMP/event-plan-go-fixture"
+          export HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY="$RUNNER_TEMP/event-plan-outbound-test"
           uv run pytest -q -rs tests/test_versioned_billing_complete_install.py --junitxml="$RUNNER_TEMP/billing-install.xml"
           python3 - "$RUNNER_TEMP/billing-install.xml" <<'PY'
           import sys
           from xml.etree import ElementTree
           rows=ElementTree.parse(sys.argv[1]).findall(".//testcase")
-          assert len(rows)==1 and rows[0].attrib["name"]=="test_actual_complete_dormant_schema_single_transaction"
-          assert not any(rows[0].findall(tag) for tag in ("skipped","failure","error"))
+          assert len(rows)==2 and {row.attrib["name"] for row in rows}=={
+              "test_actual_complete_dormant_schema_single_transaction",
+              "test_actual_full_runtime_and_synthetic_flex_checkout",
+          }
+          assert not any(row.findall(tag) for row in rows for tag in ("skipped","failure","error"))
           print("Actual complete dormant same-database installation passed")
           PY

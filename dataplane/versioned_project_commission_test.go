@@ -65,6 +65,9 @@ func TestVersionedNewProjectCommissionHTTPS(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
 		key := "fixture-new-project"
+		if os.Getenv("HOOKSTRIDE_NEW_PROJECT_MODE") == "funded-flex" {
+			key = "fixture-new-project-flex"
+		}
 		if os.Getenv("HOOKSTRIDE_NEW_PROJECT_MODE") == "funded-polling" {
 			key = "fixture-new-project-polling"
 		}

@@ -58,7 +58,8 @@ def balance_snapshot(workspace_id):
             cursor.execute(
                 """SELECT l.kind,l.policy,l.allocated,l.consumed,l.activated_at,
                           l.period_ends_at,
-                          hookstride_data.event_plan_meter_source_matches(l)
+                          hookstride_data.event_plan_meter_source_matches(l),
+                          l.target_id,l.runtime_manifest_digest,l.authority_until>clock_timestamp()
                    FROM hookstride_data.event_plan_meter_lots l
                    JOIN hookstride_data.workspace_escrow_authority a
                      ON a.singleton AND a.id=l.target_id
@@ -77,17 +78,27 @@ def balance_snapshot(workspace_id):
         valid is not True or not 0 <= consumed <= allocated
         or kind not in {"free", "flex", "team"}
         or policy not in {"event-v1", "payload-64kib-v1"}
-        for kind, policy, allocated, consumed, _, _, valid in rows
+        for kind, policy, allocated, consumed, _, _, valid, _, _, _ in rows
     ):
         return unavailable()
     kinds = {row[0] for row in rows}
     derived = "team" if "team" in kinds else "flex" if "flex" in kinds else "free"
     if derived != standard[0]:
         return unavailable()
+
+    from .runtime_preflight import runtime_preflight
+
+    authorities={(row[7],row[8]) for row in rows}
+    runtime_available=False
+    if len(authorities)==1 and all(row[9] is True for row in rows):
+        target,manifest=next(iter(authorities))
+        runtime_available=runtime_preflight(
+            workspace_id,manifest,standard[1],target_id=target,plan=standard[0],
+            current_only=True,
+        )
     return {
         "schema_version": 2, "available": True, "plan": standard[0],
-        # This reader is not an independently commissioned runtime receipt.
-        "runtime_available": False, "project_limit": standard[1],
+        "runtime_available": runtime_available, "project_limit": standard[1],
         "retention_days": {"team": 90, "flex": 30, "free": 7}[standard[0]],
         "balances": [
             {
@@ -95,7 +106,7 @@ def balance_snapshot(workspace_id):
                 "consumed": consumed, "remaining": allocated-consumed,
                 "starts_at": starts, "ends_at": ends, "rollover": kind == "flex",
             }
-            for kind, policy, allocated, consumed, starts, ends, _ in rows
+            for kind, policy, allocated, consumed, starts, ends, _, _, _, _ in rows
         ],
     }
 
