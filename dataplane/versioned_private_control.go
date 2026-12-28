@@ -148,6 +148,7 @@ func privateControlReplayItem(source string,receipt event,duplicate bool,err err
 // This retains shared global project rate, fairness and concurrency gates.
 func (a api) versionedPrivateControlRoutes(s privateControlStore) http.Handler {
     mux:=http.NewServeMux()
+    mux.HandleFunc("POST "+privateControlWirePath+"{$}",bounded(make(chan struct{},1),s.wireHandler))
     mux.HandleFunc("POST "+privateVersionedControlPath+"{$}", bounded(make(chan struct{},4),func(w http.ResponseWriter,r *http.Request){
         w.Header().Set("Cache-Control","private, no-store")
         w.Header().Set("X-Hookstride-Data-Plane","go")

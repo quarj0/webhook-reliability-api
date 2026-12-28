@@ -76,6 +76,7 @@ SQL_ORDER = (
     "versioned_paid_replay_projection.sql",
     "versioned_private_control_source.sql",
     "versioned_private_control_proof.sql",
+    "versioned_private_control_wire_readiness.sql",
 )
 EXPLICIT_TRANSACTIONS = frozenset(
     path for path in SQL_ORDER if path.startswith("experimental/")

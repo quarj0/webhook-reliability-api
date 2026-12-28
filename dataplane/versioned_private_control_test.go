@@ -47,9 +47,12 @@ func TestVersionedPrivateControlActualHTTPS(t *testing.T) {
     defer private.Close()
     client:=private.Client()
     client.CheckRedirect=func(*http.Request,[]*http.Request) error{return http.ErrUseLastResponse}
+    path:=privateVersionedControlPath
+    wire:=command.Contract==privateControlWireContract
+    if wire {path=privateControlWirePath}
     post:=func(signature string,expectedStatus int) map[string]any {
         t.Helper()
-        request,err:=http.NewRequestWithContext(ctx,"POST",private.URL+privateVersionedControlPath,bytes.NewReader(body))
+        request,err:=http.NewRequestWithContext(ctx,"POST",private.URL+path,bytes.NewReader(body))
         if err!=nil {t.Fatal("fixture request unavailable")}
         request.Header.Set("X-Hookstride-Control-Key",os.Getenv("HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_KEYID"))
         request.Header.Set("X-Hookstride-Control-Proof",signature)
@@ -67,7 +70,17 @@ func TestVersionedPrivateControlActualHTTPS(t *testing.T) {
     }
     proof:=os.Getenv("HOOKSTRIDE_PRIVATE_CONTROL_SYNTHETIC_SIGNATURE")
     post(strings.Repeat("A",86),http.StatusUnauthorized)
-    first:=post(proof,http.StatusCreated)
+    if wire {
+        first:=post(proof,http.StatusOK)
+        post(proof,http.StatusUnauthorized)
+        raw,err:=json.Marshal(first)
+        if err!=nil {t.Fatal("wire receipt unavailable")}
+        // This exact disposable receipt contains only synthetic scope metadata.
+        t.Log("WIRE_RECEIPT_JSON:"+string(raw));return
+    }
+    firstStatus:=http.StatusCreated
+    if command.Action=="bulk_replay" {firstStatus=http.StatusOK}
+    first:=post(proof,firstStatus)
     duplicate:=post(proof,http.StatusOK)
     if command.Action=="quick" {
         id,ok:=first["id"].(string)
@@ -75,6 +88,16 @@ func TestVersionedPrivateControlActualHTTPS(t *testing.T) {
            first["request_id"]!=command.RequestID || first["project"]!=command.Project ||
            first["status"]!="pending" || first["event_type"]!="webhook.test" {
             t.Fatal("private Studio receipt differs")
+        }
+    } else if command.Action=="bulk_replay" {
+        a,aOK:=first["results"].([]any);b,bOK:=duplicate["results"].([]any)
+        if !aOK || !bOK || len(a)!=len(command.SourceEvents) || len(b)!=len(a) {t.Fatal("bulk count differs")}
+        for i,source:=range command.SourceEvents {
+            firstItem,aOK:=a[i].(map[string]any);duplicateItem,bOK:=b[i].(map[string]any)
+            id,idOK:=firstItem["event_id"].(string)
+            if !aOK || !bOK || !idOK || !exactVersionedControlID(id) || duplicateItem["event_id"]!=id ||
+                firstItem["source_event_id"]!=source || firstItem["status"]!=float64(201) ||
+                duplicateItem["status"]!=float64(200) {t.Fatal("bulk receipt differs")}
         }
     } else {
         firstItem,ok:=first["result"].(map[string]any)

@@ -3,6 +3,8 @@ on:
   push:
     paths:
       - 'apps/controlplane/**'
+      - 'apps/destinations/studio_trust.py'
+      - 'apps/destinations/migrations/0011_versioned_control_verifier.py'
       - 'apps/security/**'
       - 'apps/projects/**'
       - 'apps/support/assisted_actions.py'
@@ -14,6 +16,8 @@ on:
   pull_request:
     paths:
       - 'apps/controlplane/**'
+      - 'apps/destinations/studio_trust.py'
+      - 'apps/destinations/migrations/0011_versioned_control_verifier.py'
       - 'apps/security/**'
       - 'apps/projects/**'
       - 'apps/support/assisted_actions.py'
