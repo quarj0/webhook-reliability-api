@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -72,7 +73,7 @@ def refresh(tmp_path):
     marker = tmp_path / "marker"
     sweep_markers = tmp_path / "sweep-markers"
 
-    def run(*, recurring=False, timing=False, **settings):
+    def run(*, recurring=False, timing=False, shutdown=False, **settings):
         env = {
             "PATH": f"{tmp_path}:{os.defpath}", "CALLS": str(calls),
             "MARKER": str(marker), "SWEEP_MARKERS": str(sweep_markers),
@@ -80,6 +81,27 @@ def refresh(tmp_path):
             "SLEEP_DELAYS": str(tmp_path / "sleep-delays"),
             "SWEEP_FINISHED": str(tmp_path / "sweep-finished"), **settings,
         }
+        if shutdown:
+            with subprocess.Popen(
+                ["sh", str(SCRIPT)], env=env, text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ) as process:
+                try:
+                    deadline = time.monotonic() + 5
+                    observed = calls if shutdown == "core" else sweep_markers
+                    needle = "prepare_go_fleet" if shutdown == "core" else "ready"
+                    while not observed.exists() or needle not in observed.read_text():
+                        assert process.poll() is None and time.monotonic() < deadline
+                        time.sleep(0.02)
+                    process.terminate()
+                    _, stderr = process.communicate(timeout=5)
+                    assert process.returncode == 0, stderr
+                    assert not marker.exists()
+                    assert not (tmp_path / "sweep-finished").exists()
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+            return
         result = subprocess.run(
             ["sh", str(SCRIPT), *([] if recurring else ["--once"])], env=env, capture_output=True,
             text=True, timeout=80 if timing else 5, check=False,
@@ -242,6 +264,23 @@ def test_core_past_refresh_deadline_skips_sweep_and_retries_without_sleep(refres
     assert not ready
     assert "Credit hold sweep deferred" in result.stderr
     assert "Go core refresh deadline exceeded" in result.stderr
+
+
+def test_shutdown_removes_readiness_and_reaps_running_hold_sweep(refresh):
+    # The fake management process really sleeps; both it and its child
+    # inherit the captured pipe. communicate(timeout=5) proves that the
+    # bounded timeout process group does not survive TERM to the entrypoint.
+    refresh(
+        recurring=True, shutdown=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET,
+        SWEEP_DELAY="20",
+    )
+
+
+def test_shutdown_during_core_leaves_no_ready_marker_or_child(refresh):
+    refresh(
+        recurring=True, shutdown="core", HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET,
+        PREPARE_DELAY="20",
+    )
 
 
 def test_sync_image_files_support_django_startup(tmp_path):
