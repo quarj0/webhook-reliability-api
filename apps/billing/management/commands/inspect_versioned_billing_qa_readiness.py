@@ -44,7 +44,10 @@ class Command(BaseCommand):
                 raise ValueError
             with transaction.atomic(), connection.cursor() as cursor:
                 cursor.execute("SELECT current_database()")
-                if cursor.fetchone() != (database,) or _physical_target(cursor,manifest,target)!=target:
+                if (
+                    cursor.fetchone() != (database,)
+                    or _physical_target(cursor,manifest,target)!=target
+                ):
                     raise ValueError
                 evidence = operational_evidence(workspace,target,manifest)
                 free_ready = free_period_runtime_ready(workspace,target,manifest)
