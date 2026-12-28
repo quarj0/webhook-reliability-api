@@ -21,6 +21,7 @@ from apps.controlplane.models import (
     WorkspaceAuditEvent,
 )
 from apps.webhooks.models import Account, Project
+from tests.enterprise_fixtures import enterprise_contract
 
 
 class WorkspaceTeamDowngradeTests(TestCase):
@@ -153,6 +154,40 @@ class WorkspaceTeamDowngradeTests(TestCase):
             "expected_paid_until": (expected or self.last.current_period_end).isoformat(),
             "confirm": True,
         }
+
+    def test_custom_expiry_respects_underlying_team_then_flex(self):
+        contract = enterprise_contract(self.account)
+        status = workspace_downgrade_state(self.account.pk)
+        self.assertEqual(status["state"], "contract_managed")
+        self.assertEqual(status["paid_until"], contract.valid_until)
+        with patch("django.utils.timezone.now", return_value=contract.valid_until):
+            status = workspace_downgrade_state(self.account.pk)
+            self.assertEqual(status["current_plan"], "team")
+            self.assertEqual(status["state"], "retain_flex")
+        with patch("django.utils.timezone.now", return_value=self.last.current_period_end):
+            self.assertEqual(workspace_downgrade_state(self.account.pk)["current_plan"], "flex")
+        self.flex.refresh_from_db()
+        self.assertEqual(self.flex.metadata["flex_credits"], 120)
+
+    def test_custom_expiry_does_not_create_a_team_subscription(self):
+        self.first.delete()
+        self.last.delete()
+        self.flex.delete()
+        contract = enterprise_contract(self.account)
+        with patch("django.utils.timezone.now", return_value=contract.valid_until):
+            self.assertEqual(workspace_downgrade_state(self.account.pk)["current_plan"], "free")
+
+    def test_dormant_credits_on_team_require_reconciliation(self):
+        self.flex.delete()
+        self.last.metadata = {"flex_credits": 120, "renewal_token": "test"}
+        self.last.save(update_fields=["metadata"])
+        before = workspace_downgrade_state(self.account.pk)
+        self.assertEqual(before["state"], "flex_reconciliation_required")
+        with patch("django.utils.timezone.now", return_value=self.last.current_period_end):
+            after = workspace_downgrade_state(self.account.pk)
+            self.assertEqual(after["state"], "flex_reconciliation_required")
+        self.last.refresh_from_db()
+        self.assertEqual(self.last.metadata["flex_credits"], 120)
 
     def test_paid_flex_and_pending_payment_are_not_forfeited(self):
         self.assertEqual(workspace_downgrade_state(self.account.pk)["state"], "retain_flex")
