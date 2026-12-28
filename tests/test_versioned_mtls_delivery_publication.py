@@ -7,6 +7,7 @@ import os
 import secrets
 import subprocess
 import tempfile
+import time
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -28,8 +29,16 @@ from psycopg.conninfo import make_conninfo
 
 from apps.billing.custom_checkout import digest, terms_for
 from apps.billing.custom_periods import pending_custom_period
-from apps.billing.custom_runtime import activate_paid_custom_period, reserve_pending_custom_period
-from apps.billing.event_plan_authority import plan_price_snapshot, versioned_purchase_terms
+from apps.billing.custom_runtime import (
+    activate_paid_custom_period,
+    request_custom_seal,
+    reserve_pending_custom_period,
+)
+from apps.billing.event_plan_authority import (
+    plan_price_snapshot,
+    revoke_event_plan_purchase,
+    versioned_purchase_terms,
+)
 from apps.billing.event_plan_runtime import (
     _publish_lot,
     _settle_previous_grants,
@@ -290,6 +299,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 "versioned_mtls_funded_continuity.sql",
                 "versioned_mtls_client_ingress.sql",
                 "versioned_mtls_client_readiness.sql",
+                "versioned_saml_commercial_authority.sql",
             ):
                 cursor.execute((ROOT / "dataplane" / filename).read_text())
             roles = (*ROLES, *INBOUND_ROLES) if inbound else ROLES
@@ -533,6 +543,61 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 )
             self.assertIsNotNone(purchase.activated_at)
         project.refresh_from_db()
+        if not lapse:
+            from apps.security.models import WorkspaceSAMLConfiguration
+            from apps.security.saml_entitlement import saml_contract, workspace_saml_authority
+
+            saml = workspace_saml_authority(workspace)
+            if plan == "flex":
+                self.assertIsNone(saml)
+            else:
+                self.assertIsNotNone(saml)
+                configuration = WorkspaceSAMLConfiguration.objects.create(
+                    account_id=workspace, **saml.binding(),
+                )
+                self.assertEqual(saml_contract(configuration), saml)
+                if plan == "custom":
+                    self.assertEqual(saml.enterprise_contract_id, period.contract_id)
+                    self.assertEqual(saml.valid_until, period.ends_at)
+                else:
+                    self.assertEqual(saml.versioned_team_purchase_id, purchase.pk)
+                    self.assertEqual(
+                        saml.versioned_team_activation_digest, purchase.activation_digest,
+                    )
+                    self.assertEqual(saml.valid_until, purchase.period_ends_at)
+                    configuration.versioned_team_activation_digest = "f" * 64
+                    self.assertIsNone(saml_contract(configuration))
+                    configuration.refresh_from_db()
+                wrong_scope = WorkspaceSAMLConfiguration(
+                    account_id=uuid4(), **saml.binding(),
+                )
+                self.assertIsNone(saml_contract(wrong_scope))
+                # Purchased SAML authority survives a short delivery-publisher
+                # lease outage, unlike new event admission.
+                with transaction.atomic(), connection.cursor() as cursor:
+                    if plan == "custom":
+                        cursor.execute(
+                            "UPDATE hookstride_data.custom_period_grants SET authority_until=NULL "
+                            "WHERE period_id=%s", (period.pk,),
+                        )
+                    else:
+                        cursor.execute(
+                            "UPDATE hookstride_data.event_plan_meter_lots "
+                            "SET authority_until=clock_timestamp()+interval '1 second' "
+                            "WHERE purchase_id=%s", (purchase.pk,),
+                        )
+                        time.sleep(1.1)
+                    self.assertEqual(saml_contract(configuration), saml)
+                    transaction.set_rollback(True)
+                # Actual paid-source immediate revoke is visible even though
+                # an old SAML configuration and target snapshot still exist.
+                with transaction.atomic():
+                    if plan == "custom":
+                        request_custom_seal(workspace_id=workspace, period_id=period.pk)
+                    else:
+                        revoke_event_plan_purchase(purchase.record)
+                    self.assertIsNone(saml_contract(configuration))
+                    transaction.set_rollback(True)
         authority = mtls_contract(project)
         self.assertIsNotNone(authority)
         binding = binding_fields(authority)
