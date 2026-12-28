@@ -1371,13 +1371,29 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                     certificate_expires_at=metadata.valid_until,
                     expires_at=min(metadata.valid_until,authority.valid_until),**binding,
                 )
+                with (
+                    self.assertRaisesMessage(
+                        DatabaseError,"versioned lineage configuration unavailable",
+                    ),
+                    transaction.atomic(),connection.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "UPDATE hookstride_data.projects SET "
+                        "versioned_billing_target_id=versioned_billing_target_id WHERE id=%s",
+                        (project.pk,),
+                    )
                 topup=self.make_purchase("flex",25000)
                 topup_args={"workspace_id":workspace,"purchase_id":topup.pk,
                             "target_id":self.target}
                 with connect(owner_dsn,autocommit=True) as target:
                     # Existing source credential cannot be made payable by
                     # pretending a yet-unobserved service role is online.
-                    with patch(gate,return_value=True),self.assertRaises(DatabaseError):
+                    with (
+                        patch(gate,return_value=True),
+                        self.assertRaisesMessage(
+                            DatabaseError,"actual paid scope publisher not ready",
+                        ),
+                    ):
                         activate_paid_event_plan(**topup_args,prepare_delivery=prepare)
                     topup.refresh_from_db()
                     self.assertIsNone(topup.activated_at)
@@ -1385,7 +1401,12 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                         role.execute(
                             "SELECT * FROM hookstride_data.versioned_billing_connection_identity()",
                         )
-                    with patch(gate,return_value=True),self.assertRaises(DatabaseError):
+                    with (
+                        patch(gate,return_value=True),
+                        self.assertRaisesMessage(
+                            DatabaseError,"actual paid scope publisher not ready",
+                        ),
+                    ):
                         activate_paid_event_plan(**topup_args,prepare_delivery=prepare)
                     topup.refresh_from_db()
                     self.assertIsNone(topup.activated_at)

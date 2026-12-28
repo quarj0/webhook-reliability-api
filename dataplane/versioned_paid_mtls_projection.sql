@@ -1,3 +1,36 @@
+-- Existing immutable lineage may be reaffirmed while *this* verified paid
+-- transaction refreshes an outdated source snapshot. First-time lineage and
+-- every ordinary roster refresh still require current configuration. The
+-- source activation's deferred completion guard independently requires the
+-- final exact configuration before commit.
+CREATE OR REPLACE FUNCTION hookstride_data.guard_versioned_lineage_configuration()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $config$
+BEGIN
+ IF NEW.versioned_billing_target_id IS NOT NULL AND NEW.versioned_delivery_target_id IS NOT NULL
+    AND NOT hookstride_data.versioned_delivery_configuration_fresh(NEW.id,false) THEN
+   IF NEW.versioned_billing_target_id IS NOT DISTINCT FROM OLD.versioned_billing_target_id
+      AND NEW.versioned_delivery_target_id IS NOT DISTINCT FROM OLD.versioned_delivery_target_id
+      AND NEW.versioned_billing_target_id=NEW.versioned_delivery_target_id
+      AND session_user::regrole::oid=(SELECT nspowner FROM pg_namespace WHERE nspname='hookstride_data')
+      AND current_setting('role',true) IS NOT DISTINCT FROM 'none'
+      AND EXISTS(SELECT FROM hookstride_data.workspace_intake_projects b
+        JOIN public.webhooks_project source ON source.id=b.project_id AND source.account_id=b.workspace_id
+        JOIN public.webhooks_account account ON account.id=source.account_id AND account.is_active
+        JOIN hookstride_data.versioned_billing_connection_pin pin ON pin.singleton
+          AND pin.target_id=NEW.versioned_billing_target_id AND pin.commissioning_until>clock_timestamp()
+        CROSS JOIN LATERAL hookstride_data.current_paid_configuration_scope(
+          b.workspace_id,pin.target_id,pin.runtime_manifest_digest) paid
+        WHERE b.project_id=NEW.id AND source.is_active AND source.environment='production'
+          AND source.django_admission_epoch=NEW.delivery_authority_handoff_epoch
+          AND paid.activation_xid=pg_current_xact_id())
+   THEN RETURN NEW; END IF;
+   RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned lineage configuration unavailable';
+ END IF;
+ RETURN NEW;
+END;
+$config$;
+REVOKE ALL ON FUNCTION hookstride_data.guard_versioned_lineage_configuration() FROM PUBLIC;
+
 -- Atomically publish the existing typed mTLS projections during a verified
 -- paid transition. publisher_login denotes the commissioned service authority;
 -- the actual transition actor is the source owner with current-xid proof.
