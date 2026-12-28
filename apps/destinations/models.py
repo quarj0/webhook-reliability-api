@@ -246,3 +246,17 @@ class PortalSession(models.Model):
     expires_at = models.DateTimeField()
     test_id = models.UUIDField(default=uuid.uuid4)
     test_receipt = models.UUIDField(null=True)
+
+
+class VersionedMTLSRuntimeHealth(models.Model):
+    """Signed current edge-instance and exact role round-trip evidence."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    target_id = models.UUIDField()
+    runtime_manifest_digest = models.CharField(max_length=64)
+    instance = models.CharField(max_length=64)
+    command = models.BinaryField(max_length=1024)
+    receipt = models.BinaryField(max_length=1024)
+    signature = models.BinaryField(max_length=64)
+    observed_at = models.DateTimeField()
+    expires_at = models.DateTimeField()

@@ -311,9 +311,11 @@ def run_versioned_billing_lifecycle():
             # The source service owns the signing root. Observe the private
             # network round trip before individual activation transactions.
             # A missing receipt never affects already-funded reconciliation.
+            from apps.destinations.versioned_mtls_runtime_health import refresh_mtls_runtime_health
             from apps.events.versioned_control_wire import refresh_private_control_wire
 
             refresh_private_control_wire()
+            refresh_mtls_runtime_health(target,manifest)
             # The individual source activation transaction independently
             # requires its complete actual readiness before any new grant.
             activated,activation_blocked=activate_verified_pending(target,manifest)

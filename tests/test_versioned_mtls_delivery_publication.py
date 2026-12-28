@@ -1086,6 +1086,7 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
             )
         self.assertEqual(result.returncode,0,result.stdout[-3000:]+result.stderr[-1000:])
         self.assertIn("--- PASS: TestActualVersionedInboundMTLS",result.stdout)
+        self._verify_mtls_runtime_fixture(result.stdout,scoped[0]["target"],scoped[0]["manifest"])
         credential.refresh_from_db()
         self.assertIsNotNone(credential.revoked_at)
         self.assertEqual(publish(),0)
@@ -1114,3 +1115,69 @@ class VersionedMTLSDeliveryPublicationTests(TransactionTestCase):
                 (bytes.fromhex(internal),),
             )
             self.assertEqual(cursor.fetchone(),(0,))
+
+    def _verify_mtls_runtime_fixture(self, output, target, manifest):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        from apps.destinations.inbound_mtls_issuer import _b64
+        from apps.destinations.inbound_mtls_readiness import (
+            EDGE_DOMAIN,
+            EDGE_HOST,
+            EDGE_PORT,
+            EDGE_VERSION,
+            _canonical,
+            verified_edge_lease,
+        )
+        from apps.destinations.models import VersionedMTLSRuntimeHealth
+        from apps.destinations.versioned_mtls_runtime_health import (
+            validate_runtime_receipt,
+            verified_mtls_runtime_health,
+        )
+
+        lines=[row.split("MTLS_RUNTIME_RECEIPT_JSON:",1)[1] for row in output.splitlines()
+               if "MTLS_RUNTIME_RECEIPT_JSON:" in row]
+        self.assertEqual(len(lines),1)
+        envelope=json.loads(lines[0])
+        command=base64.b64decode(envelope["command"],validate=True)
+        receipt=base64.b64decode(envelope["receipt"],validate=True)
+        proof=base64.b64decode(envelope["proof"],validate=True)
+        observed=json.loads(receipt)
+        # The actual loopback client-cert HTTPS response and signed private
+        # receipt use this same process key. The independent edge attestor
+        # below is explicitly synthetic; no external host is contacted.
+        now=int(timezone.now().timestamp())
+        attestor=Ed25519PrivateKey.generate()
+        edge=_canonical({
+            "version":EDGE_VERSION,"host":EDGE_HOST,"port":EDGE_PORT,
+            "instance":observed["instance"],"checked_at":now,"expires_at":now+90,
+            "ordinary_origin_sha256":"a"*64,"direct_origin_denied":True,
+        })
+        with tempfile.TemporaryDirectory(prefix="hookstride-mtls-edge-proof-") as directory:
+            root=Path(directory)
+            (root/"attestor-verifier").write_text(
+                _b64(attestor.public_key().public_bytes_raw()),encoding="ascii",
+            )
+            (root/"edge-attestation.json").write_text(json.dumps({
+                "payload":_b64(edge),"signature":_b64(attestor.sign(EDGE_DOMAIN+edge)),
+            }),encoding="ascii")
+            with patch("apps.destinations.inbound_mtls_readiness.EDGE_DIRECTORY",root):
+                actual=verified_edge_lease()
+                start,expires=validate_runtime_receipt(
+                    command=command,receipt=receipt,signature=proof,target_id=target,
+                    manifest=manifest,edge=actual,now=now,
+                )
+                VersionedMTLSRuntimeHealth.objects.update_or_create(pk=1,defaults={
+                    "target_id":target,"runtime_manifest_digest":manifest,"instance":actual["instance"],
+                    "command":command,"receipt":receipt,"signature":proof,
+                    "observed_at":start,"expires_at":expires,
+                })
+                self.assertTrue(verified_mtls_runtime_health(target,manifest))
+                self.assertFalse(verified_mtls_runtime_health(uuid4(),manifest))
+                VersionedMTLSRuntimeHealth.objects.filter(pk=1).update(
+                    expires_at=expires+timedelta(hours=1),
+                )
+                self.assertFalse(verified_mtls_runtime_health(target,manifest))
+                VersionedMTLSRuntimeHealth.objects.filter(pk=1).update(
+                    expires_at=expires,signature=b"x"*64,
+                )
+                self.assertFalse(verified_mtls_runtime_health(target,manifest))
