@@ -32,6 +32,7 @@ var bearerEdgeHostLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])
 var telegramTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,256}$`)
 var chargebeeEventIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,255}$`)
 var canonicalPositiveIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+var bearerProfilePattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 var bearerNoncePattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 
 type bearerEdgeNotification struct {
@@ -42,12 +43,14 @@ type bearerEdgeNotification struct {
 	edgeNonce string
 	edgeProofDigest [32]byte
 	edgeIssuedAt time.Time
+	edgeProfile string
 }
 
 type bearerEdgeObservation struct {
 	nonce string
 	proofDigest [32]byte
 	issuedAt time.Time
+	profile string
 }
 
 func exactBearerEdgeHost(host string) bool {
@@ -106,15 +109,16 @@ func singleBearerHeader(headers http.Header, name string) (string, bool) {
 // Canonical signed representation:
 // version, external HTTPS host, method, exact raw path, source UUID,
 // positive Unix timestamp, edge nonce, lowercase SHA256(raw body), exact
-// provider and purpose-separated keyed credential binding.
+// provider, purpose-separated keyed credential binding and commissioned edge profile.
 // All lexical fields are bounded before authentication. The independent edge
 // signer must strip inbound proof headers and attest only its own TLS request.
 func verifyBearerEdgeProof(
-	r *http.Request, sourceID, provider, expectedHost string, key, raw []byte, now time.Time,
+	r *http.Request, sourceID, provider, expectedHost, expectedProfile string, key, raw []byte, now time.Time,
 ) (bearerEdgeObservation, bool) {
 	var observation bearerEdgeObservation
 	if r == nil || r.URL == nil || len(key) != sha256.Size || len(raw) < 1 || len(raw) > maxPayload ||
 		r.Method != http.MethodPost || !exactBearerEdgeHost(expectedHost) ||
+		!bearerProfilePattern.MatchString(expectedProfile) || expectedProfile == "0000000000000000000000000000000000000000000000000000000000000000" ||
 		r.Host != expectedHost || !uuidPattern.MatchString(sourceID) ||
 		sourceID != strings.ToLower(sourceID) || sourceID == "00000000-0000-0000-0000-000000000000" ||
 		r.URL.EscapedPath() != "/ingest/v2/"+sourceID+"/" || r.URL.RawQuery != "" ||
@@ -140,12 +144,12 @@ func verifyBearerEdgeProof(
 		return observation, false
 	}
 	parts := strings.Split(string(proof), "\n")
-	if len(parts) != 10 || parts[0] != "hookstride-bearer-edge-v1" ||
+	if len(parts) != 11 || parts[0] != "hookstride-bearer-edge-v2" ||
 		parts[1] != expectedHost || parts[2] != http.MethodPost ||
 		parts[3] != r.URL.EscapedPath() || parts[4] != sourceID ||
 		!canonicalPositiveIDPattern.MatchString(parts[5]) ||
 		!bearerNoncePattern.MatchString(parts[6]) ||
-		parts[8] != provider {
+		parts[8] != provider || parts[10] != expectedProfile {
 		return observation, false
 	}
 	stamp, err := strconv.ParseInt(parts[5], 10, 64)
@@ -166,7 +170,7 @@ func verifyBearerEdgeProof(
 	// The later restricted admission transaction must bind this nonce and
 	// proof digest to its exact canonical provider receipt. No independent
 	// debit or source readiness can be inferred from this helper alone.
-	return bearerEdgeObservation{nonce: parts[6], proofDigest: sha256.Sum256(proof), issuedAt: time.Unix(stamp,0).UTC()}, true
+	return bearerEdgeObservation{nonce: parts[6], proofDigest: sha256.Sum256(proof), issuedAt: time.Unix(stamp,0).UTC(), profile: expectedProfile}, true
 }
 
 // Reject duplicate object keys at every nesting level before interpreting
@@ -243,11 +247,11 @@ func exactBearerCredential(provider, configured string, headers http.Header) boo
 }
 
 func verifyBearerProviderNotification(
-	r *http.Request, sourceID, provider, configured, expectedHost string,
+	r *http.Request, sourceID, provider, configured, expectedHost, expectedProfile string,
 	edgeKey, raw []byte, now time.Time,
 ) (bearerEdgeNotification, error) {
 	var result bearerEdgeNotification
-	observed, verified := verifyBearerEdgeProof(r, sourceID, provider, expectedHost, edgeKey, raw, now)
+	observed, verified := verifyBearerEdgeProof(r, sourceID, provider, expectedHost, expectedProfile, edgeKey, raw, now)
 	if !verified || !exactBearerCredential(provider, configured, r.Header) {
 		return result, errors.New("provider transport or credential unavailable")
 	}
@@ -291,5 +295,6 @@ func verifyBearerProviderNotification(
 	result.rawBytes = len(raw)
 	result.edgeNonce, result.edgeProofDigest = observed.nonce, observed.proofDigest
 	result.edgeIssuedAt = observed.issuedAt
+	result.edgeProfile = observed.profile
 	return result, nil
 }

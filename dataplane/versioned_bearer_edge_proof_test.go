@@ -18,14 +18,15 @@ import (
 
 const bearerFixtureSource = "47c64252-d311-4a8b-a90f-fe6e3c01d4e4"
 const bearerFixtureHost = "api-qa.example.com"
+const bearerFixtureProfile = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 const bearerFixtureNonce = "f58f65db-87c7-48fb-8c3a-e173dd1cbe79"
 const bearerFixtureToken = "synthetic-telegram-token_123"
 
 func signBearerFixture(r *http.Request, raw, key []byte, stamp int64, source, provider string) {
-	signBearerFixtureNonce(r, raw, key, stamp, source, provider, bearerFixtureNonce)
+	signBearerFixtureNonce(r, raw, key, stamp, source, provider, bearerFixtureNonce, bearerFixtureProfile)
 }
 
-func signBearerFixtureNonce(r *http.Request, raw, key []byte, stamp int64, source, provider, nonce string) {
+func signBearerFixtureNonce(r *http.Request, raw, key []byte, stamp int64, source, provider, nonce, profile string) {
 	// Synthetic HTTPS edge only. The production edge key/route is not
 	// provisioned by this fixture. Client-supplied proof is always replaced.
 	r.Header.Del(bearerEdgeProofHeader)
@@ -33,9 +34,9 @@ func signBearerFixtureNonce(r *http.Request, raw, key []byte, stamp int64, sourc
 	digest := sha256.Sum256(raw)
 	credentialTag, _ := bearerCredentialBinding(provider, r.Header, key)
 	proof := strings.Join([]string{
-		"hookstride-bearer-edge-v1", bearerFixtureHost, http.MethodPost, r.URL.EscapedPath(),
+		"hookstride-bearer-edge-v2", bearerFixtureHost, http.MethodPost, r.URL.EscapedPath(),
 		source, strconv.FormatInt(stamp, 10), nonce, hex.EncodeToString(digest[:]),
-		provider, credentialTag,
+		provider, credentialTag, profile,
 	}, "\n")
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(proof))
@@ -68,7 +69,7 @@ func TestVersionedBearerEdgeExactProviderIdentity(t *testing.T) {
 					return
 				}
 				got, err := verifyBearerProviderNotification(r, bearerFixtureSource, tc.provider,
-					tc.credential, bearerFixtureHost, key, raw, now)
+					tc.credential, bearerFixtureHost, bearerFixtureProfile, key, raw, now)
 				if err != nil {
 					http.Error(w, "rejected", 401)
 					return
@@ -76,7 +77,7 @@ func TestVersionedBearerEdgeExactProviderIdentity(t *testing.T) {
 				if got.key != tc.keyID || got.eventType != tc.eventType ||
 					got.fingerprint != sha256.Sum256(tc.body) || got.rawBytes != len(tc.body) ||
 					got.edgeNonce != bearerFixtureNonce || got.edgeProofDigest == ([32]byte{}) ||
-					!got.edgeIssuedAt.Equal(now) {
+					!got.edgeIssuedAt.Equal(now) || got.edgeProfile != bearerFixtureProfile {
 					http.Error(w, "identity differs", 422)
 					return
 				}
@@ -167,6 +168,11 @@ func TestVersionedBearerEdgeTamperAndJSONBounds(t *testing.T) {
 		{"untrusted host", func(r *http.Request, b []byte) []byte { r.Host = "foreign.example.com"; return b }},
 		{"foreign path", func(r *http.Request, b []byte) []byte { r.URL.Path = "/ingest/v2/other/"; return b }},
 		{"query", func(r *http.Request, b []byte) []byte { r.URL.RawQuery = "x=1"; return b }},
+		{"wrong signed profile with same key", func(r *http.Request, b []byte) []byte {
+			signBearerFixtureNonce(r, b, key, now.Unix(), bearerFixtureSource, "telegram",
+				bearerFixtureNonce, strings.Repeat("e", 64))
+			return b
+		}},
 		{"wrong key", func(r *http.Request, b []byte) []byte {
 			signBearerFixture(r, b, bytes.Repeat([]byte{22}, sha256.Size), now.Unix(), bearerFixtureSource, "telegram")
 			return b
@@ -204,7 +210,7 @@ func TestVersionedBearerEdgeTamperAndJSONBounds(t *testing.T) {
 			signBearerFixture(r, raw, key, now.Unix(), bearerFixtureSource, "telegram")
 			body := tc.change(r, raw)
 			if _, err := verifyBearerProviderNotification(r, bearerFixtureSource, "telegram",
-				bearerFixtureToken, bearerFixtureHost, key, body, now); err == nil {
+				bearerFixtureToken, bearerFixtureHost, bearerFixtureProfile, key, body, now); err == nil {
 				t.Fatal("tampered proof/body passed")
 			}
 		})
@@ -220,7 +226,7 @@ func TestVersionedBearerEdgeTamperAndJSONBounds(t *testing.T) {
 		r.Header.Set("X-Telegram-Bot-Api-Secret-Token", bearerFixtureToken)
 		signBearerFixture(r, []byte(body), key, now.Unix(), bearerFixtureSource, "telegram")
 		if _, err := verifyBearerProviderNotification(r, bearerFixtureSource, "telegram",
-			bearerFixtureToken, bearerFixtureHost, key, []byte(body), now); err == nil {
+			bearerFixtureToken, bearerFixtureHost, bearerFixtureProfile, key, []byte(body), now); err == nil {
 			t.Fatal("ambiguous provider identity passed")
 		}
 	}
@@ -241,7 +247,7 @@ func TestVersionedBearerEdgeCredentialCannotBeRebound(t *testing.T) {
 		t.Fatal("fixture credential is not valid")
 	}
 	if _, err := verifyBearerProviderNotification(r, bearerFixtureSource, "telegram", other,
-		bearerFixtureHost, key, raw, now); err == nil {
+		bearerFixtureHost, bearerFixtureProfile, key, raw, now); err == nil {
 		t.Fatal("edge proof rebound to different otherwise-valid credential")
 	}
 }

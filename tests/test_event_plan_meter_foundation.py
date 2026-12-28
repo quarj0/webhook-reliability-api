@@ -888,6 +888,23 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 "ORDER BY policy",
             )
             self.assertEqual(cursor.fetchall(),[("event-v1",5,0),("payload-64kib-v1",250000,4)])
+        dashboard=self.client.get(f"/control/v2/projects/{self.project.pk}/allowance/",secure=True)
+        self.assertEqual(dashboard.status_code,200,dashboard.data)
+        balance=dashboard.data["allowance"]
+        self.assertEqual(balance["schema_version"],2)
+        self.assertEqual(balance["effective_plan"],"team")
+        self.assertIsNone(balance["event_quota"])
+        self.assertIsNone(balance["events_remaining"])
+        self.assertIsNone(balance["workspace_monthly_events"])
+        self.assertEqual(
+            {row["policy"]:(row["allocated"],row["consumed"],row["remaining"])
+             for row in balance["versioned_balance"]["balances"]},
+            {"event-v1":(5,0,5),"payload-64kib-v1":(250000,4,249996)},
+        )
+        self.assertTrue(balance["versioned_balance"]["available"])
+        # The partial target fixture has no actual commissioned runtime;
+        # real separate unit balances do not imply ready live admission.
+        self.assertFalse(balance["versioned_balance"]["runtime_available"])
         with self.assertRaises(GoEscrowConflict):
             activate_paid_event_plan(**params)
 

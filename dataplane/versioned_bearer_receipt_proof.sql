@@ -19,6 +19,8 @@ CREATE TABLE hookstride_data.versioned_bearer_receipt_origins (
  project_id uuid NOT NULL, source_id uuid NOT NULL,
  external_key text NOT NULL CHECK(octet_length(external_key) BETWEEN 1 AND 255),
  workspace_id uuid NOT NULL, target_id uuid NOT NULL, activation_id uuid NOT NULL,
+ runtime_manifest_digest text NOT NULL CHECK(runtime_manifest_digest ~ '^[a-f0-9]{64}$'),
+ edge_profile_sha256 text NOT NULL CHECK(edge_profile_sha256 ~ '^[a-f0-9]{64}$'),
  snapshot_sha256 bytea NOT NULL CHECK(octet_length(snapshot_sha256)=32),
  provider text NOT NULL CHECK(provider IN('telegram','chargebee')),
  event_type text NOT NULL CHECK(event_type COLLATE "C" ~ '^[ -~]{1,160}$'),
@@ -42,6 +44,7 @@ CREATE TABLE hookstride_data.versioned_bearer_edge_nonces (
  receipt_id uuid NOT NULL,
  workspace_id uuid NOT NULL, project_id uuid NOT NULL, source_id uuid NOT NULL,
  target_id uuid NOT NULL, activation_id uuid NOT NULL,
+ runtime_manifest_digest text NOT NULL CHECK(runtime_manifest_digest ~ '^[a-f0-9]{64}$'),
  snapshot_sha256 bytea NOT NULL CHECK(octet_length(snapshot_sha256)=32),
  provider text NOT NULL CHECK(provider IN('telegram','chargebee')),
  edge_profile_sha256 text NOT NULL CHECK(edge_profile_sha256 ~ '^[a-f0-9]{64}$'),
@@ -181,6 +184,11 @@ BEGIN
     NEW.source_id,NEW.project_id,NEW.activation_id,NEW.snapshot_sha256,NEW.target_id,NEW.provider);
  IF NEW.workspace_id IS DISTINCT FROM current_workspace
     OR NEW.acceptance_xid IS DISTINCT FROM pg_current_xact_id()
+    OR NOT EXISTS(SELECT FROM hookstride_data.versioned_bearer_proof_runtime p
+         WHERE singleton AND p.target_id=NEW.target_id
+           AND p.runtime_manifest_digest=NEW.runtime_manifest_digest
+           AND p.edge_profile_sha256=NEW.edge_profile_sha256
+           AND p.authority_until>clock_timestamp())
     OR NOT EXISTS(SELECT FROM hookstride_data.inbound_receipts r
       WHERE r.project_id=NEW.project_id AND r.source_id=NEW.source_id
         AND r.external_id=NEW.external_key AND r.id=NEW.receipt_id
@@ -216,7 +224,9 @@ BEGIN
        IS DISTINCT FROM (origin.workspace_id,origin.project_id,origin.source_id,origin.target_id,origin.provider)
     OR (NOT NEW.duplicate AND (origin.acceptance_xid<>NEW.proof_xid
          OR origin.first_nonce<>NEW.nonce OR origin.first_proof_digest<>NEW.proof_digest
-         OR origin.activation_id<>NEW.activation_id OR origin.snapshot_sha256<>NEW.snapshot_sha256))
+         OR origin.activation_id<>NEW.activation_id OR origin.snapshot_sha256<>NEW.snapshot_sha256
+         OR origin.runtime_manifest_digest<>NEW.runtime_manifest_digest
+         OR origin.edge_profile_sha256<>NEW.edge_profile_sha256))
     OR (NEW.duplicate AND (origin.acceptance_xid=NEW.proof_xid OR origin.first_nonce=NEW.nonce))
     OR NOT EXISTS(SELECT FROM hookstride_data.inbound_receipts r
          WHERE r.project_id=origin.project_id AND r.source_id=origin.source_id
@@ -224,6 +234,7 @@ BEGIN
            AND r.fingerprint=origin.fingerprint AND r.versioned_acceptance_xid=origin.acceptance_xid)
     OR NOT EXISTS(SELECT FROM hookstride_data.versioned_bearer_proof_runtime p
          WHERE singleton AND p.target_id=NEW.target_id
+           AND p.runtime_manifest_digest=NEW.runtime_manifest_digest
            AND p.edge_profile_sha256=NEW.edge_profile_sha256
            AND p.authority_until>clock_timestamp())
     OR hookstride_data.versioned_bearer_source_scope(
@@ -247,7 +258,8 @@ BEGIN
  IF NOT EXISTS(SELECT FROM hookstride_data.versioned_bearer_edge_nonces n
     WHERE n.nonce=NEW.first_nonce AND n.proof_digest=NEW.first_proof_digest
       AND n.receipt_id=NEW.receipt_id AND n.proof_xid=NEW.acceptance_xid
-      AND NOT n.duplicate)
+      AND n.runtime_manifest_digest=NEW.runtime_manifest_digest
+      AND n.edge_profile_sha256=NEW.edge_profile_sha256 AND NOT n.duplicate)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer origin lacks nonce witness'; END IF;
  RETURN NULL;
 END;
@@ -370,16 +382,18 @@ BEGIN
    IF receipt.versioned_acceptance_xid IS DISTINCT FROM pg_current_xact_id()
    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='fresh bearer receipt unavailable'; END IF;
    INSERT INTO hookstride_data.versioned_bearer_receipt_origins(
-     receipt_id,project_id,source_id,external_key,workspace_id,target_id,activation_id,snapshot_sha256,
+     receipt_id,project_id,source_id,external_key,workspace_id,target_id,activation_id,
+     runtime_manifest_digest,edge_profile_sha256,snapshot_sha256,
      provider,event_type,fingerprint,raw_bytes,first_nonce,first_proof_digest)
-   VALUES(p_receipt,p_project,p_source,p_key,workspace,pin.target_id,p_activation,p_snapshot,
+   VALUES(p_receipt,p_project,p_source,p_key,workspace,pin.target_id,p_activation,
+          pin.runtime_manifest_digest,pin.edge_profile_sha256,p_snapshot,
           p_provider,p_type,canonical.fingerprint,canonical.raw_bytes,p_nonce,p_proof);
  END IF;
  INSERT INTO hookstride_data.versioned_bearer_edge_nonces(
    nonce,proof_digest,receipt_id,workspace_id,project_id,source_id,target_id,activation_id,
-   snapshot_sha256,provider,edge_profile_sha256,proof_issued_at,duplicate)
+   runtime_manifest_digest,snapshot_sha256,provider,edge_profile_sha256,proof_issued_at,duplicate)
  VALUES(p_nonce,p_proof,p_receipt,workspace,p_project,p_source,pin.target_id,p_activation,
-        p_snapshot,p_provider,p_profile,p_issued,p_duplicate);
+        pin.runtime_manifest_digest,p_snapshot,p_provider,p_profile,p_issued,p_duplicate);
  IF NOT hookstride_data.versioned_bearer_proof_fresh(p_issued)
     OR hookstride_data.versioned_bearer_source_scope(
        p_source,p_project,p_activation,p_snapshot,pin.target_id,p_provider) IS DISTINCT FROM workspace

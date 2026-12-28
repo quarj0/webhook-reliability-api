@@ -120,8 +120,8 @@ The separate synthetic Go test proves actual HTTPS termination at a local edge,
 forwarding the exact unmodified body to a local HTTP origin. The origin proof
 is purpose-separated HMAC-SHA256 over a canonical allowlisted external host,
 POST, exact source UUID/path, random v4 nonce, bounded timestamp, raw SHA256,
-provider and a separately domain-bound keyed digest of the original exact
-provider credential header. The origin independently verifies the actual
+provider, a separately domain-bound keyed digest of the original exact
+provider credential header, and the exact commissioned edge-profile digest. The origin independently verifies the actual
 configured source credential and strict provider event identity. Duplicated
 headers, alternate host/path, forged forwarded HTTPS, changed credentials,
 tampered body, expired/future proof and ambiguous JSON fail closed.
@@ -175,7 +175,12 @@ cannot be relabeled. Nonces are immutable for at least 24 hours, and the
 bounded owner-only cleanup cannot erase a recent replay fence.
 
 A distinct restricted proof login is independently pinned to the same actual
-TLS PostgreSQL database, target/manifest, host and edge-profile digest. It has
+TLS PostgreSQL database, target/manifest, host and edge-profile digest. The review-only signed proof v2 binds this
+profile explicitly even if two profiles accidentally share a key. The profile
+must ultimately derive from separately verified target/manifest/host/key
+identity; a configured digest alone is not commissioning evidence. The first
+origin and each nonce retain exact initial/current runtime manifest and edge
+profile provenance. It has
 no table, sequence, delegation or general acceptance access. The synthetic
 full-schema fixture creates an inert never-versioned source and a canonical
 receipt origin in a disposable owner transaction, then passes real local HTTPS

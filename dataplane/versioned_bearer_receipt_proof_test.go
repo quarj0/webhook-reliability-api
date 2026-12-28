@@ -79,7 +79,7 @@ func TestVersionedBearerReceiptRestrictedHTTPS(t *testing.T) {
 			return
 		}
 		got, proofErr := verifyBearerProviderNotification(r, source, provider, credential,
-			bearerFixtureHost, key, body, time.Now())
+			bearerFixtureHost, profile, key, body, time.Now())
 		if proofErr != nil {
 			http.Error(w, "rejected", 401)
 			return
@@ -91,7 +91,7 @@ func TestVersionedBearerReceiptRestrictedHTTPS(t *testing.T) {
 		      $9::uuid,true,$10::uuid,$11::bytea,$12::timestamptz,$13::text,$14::text)`,
 			source, project, activation, snapshot, provider, string(body), got.key, got.eventType,
 			receipt, got.edgeNonce, got.edgeProofDigest[:], got.edgeIssuedAt,
-			bearerFixtureHost, profile).Scan(&bound)
+			bearerFixtureHost, got.edgeProfile).Scan(&bound)
 		if bindErr != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(bindErr, &pgErr) && pgErr.Code == "HS409" {
@@ -134,7 +134,7 @@ func TestVersionedBearerReceiptRestrictedHTTPS(t *testing.T) {
 		if calls.Add(1) > 2 {
 			nonce = second
 		}
-		signBearerFixtureNonce(out, body, key, stamp.Unix(), source, provider, nonce)
+		signBearerFixtureNonce(out, body, key, stamp.Unix(), source, provider, nonce, profile)
 		res, forwardErr := origin.Client().Do(out)
 		if forwardErr != nil {
 			http.Error(w, "origin unavailable", 503)

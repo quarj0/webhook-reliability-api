@@ -413,11 +413,12 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 cursor.execute(
                     """INSERT INTO hookstride_data.versioned_bearer_receipt_origins(
                        receipt_id,project_id,source_id,external_key,workspace_id,target_id,
-                       activation_id,snapshot_sha256,provider,event_type,fingerprint,raw_bytes,
-                       first_nonce,first_proof_digest)
-                       VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                       activation_id,runtime_manifest_digest,edge_profile_sha256,snapshot_sha256,
+                       provider,event_type,fingerprint,raw_bytes,first_nonce,first_proof_digest)
+                       VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                     (fake,project.pk,source.pk,fake_key,project.account_id,qa.target,activation,
-                     values[3],provider,event_type,fake_digest,len(fake_body.encode()),uuid4(),
+                     qa.manifest,profile,values[3],provider,event_type,fake_digest,
+                     len(fake_body.encode()),uuid4(),
                      hashlib.sha256(uuid4().bytes).digest()),
                 )
                 cursor.execute(
@@ -438,11 +439,17 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 )
                 self.assertEqual(cursor.fetchone(),(3,2))
                 cursor.execute(
-                    """SELECT raw_bytes,fingerprint
+                    """SELECT raw_bytes,fingerprint,runtime_manifest_digest,edge_profile_sha256
                        FROM hookstride_data.versioned_bearer_receipt_origins
                        WHERE receipt_id=%s""",(receipt,),
                 )
-                self.assertEqual(cursor.fetchone(),(len(body.encode()),fingerprint))
+                self.assertEqual(cursor.fetchone(),(len(body.encode()),fingerprint,qa.manifest,profile))
+                cursor.execute(
+                    """SELECT DISTINCT runtime_manifest_digest,edge_profile_sha256
+                       FROM hookstride_data.versioned_bearer_edge_nonces
+                       WHERE receipt_id=%s""",(receipt,),
+                )
+                self.assertEqual(cursor.fetchall(),[(qa.manifest,profile)])
             with (
                 self.assertRaises(DatabaseError),transaction.atomic(),connection.cursor() as cursor,
             ):
