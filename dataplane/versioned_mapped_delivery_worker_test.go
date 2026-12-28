@@ -118,7 +118,7 @@ func TestActualVersionedMappedDeliveryWorkerFixture(t *testing.T) {
 	store:=postgresStore{workerPool}
 	capability,err:=store.customDispatchCapability(ctx)
 	if err!=nil || !capability { t.Fatal("current restricted Custom worker authority unavailable") }
-	worker:=deliveryWorker{store:store,target:deliveryTarget{scope:scope},
+	worker:=deliveryWorker{store:store,target:deliveryTarget{scope:destinationScope{project:scope.project}},
 		resolveTarget:func(job deliveryJob)(deliveryTarget,error){
 			target,err:=resolver(job)
 			if err!=nil { return deliveryTarget{},err }
@@ -131,9 +131,19 @@ func TestActualVersionedMappedDeliveryWorkerFixture(t *testing.T) {
 			target.url=receiver.URL
 			return target,nil
 		},client:receiver.Client(),commissioned:true,customRate:capability}
+	// The actual commissioned worker owns the entire project (not a fixed
+	// unmanaged destination). Order this freshly accepted fixture event ahead
+	// of other already-funded synthetic jobs without changing their leases.
+	if _,err:=admin.Exec(ctx,`UPDATE hookstride_data.delivery_outbox
+		SET available_at=LEAST(clock_timestamp(),COALESCE(
+			(SELECT min(available_at)-interval '1 second' FROM hookstride_data.delivery_outbox
+			 WHERE scope_project=$1::uuid AND event_id<>$2::uuid),clock_timestamp()))
+		WHERE scope_project=$1::uuid AND event_id=$2::uuid AND lease_token IS NULL`,scope.project,id);err!=nil {
+		t.Fatal("isolated mapped fixture queue ordering failed")
+	}
 	time.Sleep(1100*time.Millisecond) // let the prior actual workspace rate window elapse
 	worked,err:=worker.runOne(ctx)
-	if err!=nil || !worked { t.Fatal("actual scoped mapped worker claim failed") }
+	if err!=nil { t.Fatal("actual scoped mapped worker returned an error") }; if !worked { t.Fatal("actual scoped mapped worker had no due job") }
 	select {
 	case observed:=<-wire:
 		var mapped map[string]any
