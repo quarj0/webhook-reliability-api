@@ -868,10 +868,15 @@ def _settle(
     workspace_id, allocation_id, consumed, usage, *, observed_at=None, commissioned_binding=None,
 ):
     lock_workspace(workspace_id)
-    return _settle_locked(workspace_id, allocation_id, consumed, usage, observed_at=observed_at)
+    return _settle_locked(
+        workspace_id, allocation_id, consumed, usage, observed_at=observed_at,
+        commissioned_binding=commissioned_binding,
+    )
 
 
-def _settle_locked(workspace_id, allocation_id, consumed, usage, *, observed_at):
+def _settle_locked(
+    workspace_id, allocation_id, consumed, usage, *, observed_at, commissioned_binding=None,
+):
     """Internal only: caller owns exact workspace lock and durable transaction."""
     allocation = _read_allocation(workspace_id, allocation_id)
     if commissioned_binding is not None:

@@ -25,12 +25,11 @@ type payloadPreviewRequest struct {
 func (s postgresStore) authorizeDeliveryPreview(ctx context.Context, digest [32]byte, project string) error {
 	var allowed bool
 	query := `
-		SELECT true FROM hookstride_data.scoped_history_keys k
+		SELECT true FROM hookstride_data.dashboard_read_keys k
 		JOIN hookstride_data.projects p ON p.id = k.project_id
-		WHERE k.digest = $1 AND p.id = $2::uuid AND p.active AND k.revoked_at IS NULL
-		  AND k.scopes IS NULL
-		  AND p.config_expires_at > statement_timestamp()
-		  AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())`
+		WHERE k.digest = $1 AND p.id = $2::uuid AND p.active AND p.environment = 'production'
+		  AND (SELECT count(*) FROM hookstride_data.scoped_history_keys WHERE digest = $1) = 1
+		  AND p.config_expires_at > statement_timestamp()`
 	if s.productionAPI() {
 		query = `SELECT true WHERE hookstride_data.api_delivery_preview($1,$2::text::uuid)`
 	}

@@ -272,7 +272,9 @@ def commission_workspace(
             legacy_login=legacy_login,publisher_login=publisher_login,
             delivery_key=delivery_key,inbound_key=inbound_key,
         )
-    legacy_free = None if refresh_only else legacy_free_calendar_selection(target,workspace_id,expected)
+    legacy_free = None if refresh_only else legacy_free_calendar_selection(
+        target, workspace_id, expected,
+    )
     if legacy_free is not None:
         return bootstrap_legacy_free_calendar(
             target,workspace_id=workspace_id,expected_target_id=expected,

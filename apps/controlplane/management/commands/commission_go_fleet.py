@@ -100,7 +100,10 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         if options.get("staging"):
-            if options.get("production_refresh") or options.get("refresh_only") or os.environ.get("HOOKSTRIDE_WORKER_ISOLATION") == "production":
+            if (
+                options.get("production_refresh") or options.get("refresh_only")
+                or os.environ.get("HOOKSTRIDE_WORKER_ISOLATION") == "production"
+            ):
                 raise CommandError("Staging cannot be combined with production or refresh modes.")
             from apps.controlplane.staging_commission import Command as StagingCommand
             return StagingCommand(stdout=self.stdout, stderr=self.stderr).handle(*args, **options)

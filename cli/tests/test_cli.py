@@ -22,7 +22,7 @@ def _authenticated(monkeypatch, tmp_path):
 def test_root_banner_and_version():
     version = runner.invoke(cli.app, ["--version"])
     assert version.exit_code == 0
-    assert version.stdout.strip() == "hookstride 1.2.0"
+    assert version.stdout.strip() == "hookstride 1.3.0"
     result = runner.invoke(cli.app, [])
     assert result.exit_code == 0
     assert "HOOKSTRIDE" in result.stdout
