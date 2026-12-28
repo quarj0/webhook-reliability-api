@@ -24,7 +24,7 @@ const fixture=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1');
   const send=(status,data,headers={})=>{res.writeHead(status,{'Content-Type':'application/json',...headers});res.end(JSON.stringify(data));};
   if(url.pathname==='/control/v2/projects/')return url.searchParams.get('environment')==='production'?
-    send(200,[{id:project,account_id:account,environment,is_active:true,role}]):send(400,{environment:['Invalid']});
+    send(200,[{id:project,account_id:account,environment,is_active:true,role}],{'X-Hookstride-Project-Environment':'v1:production'}):send(400,{environment:['Invalid']});
   if(req.method==='OPTIONS')return send(200,{}, {Allow:'GET, POST, PATCH, DELETE, OPTIONS'});
   if(url.pathname===root+'incoming/sources/'){
     const limit=Number(url.searchParams.get('limit')),offset=Number(url.searchParams.get('offset')??0);

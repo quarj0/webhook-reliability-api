@@ -31,7 +31,7 @@ const fixture=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1');
   const send=(status,data,headers={})=>{res.writeHead(status,{'Content-Type':'application/json',...headers});res.end(status===204?'':JSON.stringify(data));};
   if(url.pathname==='/control/v2/projects/') return url.searchParams.get('environment')==='production'
-    ?send(200,[{id:project,account_id:account,name:'Fixture',slug:'fixture',role,environment:'production',is_active:true}])
+    ?send(200,[{id:project,account_id:account,name:'Fixture',slug:'fixture',role,environment:'production',is_active:true}],{'X-Hookstride-Project-Environment':'v1:production'})
     :send(400,{environment:['Invalid']});
   const historyEvent=badProgress==='extra'?{...event,polling:{...event.polling,token:secret}}:
     badProgress?{...event,polling:{...event.polling,state:'queued'}}:event;
