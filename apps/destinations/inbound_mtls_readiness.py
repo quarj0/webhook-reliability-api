@@ -12,9 +12,12 @@ import httpx
 from asgiref.sync import async_to_sync
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 
-from apps.billing.models import WorkspaceGoAllocation
+from apps.billing.models import (
+    CustomWorkspacePeriod, EventPlanFreePeriod, EventPlanPurchase, WorkspaceGoAllocation,
+)
 from apps.destinations.inbound_mtls_issuer import _b64, issuer_authorizer
 from apps.destinations.models import InboundMTLSCredential
 from apps.destinations.mtls_entitlement import authority_filter, mtls_authorities
@@ -27,6 +30,9 @@ EDGE_VERSION = "hookstride.mtls-edge.v1"
 PRIVATE_DOMAIN = b"hookstride:mtls-readiness:v1\x00"
 RECEIPT_DOMAIN = b"hookstride:mtls-readiness-receipt:v1\x00"
 PRIVATE_URL = "http://hookstride-mtls-readiness:8095/private/v1/mtls-readiness"
+VERSIONED_URL = "http://hookstride-mtls-readiness:8095/private/v2/mtls-readiness"
+VERSIONED_DOMAIN = b"hookstride:mtls-readiness:v2\x00"
+VERSIONED_RECEIPT = b"hookstride:mtls-readiness-receipt:v2\x00"
 HEX = re.compile(r"[a-f0-9]{64}\Z")
 
 
@@ -97,16 +103,54 @@ def readiness_scope(project, *, now=None):
     authorities = mtls_authorities(project, now=now)
     if not authorities or not project.django_admission_epoch:
         return None
-    allocations = list(WorkspaceGoAllocation.objects.filter(
-        workspace_id=project.account_id, target_id__isnull=False,
-        expires_at__gt=now, consumed__isnull=True, refund_seal_requested_at__isnull=True,
-    ).order_by("id")[:2])
-    if (
-        len(allocations) != 1 or not isinstance(allocations[0].project_ids, list)
-        or str(project.pk) not in allocations[0].project_ids
-    ):
-        return None
-    allocation = allocations[0]
+    versioned = (
+        EventPlanPurchase.objects.filter(
+            workspace_id=project.account_id, activated_at__isnull=False,
+        ).exists()
+        or EventPlanFreePeriod.objects.filter(workspace_id=project.account_id).exists()
+        or CustomWorkspacePeriod.objects.filter(
+            workspace_id=project.account_id, starts_at__isnull=False,
+        ).exists()
+    )
+    if versioned:
+        try:
+            with transaction.atomic(), connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT target_id,runtime_manifest_digest,config_generation,authority_sha256
+                       FROM hookstride_data.versioned_mtls_source_readiness_scope(%s,%s,%s)""",
+                    (project.pk, project.account_id, project.django_admission_epoch),
+                )
+                candidates = cursor.fetchall()
+        except DatabaseError:
+            return None
+        if len(candidates) != 1:
+            return None
+        target, manifest, generation, evidence = candidates[0]
+        if (
+            not isinstance(manifest, str) or not HEX.fullmatch(manifest)
+            or not isinstance(evidence, str) or not HEX.fullmatch(evidence)
+            or type(generation) is not int or generation <= 0
+        ):
+            return None
+        authority_scope = {
+            "authority_sha256": evidence, "config_generation": generation,
+            "manifest": manifest, "target": str(target),
+        }
+    else:
+        allocations = list(WorkspaceGoAllocation.objects.filter(
+            workspace_id=project.account_id, target_id__isnull=False,
+            expires_at__gt=now, consumed__isnull=True, refund_seal_requested_at__isnull=True,
+        ).order_by("id")[:2])
+        if (
+            len(allocations) != 1 or not isinstance(allocations[0].project_ids, list)
+            or str(project.pk) not in allocations[0].project_ids
+        ):
+            return None
+        allocation = allocations[0]
+        authority_scope = {
+            "allocation": str(allocation.pk), "allocation_epoch": allocation.epoch,
+            "target": str(allocation.target_id),
+        }
     rows = list(InboundMTLSCredential.objects.filter(
         authority_filter(authorities), account_id=project.account_id, project_id=project.pk,
         environment=project.environment, revoked_at__isnull=True,
@@ -115,8 +159,7 @@ def readiness_scope(project, *, now=None):
     if len(rows) > 10:
         return None
     scope = {
-        "allocation": str(allocation.pk),
-        "allocation_epoch": allocation.epoch,
+        **authority_scope,
         "credentials": [
             {
                 "certificate": row.certificate_fingerprint,
@@ -128,19 +171,18 @@ def readiness_scope(project, *, now=None):
         ],
         "handoff": str(project.django_admission_epoch),
         "project": str(project.pk),
-        "target": str(allocation.target_id),
         "workspace": str(project.account_id),
     }
     return scope, {str(row.generation): str(row.pk) for row in rows}
 
 
-async def _exchange(body, signature):
+async def _exchange(body, signature, *, version=1):
     with anyio.fail_after(3):
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(2.5, connect=0.7), follow_redirects=False, trust_env=False,
         ) as client:
             async with client.stream(
-                "POST", PRIVATE_URL, content=body,
+                "POST", VERSIONED_URL if version == 2 else PRIVATE_URL, content=body,
                 headers={
                     "Content-Type": "application/json",
                     "X-Hookstride-MTLS-Readiness-Signature": signature,
@@ -148,7 +190,7 @@ async def _exchange(body, signature):
             ) as reply:
                 if (
                     reply.status_code != 200
-                    or reply.headers.get_list("X-Hookstride-MTLS-Readiness") != ["v1"]
+                    or reply.headers.get_list("X-Hookstride-MTLS-Readiness") != [f"v{version}"]
                     or reply.headers.get_list("Content-Encoding") not in ([], ["identity"])
                 ):
                     raise ValueError
@@ -183,13 +225,20 @@ def read_mtls_readiness(project):
         body = _canonical({
             **scope, "issued_at": now, "expires_at": now + 15, "request_id": str(uuid4()),
         })
-        signature = _b64(issuer_authorizer().sign(PRIVATE_DOMAIN + body))
-        raw, proof = async_to_sync(_exchange)(body, signature)
+        versioned = "authority_sha256" in scope
+        signature = _b64(issuer_authorizer().sign(
+            (VERSIONED_DOMAIN if versioned else PRIVATE_DOMAIN) + body
+        ))
+        if versioned:
+            raw, proof = async_to_sync(_exchange)(body, signature, version=2)
+        else:
+            raw, proof = async_to_sync(_exchange)(body, signature)
         # A signed command alone cannot authenticate a private HTTP reply.
         # The real external TLS probe attests this living process public key;
         # a different process or a replayed response to another request fails.
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(lease["instance"])).verify(
-            _decode(proof, 64), RECEIPT_DOMAIN + sha256(body).digest() + raw,
+            _decode(proof, 64),
+            (VERSIONED_RECEIPT if versioned else RECEIPT_DOMAIN) + sha256(body).digest() + raw,
         )
         receipt = json.loads(raw)
         if (

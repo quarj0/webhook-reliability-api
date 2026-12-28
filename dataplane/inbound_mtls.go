@@ -276,6 +276,7 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	var admission *projectAdmission
 	var lookup boundMTLSLookup
 	var readinessResolver mtlsReadinessResolver
+	var readinessResolverV2 mtlsReadinessResolverV2
 	if versioned {
 		vwriter, vreader, err := openVersionedMTLSListenerPools(startup, dsn, authDSN, writer, reader)
 		if err != nil {
@@ -290,6 +291,7 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 		writes = intake
 		admission = versionedMTLSAdmission(intake)
 		lookup = versionedMTLSListenerStore{db: vreader}.lookup
+		readinessResolverV2 = versionedMTLSReadinessStore{reader:vreader,writer:vwriter}.resolve
 		// Existing source readiness commands carry a legacy calendar allocation.
 		// A versioned listener must not fabricate that allocation or reuse its
 		// legacy readiness witness. A separate typed signed command will attest it.
@@ -350,7 +352,7 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	// infrastructure verifier/grant disables readiness proof, not actual
 	// certificate-bound admission. It shares the exact restricted auth role.
 	var readiness *http.Server
-	if readinessResolver != nil {
+	if readinessResolver != nil || readinessResolverV2 != nil {
 	if public, err := readMTLSFile("/run/mtls-issuer/control-verifier", 128, false); err == nil {
 		key, err := base64.RawURLEncoding.Strict().DecodeString(string(bytes.TrimSpace(public)))
 		if err == nil && len(key) == ed25519.PublicKeySize {
@@ -360,8 +362,10 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 				if listenErr != nil {
 					log.Print("private mTLS readiness listener unavailable")
 				} else {
+				handler := mtlsReadinessHandler(instance, ed25519.PublicKey(key), instanceSigner, readinessResolver)
+				if readinessResolverV2 != nil {handler=versionedMTLSReadinessHandler(instance, ed25519.PublicKey(key), instanceSigner, readinessResolverV2)}
 				readiness = &http.Server{
-					Handler: mtlsReadinessHandler(instance, ed25519.PublicKey(key), instanceSigner, readinessResolver),
+					Handler: handler,
 					ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
 					WriteTimeout: 3 * time.Second, IdleTimeout: 5 * time.Second,
 					MaxHeaderBytes: 4096, ErrorLog: log.New(io.Discard, "", 0),

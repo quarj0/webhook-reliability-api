@@ -3,6 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -133,6 +137,30 @@ func TestActualVersionedInboundMTLS(t *testing.T) {
 		}
 		return raw
 	}
+	var command mtlsReadinessCommandV2
+	if json.Unmarshal([]byte(os.Getenv("HOOKSTRIDE_VERSIONED_MTLS_READINESS_SCOPE")),&command)!=nil {t.Fatal("typed source readiness missing")}
+	command.IssuedAt=time.Now().Unix();command.ExpiresAt=command.IssuedAt+15
+	command.RequestID="10000000-0000-4000-8000-000000000001"
+	verify,signer,_:=ed25519.GenerateKey(rand.Reader)
+	edgePublic,edgeSigner,_:=ed25519.GenerateKey(rand.Reader)
+	observe:=versionedMTLSReadinessHandler(hex.EncodeToString(edgePublic),verify,edgeSigner,versionedMTLSReadinessStore{reader,writer}.resolve)
+	checkReadiness:=func(cmd mtlsReadinessCommandV2,want bool){
+	 body,_:=json.Marshal(cmd)
+	 request:=httptest.NewRequest(http.MethodPost,"http://"+mtlsReadinessHost+mtlsReadinessPathV2,bytes.NewReader(body))
+	 request.Header.Set("Content-Type","application/json")
+	 request.Header.Set("X-Hookstride-MTLS-Readiness-Signature",base64.RawURLEncoding.EncodeToString(ed25519.Sign(signer,append([]byte(mtlsReadinessDomainV2),body...))))
+	 result:=httptest.NewRecorder();observe.ServeHTTP(result,request)
+	 var receipt mtlsReadinessReceipt
+	 signature,_:=base64.RawURLEncoding.DecodeString(result.Header().Get("X-Hookstride-MTLS-Readiness-Receipt-Signature"))
+	 digest:=sha256.Sum256(body)
+	 if result.Code!=200 || json.Unmarshal(result.Body.Bytes(),&receipt)!=nil || receipt.Ready!=want ||
+	 !ed25519.Verify(edgePublic,append(append([]byte(mtlsReadinessReceiptDomainV2),digest[:]...),result.Body.Bytes()...),signature) {t.Fatal("typed signed readiness differs")}
+	 if len(receipt.Credentials)!=1 || receipt.Credentials[0].Projected!=want {t.Fatal("typed credential scope differs")}
+	}
+	checkReadiness(command,true)
+	badCommand:=command;badCommand.AuthoritySHA256=strings.Repeat("0",64);checkReadiness(badCommand,false)
+	var nonceCount int
+	if err:=owner.QueryRow(ctx,"SELECT count(*) FROM hookstride_data.versioned_mtls_listener_receipt").Scan(&nonceCount);err!=nil || nonceCount!=0 {t.Fatal("non-event readiness created listener proof")}
 	first:=send(valid,"/api/v2/events/",token,"stable-client",single,http.StatusCreated)
 	again:=send(valid,"/api/v2/events/",token,"stable-client",single,http.StatusOK)
 	var a,b struct{ID string `json:"id"`}

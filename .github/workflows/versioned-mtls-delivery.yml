@@ -1,9 +1,9 @@
 name: Dormant exact paid outbound and client mTLS TLS admission
 on:
   push:
-    branches: ['review/dev-versioned-client-mtls-ingress-20261227']
+    branches: ['review/dev-versioned-client-mtls-readiness-20261228']
   pull_request:
-    branches: ['review/dev-versioned-funded-mtls-continuity-20261227']
+    branches: ['review/dev-versioned-client-mtls-ingress-20261227']
     paths:
       - .github/workflows/versioned-mtls-delivery.yml
       - apps/controlplane/go_mtls_sync.py
@@ -17,6 +17,8 @@ on:
       - dataplane/versioned_mtls_delivery_publication.sql
       - dataplane/versioned_mtls_funded_continuity.sql
       - dataplane/versioned_mtls_client_ingress.sql
+      - dataplane/versioned_mtls_client_readiness.sql
+      - dataplane/versioned_mtls_client_readiness.go
       - dataplane/versioned_mtls_client_ingress.go
       - dataplane/versioned_mtls_client_ingress_test.go
       - dataplane/inbound_mtls.go
