@@ -22,6 +22,7 @@ on:
       - review/dev-versioned-private-control-entrypoint-20261228
       - review/dev-versioned-private-control-wire-20261228
       - review/dev-versioned-mtls-runtime-wire-20261228
+      - review/dev-versioned-runtime-payment-preflight-20261228
       - review/dev-versioned-billing-live-dev-parity-20261228
       - review/dev-versioned-billing-current-dev-compose-20261227
       - review/dev-versioned-event-plan-checkout-20261226

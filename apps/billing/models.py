@@ -280,6 +280,32 @@ class CommercialQuoteConsent(models.Model):
             ),
         ]
 
+class VersionedPaymentSandboxEvidence(models.Model):
+    """Immutable verified test-mode provider receipt; not a charge or activation."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    catalog_revision = models.CharField(max_length=64)
+    runtime_manifest_digest = models.CharField(max_length=64)
+    integration_identity = models.CharField(max_length=64)
+    reference_digest = models.CharField(max_length=64, unique=True)
+    transaction_digest = models.CharField(max_length=64, unique=True)
+    amount_minor = models.PositiveIntegerField()
+    currency = models.CharField(max_length=3)
+    provider_domain = models.CharField(max_length=4)
+    provider_paid_at = models.DateTimeField()
+    verified_at = models.DateTimeField()
+    verification_digest = models.CharField(max_length=64)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(amount_minor__gte=100,currency="GHS",provider_domain="test")
+                & models.Q(provider_paid_at__lte=models.F("verified_at")),
+                name="versioned_payment_sandbox_evidence_exact",
+            ),
+        ]
+
+
 class CustomCheckoutPolicy(models.Model):
     """Deployment-wide commercial approval; never an editable customer offer."""
 
@@ -297,6 +323,10 @@ class CustomCheckoutPolicy(models.Model):
     tax_mode = models.CharField(max_length=32)
     integration_identity = models.CharField(max_length=64)
     runtime_manifest_digest = models.CharField(max_length=64)
+    gateway_domain = models.CharField(max_length=4, blank=True, default="")
+    sandbox_evidence = models.ForeignKey(
+        VersionedPaymentSandboxEvidence, null=True, on_delete=models.PROTECT,
+    )
 
     class Meta:
         constraints = [
@@ -426,6 +456,10 @@ class EventPlanCheckoutPolicy(models.Model):
     tax_mode = models.CharField(max_length=32)
     integration_identity = models.CharField(max_length=64)
     runtime_manifest_digest = models.CharField(max_length=64)
+    gateway_domain = models.CharField(max_length=4, blank=True, default="")
+    sandbox_evidence = models.ForeignKey(
+        VersionedPaymentSandboxEvidence, null=True, on_delete=models.PROTECT,
+    )
 
     class Meta:
         constraints = [

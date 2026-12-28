@@ -407,6 +407,16 @@ def _reconcile_verified_payment(reference):
             return "conflict"
         if not isinstance(payment, dict):
             return "mismatch"
+        from apps.billing.payment_sandbox_evidence import payment_domain_matches
+
+        versioned_quote = (
+            event_plan_anchor(record) if reference.startswith(EVENT_PLAN_INTENT_PREFIX)
+            else custom_charge_anchor(record) if record.plan_code == "custom" else None
+        )
+        if versioned_quote is not None and not payment_domain_matches(
+            versioned_quote.policy,payment,
+        ):
+            return "mismatch"
         # Validate all provider responses before changing *any* local status.
         # A callback or browser navigation is never proof of payment.
         if not (

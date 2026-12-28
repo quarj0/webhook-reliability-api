@@ -137,7 +137,7 @@ def priced_amount(usd_cents, observation, now, *, minimum_usd_cents=10000):
 
 
 def terms_for(quote):
-    return {
+    terms = {
         "workspace": str(quote.workspace_id),
         "project": str(quote.project_id),
         "owner": quote.owner_identity,
@@ -155,6 +155,10 @@ def terms_for(quote):
         "expires_at": quote.expires_at.isoformat(),
         "auto_renew": False,
     }
+
+    if quote.policy.gateway_domain:
+        terms["gateway_domain"] = quote.policy.gateway_domain
+    return terms
 
 
 def plan_snapshot(quote):
