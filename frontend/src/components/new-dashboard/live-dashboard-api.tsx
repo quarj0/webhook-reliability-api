@@ -661,6 +661,19 @@ const primaryResource = Object.freeze({
   sources: "sources", destinations: "destinations", "test-studio": "destinations",
 });
 const softExpiryMs = 30_000;
+// Delivery reads can stay on screen for five minutes while a newer read replaces them.
+// Quota, billing, keys, and payments are not in this set and still expire at 30 seconds.
+const staleDisplayMs = 5 * 60 * 1000;
+const revalidatedWhileShown = new Set([
+  "overview", "logs", "destinations", "recovery-settings", "sources", "replay-capabilities",
+]);
+const refreshedNavs = new Set(["overview", "logs", "dlq", "sources", "destinations", "alerts", "test-studio"]);
+function shownPart(section, part, now = Date.now()) {
+  if (!part || part.failed || part.denied || part.data == null) return false;
+  const age = now - part.fetchedAt;
+  if (age < softExpiryMs) return true;
+  return revalidatedWhileShown.has(section) && age < staleDisplayMs;
+}
 
 async function readProjectPart(section, project, signal, sourceSelection) {
   const provider = sourceSelection?.provider === "All" ? "" :
@@ -802,13 +815,17 @@ export function useLiveResources(enabled, projectId, nav, identity, durableIdent
   const [snapshot, setSnapshot] = useState(() => {
     const previous = cache?.get(scope);
     if (!durableIdentity || previous?.scope !== scope) return null;
-    const entries = Object.fromEntries(Object.entries(previous.entries).filter(([, part]) =>
-      !part.failed && Date.now() - part.fetchedAt < softExpiryMs));
-    return {scope, entries, pages:previous.pages};
+    const now = Date.now();
+    const entries = Object.fromEntries(Object.entries(previous.entries).filter(([section, part]) => shownPart(section, part, now)));
+    const pages = new Map();
+    for (const [key, part] of previous.pages ?? []) {
+      if (shownPart("sources", part, now)) pages.set(key, part);
+    }
+    return entries && Object.keys(entries).length ? {scope, entries, pages} : null;
   });
   const [tick, setTick] = useState(0);
   useEffect(() => {
-    if (!scope || nav !== "sources") return;
+    if (!scope || !refreshedNavs.has(nav)) return;
     const check = () => { if (!document.hidden) setTick(v=>v+1); };
     const interval = window.setInterval(check, softExpiryMs);
     document.addEventListener("visibilitychange", check);
