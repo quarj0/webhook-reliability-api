@@ -19,6 +19,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -207,6 +208,43 @@ func mtlsEdgeWitness(instance string, next http.Handler) http.Handler {
 	})
 }
 
+// Keep the last validated pair across renewal and transient partial writes.
+// Listener trust roots and client authentication policy never change here.
+func watchServerPair(ctx context.Context, config *tls.Config, host, certPath, keyPath string, interval time.Duration) {
+	var current atomic.Pointer[tls.Certificate]
+	current.Store(&config.Certificates[0])
+	config.Certificates = nil
+	config.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		return current.Load(), nil
+	}
+	go func() {
+		tick := time.NewTicker(interval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				cert, err := readMTLSFile(certPath, 64*1024, false)
+				if err != nil {
+					continue
+				}
+				key, err := readMTLSFile(keyPath, 32*1024, true)
+				if err != nil {
+					continue
+				}
+				next, err := tls.X509KeyPair(cert, key)
+				if err != nil {
+					continue
+				}
+				if _, err = inboundMTLSTLSConfig(host, next, config.ClientCAs); err == nil {
+					current.Store(&next)
+				}
+			}
+		}
+	}()
+}
+
 func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	host := os.Getenv("HOOKSTRIDE_GO_MTLS_HOSTNAME")
 	publicPort := os.Getenv("HOOKSTRIDE_GO_MTLS_PUBLIC_PORT")
@@ -249,6 +287,8 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 		log.Fatal(errMTLSInboundConfig)
 	}
 
+	watchServerPair(ctx, tlsConfig, host, os.Getenv("HOOKSTRIDE_GO_MTLS_SERVER_CERT_FILE"),
+		os.Getenv("HOOKSTRIDE_GO_MTLS_SERVER_KEY_FILE"), time.Minute)
 	authDSN := os.Getenv("HOOKSTRIDE_GO_MTLS_AUTH_DATABASE_URL")
 	if authDSN == "" || authDSN == dsn {
 		log.Fatal(errMTLSInboundConfig)
@@ -329,17 +369,17 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 				if listenErr != nil {
 					log.Print("private mTLS readiness listener unavailable")
 				} else {
-				readiness = &http.Server{
-					Handler: mtlsReadinessHandler(instance, ed25519.PublicKey(key), instanceSigner, store.resolveMTLSReadiness),
-					ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
-					WriteTimeout: 3 * time.Second, IdleTimeout: 5 * time.Second,
-					MaxHeaderBytes: 4096, ErrorLog: log.New(io.Discard, "", 0),
-				}
-				go func() {
-					if err := readiness.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-						log.Print("private mTLS readiness listener stopped")
+					readiness = &http.Server{
+						Handler:           mtlsReadinessHandler(instance, ed25519.PublicKey(key), instanceSigner, store.resolveMTLSReadiness),
+						ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
+						WriteTimeout: 3 * time.Second, IdleTimeout: 5 * time.Second,
+						MaxHeaderBytes: 4096, ErrorLog: log.New(io.Discard, "", 0),
 					}
-				}()
+					go func() {
+						if err := readiness.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+							log.Print("private mTLS readiness listener stopped")
+						}
+					}()
 				}
 			}
 		}

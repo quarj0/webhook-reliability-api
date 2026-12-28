@@ -63,6 +63,19 @@ If preparation stops, keep the incomplete private directory under the owner's
 control; use a new directory only after inspecting the fixed error. Do not
 blindly overwrite material or discard an existing issuer's replay volume.
 
+In Coolify create a separate Git Docker Compose resource on the DEV host
+with branch backend-dev and Compose location /docker-compose.mtls-dev-cert.yml.
+Leave Domains empty. Set ACME_EMAIL and the runtime secret CF_DNS_API_TOKEN
+(Cloudflare Zone DNS Edit and Zone Read scoped to hookstride.com only).
+Keep the token out of build arguments. Deploy only after accepting the
+Let's Encrypt subscriber agreement. DNS-01 creates temporary TXT records
+and requires no public address record or Traefik change. Keep the resource
+and its ACME volume for renewal. Do not attach the proxy directory or socket.
+Check the service is healthy before starting the listener. The private
+server directory is mounted read-only in the listener, which rechecks the
+pair every minute. The dedicated client CA is provisioned separately.
+If using a different certificate manager, disable this resource first.
+
 Obtain a **separate** valid public serverAuth TLS certificate and matching
 private key for exactly `mtls-dev.hookstride.com` through the owner-approved
 certificate/DNS process. Do not reuse the ordinary production certificate
@@ -106,8 +119,8 @@ dedicated development resources; leave normal port443 unchanged.
 | issuer/issuer.crt | root, 0644; public CA, mounted issuer and Django |
 | issuer/control-verifier | root, 0644; public verifier, mounted issuer and listener |
 | issuer/replay/ | UID65532, 0700, persistent writable directory only in issuer |
-| listener/server.key | UID65532, 0600; dedicated server TLS key only in listener |
-| listener/server.crt | root, 0644; public server chain |
+| server/server.key | UID65532, 0400; dedicated server TLS key only in listener |
+| server/server.crt | UID65532, 0400; public server chain |
 | listener/client-ca.crt | root, 0644; exact DEV trusted client CA bundle |
 | attestor/attestor.key | dedicated protected owner probe UID, 0600, never service-mounted |
 | readiness-public/ | dedicated protected probe owner, public evidence only, mode0755 for reader; mounted read-only in Django |

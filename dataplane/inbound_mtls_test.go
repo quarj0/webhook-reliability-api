@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -220,7 +221,6 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 	}
 }
 
-
 func TestInboundMTLSDevSeparatePublicPortAndSNI(t *testing.T) {
 	ca, signer := inboundTestCA(t)
 	serverPair := inboundTestLeaf(t, ca, signer, true, 2)
@@ -252,7 +252,7 @@ func TestInboundMTLSDevSeparatePublicPortAndSNI(t *testing.T) {
 			MinVersion: tls.VersionTLS12,
 		}}
 		defer transport.CloseIdleConnections()
-		client := &http.Client{Transport: transport, Timeout: 3*time.Second}
+		client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
 		req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v2/events/", strings.NewReader(`{"endpoint":"10000000-0000-4000-8000-000000000002","event_type":"fixture","payload":{}}`))
 		if err != nil {
 			t.Fatal(err)
@@ -269,7 +269,7 @@ func TestInboundMTLSDevSeparatePublicPortAndSNI(t *testing.T) {
 	if _, err := send(inboundFixtureHost+":8443", "api-dev.hookstride.com"); err == nil {
 		t.Fatal("ordinary SNI reached dedicated TLS")
 	}
-	for _, host := range []string{"127.0.0.1:8443", "api-dev.hookstride.com:8443", inboundFixtureHost, inboundFixtureHost+":443"} {
+	for _, host := range []string{"127.0.0.1:8443", "api-dev.hookstride.com:8443", inboundFixtureHost, inboundFixtureHost + ":443"} {
 		if status, err := send(host, inboundFixtureHost); err != nil || status != 404 {
 			t.Fatalf("unrelated host or port accepted: %d %v", status, err)
 		}
@@ -280,4 +280,44 @@ func TestInboundMTLSDevSeparatePublicPortAndSNI(t *testing.T) {
 	if store.calls.Load() != 1 {
 		t.Fatal("unrelated host/SNI/port reached admission")
 	}
+}
+
+func TestInboundMTLSCertificateRenewal(t *testing.T) {
+	ca, signer := inboundTestCA(t)
+	first := inboundTestLeaf(t, ca, signer, true, 1)
+	next := inboundTestLeaf(t, ca, signer, true, 2)
+	cfg, err := inboundMTLSTLSConfig(inboundFixtureHost, first, x509.NewCertPool())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	write := func(name, kind string, raw []byte) {
+		if err := os.WriteFile(dir+name, pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: raw}), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key, err := x509.MarshalPKCS8PrivateKey(next.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("/cert", "CERTIFICATE", first.Certificate[0])
+	write("/key", "PRIVATE KEY", key)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	watchServerPair(ctx, cfg, inboundFixtureHost, dir+"/cert", dir+"/key", 5*time.Millisecond)
+	time.Sleep(25 * time.Millisecond)
+	got, _ := cfg.GetCertificate(nil)
+	if string(got.Certificate[0]) != string(first.Certificate[0]) {
+		t.Fatal("mismatched pair accepted")
+	}
+	write("/cert", "CERTIFICATE", next.Certificate[0])
+	until := time.Now().Add(2 * time.Second)
+	for time.Now().Before(until) {
+		got, _ = cfg.GetCertificate(nil)
+		if string(got.Certificate[0]) == string(next.Certificate[0]) && cfg.ClientAuth == tls.RequireAndVerifyClientCert {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("new server certificate was not loaded")
 }
