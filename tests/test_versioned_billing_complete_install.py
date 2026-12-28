@@ -75,6 +75,7 @@ SQL_ORDER = (
     "versioned_paid_mtls_projection.sql",
     "versioned_paid_replay_projection.sql",
     "versioned_private_control_source.sql",
+    "versioned_private_control_proof.sql",
 )
 EXPLICIT_TRANSACTIONS = frozenset(
     path for path in SQL_ORDER if path.startswith("experimental/")
@@ -214,6 +215,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 "replay_publisher", "polling_runtime", "polling_publisher", "polling_control",
                 "inbound_scope", "mtls_publisher", "mtls_inbound_publisher",
                 "mtls_listener", "mtls_writer", "hold_worker",
+                "private_control_listener", "private_control_writer",
             ):
                 self.assertIn("'" + kind + "'", definition)
         self.assertGreater(len(self.inventory()), len(baseline))

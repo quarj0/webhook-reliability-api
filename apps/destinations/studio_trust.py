@@ -30,7 +30,38 @@ def publish_studio_verifier(sender, using, apps=None, **kwargs):
         _, signer = studio_signer()
     except ValueError:
         model.objects.using(using).filter(pk=1).delete()
+        publish_versioned_control_verifier(sender, using, apps=apps)
         return
     model.objects.using(using).update_or_create(
         pk=1, defaults={"public_key": signer.public_key().public_bytes_raw()},
+    )
+    publish_versioned_control_verifier(sender, using, apps=apps)
+
+
+def versioned_control_signer():
+    """Distinct from legacy Studio, replay credentials and all public API keys."""
+    root = settings.SECRET_KEY.encode()
+    if len(root) < 50:
+        raise ValueError("Strong deployment secret required.")
+    seed = HKDF(
+        algorithm=hashes.SHA256(), length=32, salt=None,
+        info=b"hookstride:versioned-control:ed25519:v1",
+    ).derive(root)
+    key = Ed25519PrivateKey.from_private_bytes(seed)
+    return sha256(key.public_key().public_bytes_raw()).hexdigest(), key
+
+
+
+def publish_versioned_control_verifier(sender, using, apps=None):
+    try:
+        model = (apps or sender.apps).get_model("destinations", "VersionedControlVerifier")
+    except LookupError:
+        return
+    try:
+        _, key = versioned_control_signer()
+    except ValueError:
+        model.objects.using(using).filter(pk=1).delete()
+        return
+    model.objects.using(using).update_or_create(
+        pk=1, defaults={"public_key": key.public_key().public_bytes_raw()},
     )

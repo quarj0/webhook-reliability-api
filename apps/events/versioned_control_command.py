@@ -12,16 +12,13 @@ import time
 from hashlib import sha256
 from uuid import UUID
 
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from django.conf import settings
 from django.db import DatabaseError, connection, transaction
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.models import AccountMembership, ControlToken, UserPublicIdentity
+from apps.destinations.studio_trust import versioned_control_signer as signer
 from apps.events.go_dashboard_replay import locked_replay_project, reserve_selection
 from apps.webhooks.models import Endpoint, Project
 
@@ -31,17 +28,6 @@ ACTIONS = frozenset({"studio", "quick", "replay", "bulk_replay",
                      "studio_capability", "replay_capability"})
 
 
-def signer():
-    """Distinct from legacy Studio, replay credentials and all public API keys."""
-    root = settings.SECRET_KEY.encode()
-    if len(root) < 50:
-        raise ValueError("Strong deployment secret required.")
-    seed = HKDF(
-        algorithm=hashes.SHA256(), length=32, salt=None,
-        info=b"hookstride:versioned-control:ed25519:v1",
-    ).derive(root)
-    key = Ed25519PrivateKey.from_private_bytes(seed)
-    return sha256(key.public_key().public_bytes_raw()).hexdigest(), key
 
 
 def _canonical(value):

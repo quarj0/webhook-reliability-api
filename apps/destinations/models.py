@@ -219,6 +219,13 @@ class StudioVerifier(models.Model):
     public_key = models.BinaryField(max_length=32)
 
 
+class VersionedControlVerifier(models.Model):
+    """Public verifier for purpose-scoped same-database dashboard commands."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    public_key = models.BinaryField(max_length=32)
+
+
 class PortalBrand(models.Model):
     workspace = models.OneToOneField("webhooks.Account", on_delete=models.CASCADE)
     name = models.CharField(max_length=64)
