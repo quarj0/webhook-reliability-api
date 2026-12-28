@@ -61,6 +61,12 @@ export type Usage = {
     workspace_events_accepted?: number;
     workspace_go_events_reconciled?: number;
     workspace_go_events_reserved?: number;
+    workspace_go_usage_observed_at?: string | null;
+    workspace_allowance_observation_version?: 1;
+    workspace_allowance_live?: boolean | null;
+    workspace_allowance_observation_basis?: string | null;
+    workspace_allowance_calendar_used?: number;
+    workspace_flex_credits_remaining?: number | null;
     event_quota: number | null;
     events_remaining: number | null;
     flex_credits_remaining: number | null;
