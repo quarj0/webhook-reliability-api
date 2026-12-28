@@ -6,7 +6,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.billing.plan_policy import FEATURE_PLANS
-from apps.billing.workspace_entitlements import effective_resource_plan, lock_workspace
+from apps.billing.workspace_entitlements import feature_tier, lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
@@ -33,7 +33,7 @@ class BulkReplayInput(serializers.Serializer):
 
 
 def eligible(project):
-    return effective_resource_plan(project.account_id) in FEATURE_PLANS["bulk_replay"]
+    return feature_tier(project.account_id) in FEATURE_PLANS["bulk_replay"]
 
 
 class ProjectBulkReplayView(ControlPlaneAuthenticatedView):

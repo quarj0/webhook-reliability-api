@@ -1,6 +1,6 @@
-"""Unwired candidate USD catalog for the billing continuity release.
+"""USD pack prices and capacity planning for the billing continuity release.
 
-Not an active checkout catalog. Prices require cost validation before use.
+Flex packs and Team base are used by USD checkout. Capacity estimates require review.
 Use integer cents and exact rational rates, never binary floats.
 """
 
@@ -165,7 +165,7 @@ def candidate_catalog() -> dict:
                 "mfa": True,
                 "google_sign_in": True,
                 "custom_sla": False,  # Reserved until measured production SLA approval.
-                "priority_support": name == "custom",
+                "priority_support": name in ("team", "custom"),
                 "manual_replay": True,
                 "auto_replay": name != "free",
                 "credit_buffer": True,

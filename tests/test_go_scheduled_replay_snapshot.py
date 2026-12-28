@@ -27,7 +27,7 @@ def test_scheduled_projection_is_team_production_and_project_scoped(
     configured = Mock(return_value=SimpleNamespace(
         trigger=snapshot.AUTO_REPLAY_SCHEDULED, max_replays_per_event=10,
     ))
-    monkeypatch.setattr(snapshot, "effective_resource_plan", entitlement)
+    monkeypatch.setattr(snapshot, "feature_tier", entitlement)
     monkeypatch.setattr(snapshot, "configured_auto_replay", configured)
     policies = {"allowed": b"a" * 32, "foreign": b"f" * 32}
     result = snapshot.scheduled_replay_projection(project, policies)

@@ -2,7 +2,7 @@
 
 from rest_framework.exceptions import ValidationError
 
-from apps.billing.workspace_entitlements import effective_resource_plan
+from apps.billing.workspace_entitlements import feature_tier
 
 from .models import FailureAlertPreference, RecoveryAlertPreference
 
@@ -10,7 +10,7 @@ FREE_HOURLY_LIMIT = 1
 
 
 def paid_alert_plan(account_id):
-    return effective_resource_plan(account_id) in {"flex", "team", "custom"}
+    return feature_tier(account_id) in {"flex", "team", "custom"}
 
 
 def active_failure_alert(preference, owner):

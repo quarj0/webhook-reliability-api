@@ -30,6 +30,7 @@ from apps.billing.go_escrow import (
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.plan_policy import FEATURE_PLANS, polling_consumer_group_limit
 from apps.billing.workspace_entitlements import (
+    feature_tier,
     active_paid_subscriptions,
     workspace_project_allowance,
 )
@@ -512,7 +513,8 @@ def _polling_snapshot_unchanged(cursor, allocation, project_id, epoch, destinati
            FOR SHARE OF p""",
         (
             project_id, epoch, epoch, allocation.workspace_id, allocation.target_id,
-            allocation.pk, allocation.epoch, polling_consumer_group_limit(allocation.source),
+            allocation.pk, allocation.epoch,
+            polling_consumer_group_limit(feature_tier(allocation.workspace_id)),
             Jsonb([{"id": str(key), "name": name} for key, name in destinations]),
         ),
     )
@@ -548,6 +550,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
             sealed, _, expired = _target_grant(cursor, allocation, seal=False)
             if sealed is not None or expired:
                 raise GoEscrowConflict("The target grant is sealed or expired.")
+            tier = feature_tier(workspace_id)
             retention = {
                 "free": settings.WEBHOOK_FREE_LOG_RETENTION_DAYS,
                 "flex": settings.WEBHOOK_EVENT_RETENTION_DAYS,
@@ -603,7 +606,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                     polling_projections.append((
                         allocation.target_id, project_id, workspace_id, epoch,
                         allocation.pk, allocation.epoch, generation[0],
-                        polling_consumer_group_limit(allocation.source),
+                        polling_consumer_group_limit(tier),
                         Jsonb([{"id": str(key), "name": name}
                                for key, name in config.polling_destinations]),
                     ))
@@ -625,7 +628,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                     sync_history_key(cursor, project_id, None)
                 publish_dashboard_replay_key(
                     cursor, project_id, workspace_id, epoch,
-                    bulk_allowed=allocation.source in FEATURE_PLANS["bulk_replay"],
+                    bulk_allowed=tier in FEATURE_PLANS["bulk_replay"],
                 )
                 sync_api_keys(cursor, project_id, config.keys, key_scopes=config.key_scopes)
                 sync_destinations(cursor, project_id, config.destinations)

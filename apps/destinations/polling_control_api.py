@@ -10,7 +10,7 @@ from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 
 from apps.billing.plan_policy import polling_consumer_group_limit
-from apps.billing.workspace_entitlements import effective_resource_plan
+from apps.billing.workspace_entitlements import feature_tier
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.destinations.polling_control_store import PollingControlStore
 from apps.destinations.polling_scope import polling_scope
@@ -91,7 +91,7 @@ class PollingConsumerListView(ControlPlaneAuthenticatedView):
         project, destination = _scope(request, project_id, destination_id, write=True)
         data = ConsumerInput(data=request.data)
         data.is_valid(raise_exception=True)
-        limit = polling_consumer_group_limit(effective_resource_plan(project.account_id))
+        limit = polling_consumer_group_limit(feature_tier(project.account_id))
         consumer = store.create_group(
             project.pk, destination.pk, data.validated_data["name"], limit,
         )

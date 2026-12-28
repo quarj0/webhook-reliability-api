@@ -3,6 +3,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -17,6 +18,7 @@ from tests.project_fixtures import grant_test_team
 @override_settings(WEBHOOK_INGRESS_ENCRYPTION_KEY="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
 class PortalTests(TestCase):
     def setUp(self):
+        cache.clear()
         user = get_user_model().objects.create_user(username="merchant")
         UserMFA.objects.create(user=user, confirmed_at=timezone.now())
         account = Account.objects.create(name="Store", slug="store")
@@ -163,3 +165,22 @@ class PortalTests(TestCase):
         )
         self.assertEqual(self.client.get(self.root).data["plan"], "custom")
         self.assertEqual(self.client.put(self.root, self.brand, format="json").status_code, 200)
+
+    def test_flex_domain_requires_current_invoice(self):
+        from django.core.management import call_command
+
+        from apps.billing.models import PortalDomainTerm
+
+        ProjectSubscription.objects.filter(project=self.project).update(plan_code="flex")
+        payload = {**self.brand, "hostname": "hooks.example.com"}
+        workspace = str(self.project.account_id)
+        args = ("record_portal_domain_invoice", workspace, "paid-portal-fixture")
+        self.assertFalse(self.client.get(self.root).data["domain_access"])
+        call_command(*args, paid_at=timezone.now().isoformat())
+        self.assertTrue(self.client.get(self.root).data["domain_access"])
+        self.assertEqual(self.client.put(self.root, payload, format="json").status_code, 200)
+        call_command(*args, revoke=True)
+        self.assertFalse(self.client.get(self.root).data["domain_access"])
+        self.assertEqual(self.client.put(self.root, payload, format="json").status_code, 403)
+        PortalDomainTerm.objects.update(revoked_at=None, valid_until=timezone.now())
+        self.assertFalse(self.client.get(self.root).data["domain_access"])

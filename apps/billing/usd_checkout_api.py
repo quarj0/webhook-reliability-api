@@ -1,6 +1,5 @@
 """A test-mode-only quote and checkout API, separate from legacy purchases."""
 
-import os
 import secrets
 from datetime import timedelta
 from urllib.parse import urlsplit
@@ -16,19 +15,19 @@ from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import BillingRecord, ProjectSubscription
-from config.billing_catalog import preserves_staging_legacy_settlement
 
+from .continuity_pricing import TEAM_INCLUDED_UNITS
 from .control_api import _owner
 from .models import UsdCheckoutQuote
-from .purchase_terms import FLEX_MAX_BUNDLES_PER_CHECKOUT, snapshot_plan
+from .purchase_terms import snapshot_plan
 from .renewal import (
     checkout_integration_identity,
     note_unissued_checkout,
     reserve_checkout,
 )
 from .usd_fx import FX_ATTRIBUTION_URL, FX_NAME, observed_rate
-from .usd_pricing import quote_offer, usd_offers
-from .views import _paystack, _plan_catalog
+from .usd_pricing import FLEX_UNIT, MAX_USD_BUNDLES, quote_offer, usd_offers
+from .views import _paystack, _plan_catalog, usd_checkout_scope
 from .workspace_entitlements import lock_workspace
 
 QUOTE_VALIDITY = timedelta(minutes=10)
@@ -37,7 +36,7 @@ QUOTE_VALIDITY = timedelta(minutes=10)
 class QuoteSerializer(serializers.Serializer):
     plan_code = serializers.ChoiceField(choices=("flex", "team"))
     flex_bundles = serializers.IntegerField(
-        min_value=1, max_value=FLEX_MAX_BUNDLES_PER_CHECKOUT, default=1,
+        min_value=1, max_value=MAX_USD_BUNDLES, default=1,
     )
 
 
@@ -46,17 +45,15 @@ class ConfirmSerializer(serializers.Serializer):
 
 
 def _guard():
-    if not preserves_staging_legacy_settlement(
-        allowed_hosts=settings.ALLOWED_HOSTS,
-        frontend_origin=settings.HOOKSTRIDE_FRONTEND_ORIGIN,
-        paystack_key=settings.PAYSTACK_SECRET_KEY,
-        override=bool(os.getenv("BILLING_PLANS_JSON", "").strip()),
-    ):
+    if not usd_checkout_scope():
         raise NotFound()
 
 
 def _catalog():
     plans = _plan_catalog()
+    # Newly quoted terms are independent of the historical GHS catalog.
+    plans["flex"]["credits_per_purchase"] = FLEX_UNIT
+    plans["team"]["monthly_event_quota"] = TEAM_INCLUDED_UNITS
     return plans, usd_offers(plans["flex"], plans["team"])
 
 

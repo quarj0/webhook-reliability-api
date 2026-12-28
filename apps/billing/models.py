@@ -882,3 +882,12 @@ class VersionedHoldNoticeHealth(models.Model):
                 name="versioned_hold_notice_health_exact",
             ),
         ]
+
+
+class PortalDomainTerm(models.Model):
+    """A separately invoiced annual domain term. Effective only on active Flex."""
+    workspace = models.ForeignKey("webhooks.Account", on_delete=models.PROTECT)
+    invoice_reference = models.CharField(max_length=160, unique=True)
+    valid_from = models.DateTimeField()
+    valid_until = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True)
