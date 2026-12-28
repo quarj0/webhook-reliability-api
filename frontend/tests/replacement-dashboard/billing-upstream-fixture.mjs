@@ -1,20 +1,80 @@
 // Synthetic signed browser -> real BFF -> loopback TLS control fixture only.
 // Never invokes a payment service or accepts an actual credential.
+const scenarios = new Map([
+  ["whrctl_billing_team_downgrade_fixture_only", "downgrade"],
+  ["whrctl_billing_team_disable_fixture_only", "disable"],
+  ["whrctl_billing_team_nonrenewing_fixture_only", "nonrenewing"],
+  ["whrctl_billing_team_flex_fixture_only", "flex"],
+  ["whrctl_billing_team_pending_fixture_only", "pending"],
+  ["whrctl_billing_team_reconciliation_fixture_only", "reconciliation"],
+  ["whrctl_billing_team_custom_fixture_only", "custom"],
+  ["whrctl_billing_team_legacy_eligible_fixture_only", "legacy-eligible"],
+  ["whrctl_billing_team_legacy_active_fixture_only", "legacy-active"],
+]);
+const stopped = new Set();
+const paidEnd = "2027-01-27T18:56:23Z";
+const possibleWait = "2027-02-01T00:00:00Z";
+
 export async function billingFixture(request, response) {
-  const usdOnly = request.headers.authorization === "Bearer whrctl_billing_usd_owner_fixture_only";
-  if (!usdOnly && request.headers.authorization !== "Bearer whrctl_billing_owner_fixture_only") return false;
+  const auth = request.headers.authorization;
+  const scenario = scenarios.get(auth?.replace(/^Bearer /,""));
+  const usdOnly = auth === "Bearer whrctl_billing_usd_owner_fixture_only" ||
+    Boolean(scenario && !scenario.startsWith("legacy-"));
+  if (!scenario && !usdOnly && auth !== "Bearer whrctl_billing_owner_fixture_only") return false;
+  const paidTeam = Boolean(scenario && !["legacy-eligible","reconciliation"].includes(scenario));
+  const plan = scenario === "custom" ? "custom" : paidTeam ? "team" : "free";
+  const renewalConfigured = ["downgrade","disable","flex","pending"].includes(scenario) && !stopped.has(scenario);
+  const state = scenario === "custom" ? "contract_managed" : scenario === "flex" ? "retain_flex" :
+    scenario === "pending" ? "payment_pending" : scenario === "reconciliation" ? "reconciliation_pending" :
+    !paidTeam ? "current_free" : renewalConfigured ? "available" : "nonrenewing";
+  const downgrade = {
+    schema:"team-downgrade-v1",target_plan:"free",current_plan:plan,state,
+    paid_until:paidTeam || scenario === "reconciliation" ? paidEnd : null,
+    possible_go_wait_until:plan === "team" || scenario === "reconciliation" ? possibleWait : null,
+  };
+  const teamChange = {
+    active:paidTeam,paid_until:paidTeam ? paidEnd : null,renewal_configured:renewalConfigured,
+    renewal_enabled:renewalConfigured && scenario!=="pending",renewal_consent_pending:scenario==="pending",
+    payment_pending:scenario === "pending",next_plan:scenario === "flex" ? "flex" : "free",
+  };
   const account = "22222222-2222-2222-2222-222222222222";
   const id = "11111111-1111-1111-1111-111111111111";
   const root = "/control/v2/projects/" + id + "/";
   const usage = {
-    allowance_type:"monthly", allowance_window:"calendar_month", effective_plan:"free",
-    event_quota:50000, events_remaining:50000, workspace_monthly_events:0, flex_credits_remaining:null,
-    workspace_events_accepted:0, workspace_go_events_reconciled:0, workspace_go_events_reserved:1000,
+    allowance_type:"monthly", allowance_window:paidTeam ? "prepaid_period" : "calendar_month", effective_plan:paidTeam ? "team" : "free",
+    event_quota:paidTeam ? 250000 : 50000, events_remaining:paidTeam ? 249999 : 50000,
+    workspace_monthly_events:paidTeam ? 1 : 0, flex_credits_remaining:scenario === "flex" ? 120 : null,
+    workspace_events_accepted:paidTeam ? 1 : 0, workspace_go_events_reconciled:0, workspace_go_events_reserved:1000,
   };
   function send(status, value) {
     response.statusCode = status;
     response.end(JSON.stringify(value));
     return true;
+  }
+  if (scenario && request.method === "POST" && request.url === root+"billing/workspace-downgrade/") {
+    let raw="";
+    for await(const chunk of request) raw+=chunk;
+    const body=JSON.parse(raw);
+    if (!["downgrade","disable"].includes(scenario) ||
+        body.target_plan!=="free" || body.expected_paid_until!==paidEnd ||
+        body.confirm!==true || Object.keys(body).length!==3)
+      return send(409,{detail:"Fixture downgrade not authorized."});
+    stopped.add(scenario);
+    return send(200,{workspace_downgrade:{...downgrade,state:"nonrenewing"}});
+  }
+  if (scenario && request.method === "DELETE" && request.url === root+"billing/workspace-team-renewal/") {
+    if (!renewalConfigured) return send(409,{detail:"Fixture renewal not enabled."});
+    stopped.add(scenario);
+    return send(200,{...teamChange,renewal_configured:false,renewal_enabled:false,renewal_consent_pending:false});
+  }
+  if (scenario === "legacy-eligible" && request.method === "POST" && request.url === root+"billing/checkout/") {
+    let raw="";
+    for await(const chunk of request) raw+=chunk;
+    const body=JSON.parse(raw);
+    if (body.plan_code!=="team" || body.auto_renew!==true ||
+        body.expected_plan_amount_minor!==17300 || body.expected_plan_currency!=="GHS" ||
+        Object.keys(body).length!==4) return send(409,{detail:"Exact recurring checkout consent required."});
+    return send(200,{authorization_url:"https://checkout.paystack.com/synthetic-renewal-consent-only"});
   }
   if (request.method === "POST" && request.url.startsWith(root+"billing/pricing-preview/")) {
     let raw="";
@@ -50,8 +110,12 @@ export async function billingFixture(request, response) {
       plan_limits:{free:{retention_days:7,polling_groups:1},flex:{retention_days:30,polling_groups:3},team:{retention_days:90,polling_groups:10}},
       plan_feature_catalog:{flex:{polling_streams:true}},
       plan_quote_verification:true, flex_max_bundles_per_checkout:4, free_monthly_event_quota:50000, workspace_allowance:usage,
-      subscription:{plan_code:"free", provider:"direct", status:"active", current_period_end:null,
-        flex_credits:0, auto_renew:false, auto_renew_available:true},
+      ...(scenario ? {commercial_plan:plan,workspace_team_change:teamChange,workspace_downgrade:downgrade} : {}),
+      subscription:{plan_code:paidTeam ? "team" : "free", provider:"direct", status:"active",
+        current_period_end:paidTeam ? paidEnd : null,
+        flex_credits:scenario === "flex" ? 120 : 0, auto_renew:renewalConfigured,
+        auto_renew_available:scenario ? scenario.startsWith("legacy-") : true,
+        renewal_pending:scenario==="pending"},
       plans:{flex:{amount_major:59, currency:"GHS", description:"Backend-priced Flex", billing_kind:"credits",
         credits_per_purchase:25000, monthly_event_quota:null},
       team:{amount_major:173, currency:"GHS", description:"Backend-priced Team", billing_kind:"prepaid",
