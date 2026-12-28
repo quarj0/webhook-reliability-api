@@ -1022,8 +1022,10 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
         poll_control="versioned_polling_control_fixture"
         mtls_publisher="versioned_mtls_publisher_fixture"
         mtls_inbound="versioned_mtls_client_publisher_fixture"
+        private_listener,private_writer=("versioned_private_listener_fixture","versioned_private_writer_fixture")
         roles=(worker,legacy,publisher,router_login,outbound_login,base_login,scope_login,
-               inbound_login,poll_runtime,poll_publisher,poll_control,mtls_publisher,mtls_inbound)
+               inbound_login,poll_runtime,poll_publisher,poll_control,mtls_publisher,mtls_inbound,
+               private_listener,private_writer)
         with connection.cursor() as cursor:
             for filename in (
                 "paid_pending_publisher_draft.sql","delivery_claim_authority_draft.sql",
@@ -1054,6 +1056,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 "versioned_paid_configuration_witness.sql","versioned_paid_inbound_projection.sql",
                 "versioned_paid_polling_projection.sql","versioned_paid_mtls_projection.sql",
                 "versioned_paid_replay_projection.sql","versioned_private_control_source.sql",
+                "versioned_private_control_proof.sql",
             ):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
             cursor.execute(
@@ -1085,7 +1088,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             )
             for login in (base_login,router_login,outbound_login,scope_login,inbound_login,
                           poll_runtime,poll_publisher,poll_control,mtls_publisher,mtls_inbound,
-                          worker,publisher):
+                          worker,publisher,private_listener,private_writer):
                 cursor.execute(
                     "GRANT EXECUTE ON FUNCTION hookstride_data."
                     f"versioned_billing_connection_identity() TO {login}",
@@ -1119,6 +1122,12 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 (outbound_login,self.target,"b"*64),
             )
             for login,signatures in (
+                (private_listener,("versioned_private_control_role_state(text)",
+                                   "versioned_private_control_read_verifier()",
+                                   "versioned_private_control_capability(jsonb,text)",
+                                   "versioned_private_control_observe(jsonb,bytea,text,uuid)")),
+                (private_writer,("versioned_private_control_role_state(text)",
+                                 "versioned_private_control_accept(bytea,text,jsonb,uuid)")),
                 (worker,("refresh_versioned_replay_worker()",
                          "reserve_scheduled_replay(uuid,uuid)",
                          "advance_lease_replay(uuid,uuid,integer)",
@@ -1162,7 +1171,8 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                                ("polling_runtime",poll_runtime),("polling_publisher",poll_publisher),
                                ("polling_control",poll_control),("mtls_publisher",mtls_publisher),
                                ("mtls_inbound_publisher",mtls_inbound),
-                               ("replay_worker",worker),("replay_publisher",publisher)):
+                               ("replay_worker",worker),("replay_publisher",publisher),
+                               ("private_control_listener",private_listener),("private_control_writer",private_writer)):
                 cursor.execute(
                     """INSERT INTO hookstride_data.versioned_billing_role_commission
                        VALUES(%s,%s::regrole::oid,%s,%s,clock_timestamp()+interval '1 hour')""",
@@ -1690,8 +1700,100 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                         (workspace,),
                     )
                     self.assertEqual(cursor.fetchone(),(4,5))
+            self._exercise_private_proof(project,workspace,tls(private_listener),tls(private_writer))
         finally:
             with connection.cursor() as cursor:
                 for login in roles:
                     cursor.execute(f"DROP OWNED BY {login}")
                     cursor.execute(f"DROP ROLE {login}")
+
+
+    def _exercise_private_proof(self, project, workspace, listener_dsn, writer_dsn):
+        import json
+
+        from psycopg.types.json import Jsonb
+        from rest_framework.request import Request
+        from rest_framework.test import APIRequestFactory
+
+        from apps.controlplane.models import ControlToken
+        from apps.destinations.models import VersionedControlVerifier
+        from apps.events.versioned_control_command import DOMAIN, prepare_command, signer
+
+        token, raw_token = ControlToken.issue(
+            user=self.owner, name="Dashboard session",
+            expires_at=timezone.now()+timedelta(hours=1),
+            mfa_verified=True, login_method="email_code",
+        )
+        request = Request(APIRequestFactory().post(
+            "/private-fixture/", HTTP_AUTHORIZATION="Bearer "+raw_token,
+        ))
+        request.user = self.owner
+        request.auth = token
+        endpoint = Endpoint.objects.filter(project=project,is_active=True,transport="http").first()
+        payload = '{"x":"'+'a'*65529+'"}'
+        self.assertEqual(len(payload.encode()),65537)
+        request_id = uuid4()
+        with override_settings(SECRET_KEY="synthetic-control-signing-root-"+"x"*64):
+            key_id, private = signer()
+            VersionedControlVerifier.objects.update_or_create(
+                pk=1, defaults={"public_key":private.public_key().public_bytes_raw()},
+            )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT hookstride_data.publish_versioned_private_control_verifier(%s,%s)",
+                    (self.target,"b"*64),
+                )
+                self.assertEqual(cursor.fetchone(),(True,))
+            body, observed_key, signature = prepare_command(
+                request,project.pk,action="studio",request_id=request_id,destination_id=endpoint.pk,
+                event_type="fixture.private",payload_json=payload,
+            )
+            self.assertEqual(observed_key,key_id)
+            private.public_key().verify(base64.urlsafe_b64decode(signature+"=="),DOMAIN+body)
+        command = json.loads(body)
+        canonical = json.dumps(
+            [{"endpoint":str(endpoint.pk),"event_type":"fixture.private","payload":json.loads(payload)}],
+            separators=(",",":"),sort_keys=True,
+        )
+        raw = Jsonb({str(endpoint.pk):payload})
+        observe = "SELECT hookstride_data.versioned_private_control_observe(%s,%s,%s,NULL)"
+        accept = "SELECT * FROM hookstride_data.versioned_private_control_accept(%s,%s,%s,NULL)"
+        args = (Jsonb(command),hashlib.sha256(body).digest(),key_id)
+        with (
+            connect(listener_dsn,autocommit=True) as listener,
+            connect(writer_dsn,autocommit=True) as writer,
+        ):
+            self.assertEqual(bytes(listener.execute(
+                "SELECT public_key FROM hookstride_data.versioned_private_control_read_verifier()",
+            ).fetchone()[0]),private.public_key().public_bytes_raw())
+            with self.assertRaises(Error):
+                writer.execute(observe,args)
+            nonce = listener.execute(observe,args).fetchone()[0]
+            with self.assertRaises(Error):
+                listener.execute(accept,(nonce,canonical,raw))
+            with self.assertRaises(Error):
+                writer.execute(accept,(nonce,canonical,Jsonb({str(endpoint.pk):"{}"})))
+            accepted = writer.execute(accept,(nonce,canonical,raw)).fetchone()
+            self.assertFalse(accepted[1])
+            self.assertIsNone(accepted[3])
+            with self.assertRaises(Error):
+                writer.execute(accept,(nonce,canonical,raw))
+            duplicate_nonce = listener.execute(observe,args).fetchone()[0]
+            duplicate = writer.execute(accept,(duplicate_nonce,canonical,raw)).fetchone()
+            self.assertTrue(duplicate[1])
+            self.assertEqual(duplicate[0],accepted[0])
+            revoked_nonce = listener.execute(observe,args).fetchone()[0]
+            ControlToken.objects.filter(pk=token.pk).update(is_active=False)
+            with self.assertRaises(Error):
+                writer.execute(accept,(revoked_nonce,canonical,raw))
+            with self.assertRaises(Error):
+                listener.execute(observe,args)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*),sum(units) FROM hookstride_data.event_plan_meter_receipts "
+                "WHERE workspace_id=%s",
+                (workspace,),
+            )
+            self.assertEqual(cursor.fetchone(),(5,7))
+            cursor.execute("SELECT count(*) FROM hookstride_data.versioned_private_control_marker")
+            self.assertEqual(cursor.fetchone(),(0,))
