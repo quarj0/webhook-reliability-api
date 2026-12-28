@@ -221,11 +221,16 @@ class ControlProjectSerializer(serializers.ModelSerializer):
 
     @extend_schema_field(OpenApiTypes.OBJECT)
     def get_workspace_plan_features(self, obj):
+        from apps.billing.plan_policy import commercial_features
         from apps.billing.workspace_entitlements import workspace_plan_features
 
         by_workspace = self.context.setdefault("plan_features_by_workspace", {})
         if obj.account_id not in by_workspace:
-            by_workspace[obj.account_id] = workspace_plan_features(obj.account_id)
+            features = workspace_plan_features(obj.account_id)
+            if features:
+                # Commercial inclusion is distinct from resource-specific readiness.
+                features["included"] = commercial_features(features["plan"])
+            by_workspace[obj.account_id] = features
         return by_workspace[obj.account_id]
 
     def get_event_api_origin(self, obj: Project) -> str:

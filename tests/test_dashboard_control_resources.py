@@ -221,6 +221,10 @@ class DashboardResourceContractTests(TestCase):
                 extended = plan == "team"
                 billing = self.client.get(billing_url)
                 self.assertEqual(billing.status_code, 200)
+                self.assertEqual(billing.data["plan_limits"][plan], {
+                    "retention_days": {"free": 7, "flex": 30, "team": 90}[plan],
+                    "polling_groups": {"free": 1, "flex": 3, "team": 10}[plan],
+                })
                 actual = billing.data["workspace_plan_features"]
                 self.assertEqual(actual["plan"], plan)
                 self.assertEqual(actual["included"], {
