@@ -98,6 +98,10 @@ class SupportAPITests(TestCase):
             ("not paused or anything", "currently active"),
             ("I didn't find anything check for me to see what is happening",
              "X-Webhook-Signature"),
+            ("can you now help me?", "1 attempt."),
+            ("gimme the event id", f"Event ID: {event.pk}"),
+            ("what’s its ID again?", f"Event ID: {event.pk}"),
+            ("why did it fail?", "HTTP 401"),
         ):
             response = self.client.post(
                 url, {**data, "message": question}, content_type="application/json", **self.auth()
@@ -110,6 +114,22 @@ class SupportAPITests(TestCase):
                 url, {"history": "1", "project_id": str(self.project.pk)}, **self.auth()
             ).data["conversations"][0]["conversation"]
             Event.objects.create(endpoint=endpoint, status="delivered", payload={})
+
+    def test_event_id_selection_rechecks_the_original_list(self):
+        from apps.support.dashboard_context import CHOOSE_EVENT, dashboard_reply
+
+        endpoint = Endpoint.objects.create(project=self.project, name="Receiver")
+        events = [Event.objects.create(endpoint=endpoint, status="failed", payload={})
+                  for _ in range(3)]
+
+        def ask(question, previous=""):
+            return dashboard_reply(question, [], self.project, None, "", previous)
+
+        previous = ask("my last 3 events failed")
+        self.assertEqual(ask("event id?", previous), CHOOSE_EVENT)
+        Event.objects.create(endpoint=endpoint, status="delivered", payload={})
+        self.assertEqual(ask("the second one", previous), f"Event ID: {events[1].pk}")
+        self.assertIn("no longer find", ask("id?", f"Event ID: {self.project.pk}"))
 
     def test_dashboard_recent_delivery_followups(self):
         endpoint = Endpoint.objects.create(project=self.project, name="Receiver")

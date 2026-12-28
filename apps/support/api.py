@@ -751,15 +751,20 @@ class SupportChatView(APIView):
             and not followup and not direct else None
         )
         if guidance and not blocked and not summary_mode and not scoped_event_request:
-            from .dashboard_context import dashboard_reply
+            from .dashboard_context import CHOOSE_EVENT, dashboard_reply
 
-            if earlier_answer.startswith("I couldn't finish a tailored answer."):
+            def needs_context(answer):
+                return answer in (CHOOSE_EVENT, UNVERIFIED_REPLY) or answer.startswith(
+                    "I couldn't finish a tailored answer."
+                )
+
+            if needs_context(earlier_answer):
                 # Recover the last substantive answer across consecutive failed turns.
                 answers = conv.messages.filter(role=SupportMessage.Role.ASSISTANT)
                 earlier_answer = next((
                     value for value in answers.order_by("-created_at")
                     .values_list("content", flat=True)[1:4]
-                    if not value.startswith("I couldn't finish a tailored answer.")
+                    if not needs_context(value)
                 ), "")
             reply = dashboard_reply(
                 "open support" if explicit_human else question, prior_user_questions,

@@ -37,18 +37,32 @@ def recent(project, limit):
                 .values_list("pk", "status", "code")[:limit])
 
 
+CHOOSE_EVENT = "Which event from that list? Tell me its position, such as first or second."
+
+
+def asks_for_event_id(text):
+    return re.fullmatch(
+        r"(?:(?:hey|please|pls|just|can you|could you|would you|give me|gimme|show me|"
+        r"send me|share|tell me|copy|paste|what(?: is|['’]s|s)?|which|remind me of|"
+        r"the|its|that|this|my|same|of|for|one|was|is|event['’]?s?|delivery|webhook)"
+        r"[\s,]+)*(?:event[_-]?)?(?:id|uuid|identifier)"
+        r"(?: (?:please|pls|again|only|of (?:that|the) event|for (?:that|it|this)))?[?.! ]*",
+        text,
+    )
+
+
 def follow_event(text, previous):
     # Only continue an event previously reported by this scoped conversation.
     match = re.match(
         r"(?:Latest events in Delivery Inspector, newest first\.\n- |"
-        r"I rechecked event )([0-9a-f-]{36}) · ", previous
+        r"I rechecked event |Event ID: )([0-9a-f-]{36})(?: · |$)", previous
     )
     if not match or re.search(
         r"\b(?:latest|last|new|another|billing|pricing|quota|workspace|invite|"
         r"account|sources?|portal|projects?|create|delete|show all|replay all)\b", text
     ):
         return None
-    if not re.search(
+    if not asks_for_event_id(text) and not re.search(
         r"\b(?:it|that|this|why|how|what|where|still|again|check|look|tried|"
         r"didn.t|doesn.t|nothing|anything|paused|active|help|fix|same|working|"
         r"auth\w*|signature|token|receiver|logs?|yes|no|[45]\d\d)\b", text
@@ -74,7 +88,11 @@ def recheck(project, identifier, text):
         code = attempt.status_code if attempt else None
     if not event:
         return "I can no longer find that event in this project's Delivery Inspector."
-    result = f"I rechecked event {identifier} · {event['status']} · {event['attempts']} attempts."
+    if asks_for_event_id(text):
+        return f"Event ID: {identifier}"
+    count = event["attempts"]
+    unit = "attempt" if count == 1 else "attempts"
+    result = f"I rechecked event {identifier} · {event['status']} · {count} {unit}."
     if code:
         result += f" The latest response was HTTP {code}."
     endpoint = Endpoint.objects.filter(project=project, pk=endpoint_id).first()
@@ -134,6 +152,23 @@ def dashboard_reply(question, prior, project, user, section, previous=""):
                 f"{routes} routes from them and {destinations} active destinations. "
                 + (f"You came here from {section}. " if section else "")
                 + "Which part should we check together?")
+    if previous.startswith("Latest events in Delivery Inspector, newest first."):
+        ids = re.findall(r"^- ([0-9a-f-]{36}) · ", previous, re.M)
+        position = re.fullmatch(
+            r"(?:the |number )?(first|second|third|fourth|fifth|last|#?\d{1,2})"
+            r"(?: event| one)?(?: id)?[.?! ]*", text,
+        )
+        if position and ids:
+            label = position[1].lstrip("#")
+            places = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
+                      "last": len(ids)}
+            index = int(label) if label.isdigit() else places[label]
+            if not 1 <= index <= len(ids):
+                return CHOOSE_EVENT
+            previous = "Event ID: " + ids[index - 1]
+            text = "event id"
+        elif asks_for_event_id(text) and len(ids) > 1:
+            return CHOOSE_EVENT
     identifier = (None if "I couldn't verify HTTP" in previous or
                   re.search(r"\b[45]\d\d\b", text) else follow_event(text, previous))
     if identifier:
