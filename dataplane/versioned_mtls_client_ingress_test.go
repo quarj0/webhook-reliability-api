@@ -90,6 +90,9 @@ func TestActualVersionedInboundMTLS(t *testing.T) {
 	if err!=nil { t.Fatal("fixture TLS server configuration unavailable") }
 	trust:=x509.NewCertPool()
 	trust.AddCert(serverCA)
+	edgePublic,edgeSigner,edgeErr:=ed25519.GenerateKey(rand.Reader)
+	if edgeErr!=nil {t.Fatal("fixture edge identity unavailable")}
+	instance:=hex.EncodeToString(edgePublic)
 	var revoke atomic.Bool
 	handler:=inboundMTLSGate(inboundFixtureHost,func(check context.Context,cert,key [32]byte)(boundMTLSIdentity,error){
 		identity,err:=listener.lookup(check,cert,key)
@@ -100,7 +103,7 @@ func TestActualVersionedInboundMTLS(t *testing.T) {
 			}
 		}
 		return identity,err
-	},mtlsEdgeWitness(strings.Repeat("e",64),(api{publicV2API:true,writes:intake,admission:versionedMTLSAdmission(intake)}).routes()))
+	},mtlsEdgeWitness(instance,(api{publicV2API:true,writes:intake,admission:versionedMTLSAdmission(intake)}).routes()))
 	server:=httptest.NewUnstartedServer(handler)
 	server.TLS=serverTLS
 	server.StartTLS()
@@ -132,7 +135,7 @@ func TestActualVersionedInboundMTLS(t *testing.T) {
 		if err!=nil || resp.StatusCode!=want {
 			t.Fatalf("fixture HTTPS status %d, expected %d",resp.StatusCode,want)
 		}
-		if (want==201 || want==200) && resp.Header.Get("X-Hookstride-MTLS-Edge-Instance")!=strings.Repeat("e",64) {
+		if (want==201 || want==200) && resp.Header.Get("X-Hookstride-MTLS-Edge-Instance")!=instance {
 			t.Fatal("missing actual verified listener witness")
 		}
 		return raw
@@ -142,7 +145,6 @@ func TestActualVersionedInboundMTLS(t *testing.T) {
 	command.IssuedAt=time.Now().Unix();command.ExpiresAt=command.IssuedAt+15
 	command.RequestID="10000000-0000-4000-8000-000000000001"
 	verify,commandSigner,_:=ed25519.GenerateKey(rand.Reader)
-	edgePublic,edgeSigner,_:=ed25519.GenerateKey(rand.Reader)
 	observe:=versionedMTLSReadinessHandler(hex.EncodeToString(edgePublic),verify,edgeSigner,versionedMTLSReadinessStore{reader,writer}.resolve)
 	checkReadiness:=func(cmd mtlsReadinessCommandV2,want bool){
 	 body,_:=json.Marshal(cmd)
@@ -163,6 +165,40 @@ func TestActualVersionedInboundMTLS(t *testing.T) {
 	if err:=owner.QueryRow(ctx,"SELECT count(*) FROM hookstride_data.versioned_mtls_listener_receipt").Scan(&nonceCount);err!=nil || nonceCount!=0 {t.Fatal("non-event readiness created listener proof")}
 	first:=send(valid,"/api/v2/events/",token,"stable-client",single,http.StatusCreated)
 	again:=send(valid,"/api/v2/events/",token,"stable-client",single,http.StatusOK)
+    runtime:=versionedMTLSRuntimeReadinessHandler(instance,verify,edgeSigner,versionedMTLSReadinessStore{reader,writer}.runtime)
+    runtimeCommand:=versionedMTLSRuntimeCommand{
+        Contract:versionedMTLSRuntimeContract,Instance:instance,Target:command.Target,
+        Manifest:command.Manifest,RequestID:"10000000-0000-4000-8000-000000000002",
+        IssuedAt:time.Now().Unix(),ExpiresAt:time.Now().Unix()+15,
+    }
+    runtimeCommand.ExpiresAt=runtimeCommand.IssuedAt+15
+    verifyRuntime:=func(cmd versionedMTLSRuntimeCommand,want int) {
+        body,_:=json.Marshal(cmd)
+        privateRequest:=httptest.NewRequest(http.MethodPost,"http://"+mtlsReadinessHost+versionedMTLSRuntimePath,bytes.NewReader(body))
+        privateRequest.Header.Set("Content-Type","application/json")
+        signed:=ed25519.Sign(commandSigner,append([]byte(versionedMTLSRuntimeDomain),body...))
+        privateRequest.Header.Set("X-Hookstride-MTLS-Readiness-Signature",base64.RawURLEncoding.EncodeToString(signed))
+        reply:=httptest.NewRecorder();runtime.ServeHTTP(reply,privateRequest)
+        if reply.Code!=want {t.Fatalf("runtime readiness status %d, expected %d",reply.Code,want)}
+        if want!=http.StatusOK {return}
+        proof,_:=base64.RawURLEncoding.DecodeString(reply.Header().Get("X-Hookstride-MTLS-Readiness-Receipt-Signature"))
+        digest:=sha256.Sum256(body)
+        var receipt versionedMTLSRuntimeReceipt
+        if json.Unmarshal(reply.Body.Bytes(),&receipt)!=nil || receipt.Instance!=instance ||
+            receipt.Target!=cmd.Target || receipt.Manifest!=cmd.Manifest || receipt.RequestID!=cmd.RequestID ||
+            !ed25519.Verify(edgePublic,append(append([]byte(versionedMTLSRuntimeReceiptDomain),digest[:]...),reply.Body.Bytes()...),proof) {
+            t.Fatal("runtime signed readiness differs")
+        }
+        // Exact same public TLS-authenticated process instance above; only
+        // synthetic scope metadata and public signature leave this fixture.
+        summary,_:=json.Marshal(map[string]string{"command":base64.StdEncoding.EncodeToString(body),
+            "receipt":base64.StdEncoding.EncodeToString(reply.Body.Bytes()),"proof":base64.StdEncoding.EncodeToString(proof)})
+        t.Log("MTLS_RUNTIME_RECEIPT_JSON:"+string(summary))
+    }
+    verifyRuntime(runtimeCommand,http.StatusOK)
+    stale:=runtimeCommand;stale.Instance=strings.Repeat("0",64);verifyRuntime(stale,http.StatusUnauthorized)
+    foreign:=runtimeCommand;foreign.Target="10000000-0000-4000-8000-000000000003";verifyRuntime(foreign,http.StatusServiceUnavailable)
+
 	var a,b struct{ID string `json:"id"`}
 	if json.Unmarshal(first,&a)!=nil || json.Unmarshal(again,&b)!=nil || !uuidPattern.MatchString(a.ID) || a.ID!=b.ID{
 		t.Fatal("actual mTLS idempotency receipt differs")

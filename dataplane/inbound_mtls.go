@@ -317,6 +317,7 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	var lookup boundMTLSLookup
 	var readinessResolver mtlsReadinessResolver
 	var readinessResolverV2 mtlsReadinessResolverV2
+	var runtimeResolver versionedMTLSRuntimeResolver
 	if versioned {
 		vwriter, vreader, err := openVersionedMTLSListenerPools(startup, dsn, authDSN, writer, reader)
 		if err != nil {
@@ -332,6 +333,7 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 		admission = versionedMTLSAdmission(intake)
 		lookup = versionedMTLSListenerStore{db: vreader}.lookup
 		readinessResolverV2 = versionedMTLSReadinessStore{reader:vreader,writer:vwriter}.resolve
+		runtimeResolver = versionedMTLSReadinessStore{reader:vreader,writer:vwriter}.runtime
 		// Versioned readiness has its own signed current authority, never a fabricated legacy allocation.
 	} else {
 		const lookupSignature = "hookstride_data.lookup_inbound_mtls_binding(bytea,bytea,boolean,bytea,uuid,uuid,text,uuid)"
@@ -403,6 +405,12 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 					handler := mtlsReadinessHandler(instance, ed25519.PublicKey(key), instanceSigner, readinessResolver)
 					if readinessResolverV2 != nil {
 						handler = versionedMTLSReadinessHandler(instance, ed25519.PublicKey(key), instanceSigner, readinessResolverV2)
+						if runtimeResolver != nil {
+							mux:=http.NewServeMux()
+							mux.Handle(versionedMTLSRuntimePath,versionedMTLSRuntimeReadinessHandler(instance,ed25519.PublicKey(key),instanceSigner,runtimeResolver))
+							mux.Handle("/",handler)
+							handler=mux
+						}
 					}
 					readiness = &http.Server{
 						Handler:           handler,
