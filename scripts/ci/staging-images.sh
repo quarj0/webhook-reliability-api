@@ -26,7 +26,7 @@ docker build "${labels[@]}" -f deploy/egress/Dockerfile.go-staging -t "$(ref go-
 for role in django-egress go-egress; do
   docker run --rm --network none --entrypoint squid "$(ref "$role")" -k parse
 done
-docker run --rm --network none --entrypoint sh "$(ref go-sync)" -c 'python -c "import django" && sh -n deploy/go-staging/refresh-project.sh'
+docker run --rm --network none --entrypoint sh "$(ref go-sync)" -c 'python -c "import django" && sh -n deploy/go-staging/refresh-project.sh && timeout --kill-after=2s 1s true && test -r /proc/uptime'
 go_exit=0
 go_output="$(docker run --rm --network none "$(ref go)" serve 2>&1)" || go_exit=$?
 [[ "$go_exit" == 1 && "$go_output" == *"HOOKSTRIDE_DATA_PLANE_DATABASE_URL is required"* ]]

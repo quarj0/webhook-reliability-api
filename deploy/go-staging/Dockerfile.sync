@@ -30,4 +30,7 @@ COPY deploy/go-staging/install-polling.py deploy/go-staging/render-polling-*.sh 
 COPY dataplane/polling_*.sql dataplane/delivery_retention_authority.sql /opt/polling/dataplane/
 
 USER 10001:10001
+# The recurring entrypoint requires a monotonic kernel clock and a timeout
+# supporting process-group termination; fail the image build if absent.
+RUN timeout --kill-after=2s 1s true && test -r /proc/uptime
 CMD ["sh", "deploy/go-staging/refresh-project.sh"]
