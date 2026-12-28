@@ -71,6 +71,12 @@ func TestVersionedNewProjectCommissionHTTPS(t *testing.T) {
 		if os.Getenv("HOOKSTRIDE_NEW_PROJECT_MODE") == "funded-polling" {
 			key = "fixture-new-project-polling"
 		}
+		if os.Getenv("HOOKSTRIDE_NEW_PROJECT_MODE") == "funded-residual" {
+			key = "fixture-new-project-residual"
+		}
+		if os.Getenv("HOOKSTRIDE_NEW_PROJECT_MODE") == "blocked-after-refund" {
+			key = "fixture-new-project-refunded"
+		}
 		req.Header.Set("Idempotency-Key", key)
 		response, err := client.Do(req)
 		if err != nil {
@@ -84,7 +90,8 @@ func TestVersionedNewProjectCommissionHTTPS(t *testing.T) {
 		return response.StatusCode, data
 	}
 	status, first := send()
-	if os.Getenv("HOOKSTRIDE_NEW_PROJECT_MODE") == "blocked" {
+	if os.Getenv("HOOKSTRIDE_NEW_PROJECT_MODE") == "blocked" ||
+		os.Getenv("HOOKSTRIDE_NEW_PROJECT_MODE") == "blocked-after-refund" {
 		if status != 503 {
 			t.Fatalf("unpublished project expected 503 got %d", status)
 		}

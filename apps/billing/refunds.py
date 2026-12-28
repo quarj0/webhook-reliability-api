@@ -56,8 +56,20 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         reconcile_event_plan_refund,
         revoke_event_plan_purchase,
     )
+    from apps.billing.payment_sandbox_evidence import payment_domain_matches
     from apps.billing.purchase_terms import EVENT_PLAN_INTENT_PREFIX, record_plan
     from apps.billing.views import _paystack, _plan_catalog
+
+    def versioned_anchor_matches(record, verified=None):
+        if record.plan_code == "custom":
+            anchor = custom_charge_anchor(record)
+        elif reference.startswith(EVENT_PLAN_INTENT_PREFIX):
+            anchor = event_plan_anchor(record)
+        else:
+            return True
+        return anchor is not None and (
+            verified is None or payment_domain_matches(anchor.policy, verified)
+        )
 
     charge = BillingRecord.objects.filter(
         provider=BillingRecord.Provider.DIRECT, external_id=reference
@@ -69,9 +81,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         # A provider/account change requires explicit reconciliation, rather
         # than attributing a new-catalog refund to a different integration.
         return "mismatch"
-    if charge.plan_code == "custom" and custom_charge_anchor(charge) is None:
-        return "mismatch"
-    if reference.startswith(EVENT_PLAN_INTENT_PREFIX) and event_plan_anchor(charge) is None:
+    if not versioned_anchor_matches(charge):
         return "mismatch"
     identity = checkout_integration_identity()
     if not payment_intent_integration_matches(reference, charge.pk, identity):
@@ -90,6 +100,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         and verified_charge.get("amount") == charge.amount_minor
         and type(verified_charge.get("id")) is int
     ):
+        return "mismatch"
+    if not versioned_anchor_matches(charge, verified_charge):
         return "mismatch"
     transaction_id = verified_charge["id"]
     provider_refunds = _paystack(f"/refund?transaction={transaction_id}")
@@ -124,9 +136,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 return "mismatch"
             if is_commercial_reference(reference) and commercial_charge_anchor(record) is None:
                 return "mismatch"
-            if record.plan_code == "custom" and custom_charge_anchor(record) is None:
-                return "mismatch"
-            if reference.startswith(EVENT_PLAN_INTENT_PREFIX) and event_plan_anchor(record) is None:
+            if not versioned_anchor_matches(record, verified_charge):
                 return "mismatch"
             workspace_id = record.subscription.project.account_id
             lock_workspace(workspace_id)
@@ -196,9 +206,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             return "mismatch"
         if is_commercial_reference(reference) and commercial_charge_anchor(record) is None:
             return "mismatch"
-        if record.plan_code == "custom" and custom_charge_anchor(record) is None:
-            return "mismatch"
-        if reference.startswith(EVENT_PLAN_INTENT_PREFIX) and event_plan_anchor(record) is None:
+        if not versioned_anchor_matches(record, verified_charge):
             return "mismatch"
         workspace_id = record.subscription.project.account_id
         lock_workspace(workspace_id)

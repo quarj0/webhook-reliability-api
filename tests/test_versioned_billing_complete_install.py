@@ -510,3 +510,183 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 )
                 if plan=="custom":
                     self.assertEqual(balance.data["delivery_capacity_per_second"],100)
+                self._exercise_paid_refund_lifecycle(
+                    qa,workspace,project,plan,purchase,charge,payment,env,client,prefix,prepare,
+                )
+
+    def _exercise_paid_refund_lifecycle(
+        self,qa,workspace,project,plan,purchase,charge,payment,env,client,prefix,prepare,
+    ):
+        from decimal import Decimal
+        from unittest.mock import patch
+        from uuid import uuid4
+
+        from django.utils import timezone
+
+        from apps.billing.event_plan_runtime import activate_paid_event_plan
+        from apps.billing.models import EventPlanCheckoutQuote, EventPlanPurchase
+        from apps.billing.refunds import reconcile_paystack_refund
+        from apps.billing.usd_pricing import RateObservation
+        from apps.billing.views import _reconcile_verified_payment
+        from apps.controlplane.models import BillingRecord, BillingRefund
+        from tests.test_billing_payment_intents import initialize
+
+        residual=None
+        if plan in {"flex","team"}:
+            # Reuse the separately approved exact Flex policy. Both an
+            # existing Flex workspace and Team can buy another prepaid lot.
+            preview=client.post(
+                prefix+"pricing-preview/",{"plan":"flex","event_units":25000},
+                format="json",secure=True,
+            )
+            self.assertEqual(preview.status_code,200,preview.data)
+            with (
+                patch("apps.billing.event_plan_api.observed_rate",
+                      return_value=RateObservation(Decimal("10"),timezone.now())),
+                patch("apps.billing.event_plan_api._paystack",side_effect=initialize) as provider,
+            ):
+                q=client.post(
+                    prefix+"event-plans/quote/",{"preview_quote":preview.data["quote"]},
+                    format="json",secure=True,
+                )
+                self.assertEqual(q.status_code,201,q.data)
+                self.assertEqual(q.data["amount_minor"],5000)
+                consent={
+                    "quote_id":q.data["quote_id"],"terms_digest":q.data["terms_digest"],
+                    "terms_version":q.data["terms_version"],"expected_amount_minor":5000,
+                    "currency":"GHS","accepted":True,
+                }
+                additional=client.post(
+                    prefix+"event-plans/payment-intent/",consent,format="json",secure=True,
+                    HTTP_IDEMPOTENCY_KEY=str(uuid4()),
+                )
+                self.assertEqual(additional.status_code,201,additional.data)
+                provider.assert_called_once()
+            residual_charge=BillingRecord.objects.get(external_id=additional.data["reference"])
+            quote=EventPlanCheckoutQuote.objects.get(intent__charge=residual_charge)
+            with patch("apps.billing.views._paystack",return_value={
+                "reference":residual_charge.external_id,"amount":5000,"currency":"GHS",
+                "status":"success","domain":"test","paid_at":quote.intent.created_at.isoformat(),
+            }):
+                self.assertEqual(
+                    _reconcile_verified_payment(residual_charge.external_id),"succeeded",
+                )
+            residual=EventPlanPurchase.objects.get(record=residual_charge)
+            residual=activate_paid_event_plan(
+                workspace_id=workspace,purchase_id=residual.pk,target_id=qa.target,
+                prepare_delivery=prepare,
+            )
+            self.assertIsNone(residual.period_ends_at)
+            # No reset, repricing or additive project allowance.
+            before=client.get(prefix+"versioned-balance/",secure=True)
+            self.assertEqual(before.data["plan"],plan)
+            self.assertEqual(before.data["project_limit"],3 if plan=="flex" else 10)
+            self.assertEqual(
+                sorted(row["remaining"] for row in before.data["balances"]),
+                sorted([purchase.credit_units-1,25000]),
+            )
+
+        provider_id={"flex":812001,"team":812002,"custom":812003}[plan]
+        refund_ref=f"synthetic-full-qa-refund-{plan}"
+        refund_status="pending"
+
+        def provider_refund(path):
+            if path.startswith("/transaction/verify/"):
+                return {**payment,"id":provider_id}
+            self.assertEqual(path,f"/refund?transaction={provider_id}")
+            return [{
+                "id":provider_id+1000,"transaction":provider_id,"reference":refund_ref,
+                "amount":charge.amount_minor,"currency":"GHS","status":refund_status,
+            }]
+
+        def refund():
+            return reconcile_paystack_refund(
+                reference=charge.external_id,refund_reference=refund_ref,
+                amount_minor=charge.amount_minor,currency="GHS",
+            )
+
+        with patch("apps.billing.views._paystack",return_value={
+            **payment,"id":provider_id,"domain":"live",
+        }) as wrong_mode:
+            self.assertEqual(refund(),"mismatch")
+            wrong_mode.assert_called_once()
+        self.assertFalse(BillingRefund.objects.filter(billing_record=charge).exists())
+        with patch("apps.billing.views._paystack",side_effect=provider_refund):
+            self.assertEqual(refund(),"pending")
+            purchase.refresh_from_db()
+            self.assertIsNone(purchase.revoked_at)
+            refund_status="processed"
+            self.assertEqual(refund(),"processed")
+            self.assertEqual(refund(),"already")
+        charge.refresh_from_db()
+        purchase.refresh_from_db()
+        self.assertEqual(charge.status,BillingRecord.Status.REFUNDED)
+        self.assertIsNotNone(purchase.revoked_at)
+        self.assertEqual(BillingRefund.objects.filter(billing_record=charge).count(),1)
+        with transaction.atomic(durable=True),connection.cursor() as cursor:
+            if plan=="custom":
+                for _ in range(2):
+                    cursor.execute(
+                        "SELECT hookstride_data.custom_reconcile_stopped_period(%s,%s)",
+                        (purchase.pk,workspace),
+                    )
+                    self.assertEqual(cursor.fetchone(),(1,))
+                cursor.execute(
+                    "SELECT consumed,sealed_at IS NOT NULL FROM "
+                    "hookstride_data.custom_period_grants "
+                    "WHERE period_id=%s",(purchase.pk,),
+                )
+            else:
+                cursor.execute(
+                    "SELECT lot_id FROM hookstride_data.event_plan_meter_lots WHERE purchase_id=%s",
+                    (purchase.pk,),
+                )
+                lot=cursor.fetchone()[0]
+                for _ in range(2):
+                    cursor.execute(
+                        "SELECT hookstride_data.reconcile_event_plan_lot(%s,%s,%s)",
+                        (workspace,qa.target,lot),
+                    )
+                    self.assertEqual(cursor.fetchone(),("revoked",))
+                cursor.execute(
+                    "SELECT consumed,sealed_at IS NOT NULL FROM "
+                    "hookstride_data.event_plan_meter_lots "
+                    "WHERE lot_id=%s",(lot,),
+                )
+            self.assertEqual(cursor.fetchone(),(1,True))
+            # Previously accepted events remain stored/funded; the refund
+            # does not erase or reprice them.
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.events WHERE project_id=%s",(project.pk,),
+            )
+            self.assertEqual(cursor.fetchone(),(2,))
+        if residual is not None:
+            after=client.get(prefix+"versioned-balance/",secure=True)
+            self.assertEqual(after.data["plan"],"flex")
+            self.assertEqual(after.data["project_limit"],3)
+            self.assertTrue(after.data["runtime_available"])
+            self.assertEqual(len(after.data["balances"]),1)
+            self.assertEqual(after.data["balances"][0]["remaining"],25000)
+            self.assertTrue(after.data["balances"][0]["rollover"])
+            qa.go_test("TestVersionedNewProjectCommissionHTTPS",{
+                **env,"HOOKSTRIDE_NEW_PROJECT_MODE":"funded-residual",
+            })
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT allocated,consumed,sealed_at FROM "
+                    "hookstride_data.event_plan_meter_lots "
+                    "WHERE purchase_id=%s",(residual.pk,),
+                )
+                self.assertEqual(cursor.fetchone(),(25000,1,None))
+        else:
+            qa.go_test("TestVersionedNewProjectCommissionHTTPS",{
+                **env,"HOOKSTRIDE_NEW_PROJECT_MODE":"blocked-after-refund",
+            })
+            after=client.get(prefix+"versioned-balance/",secure=True)
+            self.assertFalse(after.data["runtime_available"])
+            self.assertIsNone(after.data["plan"])
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT count(*) FROM hookstride_data.events WHERE project_id=%s",(project.pk,),
+                )
+                self.assertEqual(cursor.fetchone(),(2,))
