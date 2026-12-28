@@ -1,7 +1,7 @@
 """Dormant same-database Custom source/target activation proof.
 
-No live call path, payment or readiness is enabled; full runtime authority is
-not yet implemented. Only disposable synthetic fixtures stub readiness.
+Actual runtime and independently verified payment policy are required.
+No provider request occurs inside the source activation transaction.
 """
 import hashlib
 import json
@@ -28,15 +28,70 @@ from .workspace_entitlements import lock_workspace
 
 
 def checkout_runtime_ready(project, policy, selection):
-    return False
+    from .payment_sandbox_evidence import sandbox_policy_valid
+    from .runtime_preflight import runtime_preflight
+
+    if (
+        not sandbox_policy_valid(policy)
+        or not isinstance(selection,dict) or selection.get("plan")!="custom"
+    ):
+        return False
+    return runtime_preflight(
+        project.account_id,policy.runtime_manifest_digest,selection.get("workspace_projects"),
+        project_id=project.pk,plan="custom",transfer_legacy=True,
+    )
 
 
 def activation_runtime_ready(period, allocation):
-    return False
+    from .payment_sandbox_evidence import sandbox_policy_valid
+    from .runtime_preflight import runtime_preflight
+
+    policy=period.quote.policy
+    if (
+        not sandbox_policy_valid(policy,require_current_gateway=False)
+        or period.starts_at is not None
+        or allocation.runtime_manifest_digest!=policy.runtime_manifest_digest
+        or allocation.workspace_id!=period.workspace_id or allocation.period_id!=period.pk
+    ):
+        return False
+    return runtime_preflight(
+        period.workspace_id,policy.runtime_manifest_digest,period.project_limit,
+        target_id=allocation.target_id,project_id=period.quote.project_id,plan="custom",
+        transfer_legacy=True,
+    )
 
 
 def paid_period_runtime_ready(period):
-    return False
+    from .runtime_preflight import runtime_preflight
+
+    if not paid_period_activation_confirmed(period) or period.ends_at<=timezone.now():
+        return False
+    allocation=CustomGoPeriodAllocation.objects.filter(
+        period_id=period.pk,workspace_id=period.workspace_id,
+        activation_confirmed_at=period.starts_at,reconciled_at__isnull=True,
+        seal_requested_at__isnull=True,cancelled_at__isnull=True,
+    ).first()
+    if allocation is None:
+        return False
+    try:
+        with transaction.atomic(),connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT EXISTS(SELECT FROM hookstride_data.custom_period_grants g
+                   WHERE g.period_id=%s AND g.workspace_id=%s AND g.target_id=%s
+                     AND g.runtime_manifest_digest=%s AND g.sealed_at IS NULL
+                     AND g.published_at=g.starts_at AND g.authority_until>clock_timestamp()
+                     AND hookstride_data.custom_scope_paid_source(
+                       g.period_id,g.workspace_id,g.target_id,g.runtime_manifest_digest))""",
+                (period.pk,period.workspace_id,allocation.target_id,allocation.runtime_manifest_digest),
+            )
+            if cursor.fetchone()!=(True,):
+                return False
+            return runtime_preflight(
+                period.workspace_id,allocation.runtime_manifest_digest,period.project_limit,
+                target_id=allocation.target_id,plan="custom",current_only=True,
+            )
+    except DatabaseError:
+        return False
 
 
 def paid_period_activation_confirmed(period):
@@ -83,7 +138,7 @@ def custom_workspace_active_terms(workspace_id):
 
     Missing target proof remains unavailable. A short publisher lease outage
     does not change the purchased plan. Runtime availability remains false
-    until the complete role/route/hold/replay/poll contract is commissioned.
+    unless the complete role/route/hold/replay/poll contract is commissioned.
     """
     period = active_custom_period(workspace_id)
     if period is None:

@@ -1243,6 +1243,53 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             args={"workspace_id":workspace,"purchase_id":purchase.pk,"target_id":self.target}
             gate="apps.billing.event_plan_runtime.activation_runtime_ready"
 
+            from types import SimpleNamespace
+
+            from apps.billing.event_plan_runtime import activation_runtime_ready
+            from apps.billing.runtime_preflight import runtime_preflight
+
+            # The actual full matrix is not commissioned in this focused
+            # fixture. A checkout or activation must remain unavailable.
+            self.assertFalse(activation_runtime_ready(purchase,self.target))
+            # Independently prove the pure physical/source/legacy preflight
+            # against actual PG. Only the unrelated global matrix is stubbed.
+            with patch(
+                "apps.billing.runtime_preflight.operational_evidence",
+                return_value=SimpleNamespace(role_and_source_ready=True),
+            ):
+                self.assertTrue(runtime_preflight(
+                    workspace,"b"*64,10,target_id=self.target,project_id=project.pk,
+                    plan="team",transfer_legacy=True,
+                ))
+                self.assertFalse(runtime_preflight(
+                    workspace,"b"*64,10,target_id=uuid4(),project_id=project.pk,
+                    plan="team",transfer_legacy=True,
+                ))
+                self.assertFalse(runtime_preflight(
+                    workspace,"c"*64,10,target_id=self.target,project_id=project.pk,
+                    plan="team",transfer_legacy=True,
+                ))
+                self.assertFalse(runtime_preflight(
+                    workspace,"b"*64,10,target_id=self.target,project_id=uuid4(),
+                    plan="team",transfer_legacy=True,
+                ))
+                with transaction.atomic(),connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE hookstride_data.projects SET "
+                        "config_expires_at=clock_timestamp()-interval '1 second' WHERE id=%s",
+                        (project.pk,),
+                    )
+                    self.assertFalse(runtime_preflight(
+                        workspace,"b"*64,10,target_id=self.target,project_id=project.pk,
+                        plan="team",transfer_legacy=True,
+                    ))
+                    transaction.set_rollback(True)
+            old.refresh_from_db()
+            purchase.refresh_from_db()
+            self.assertIsNone(old.consumed)
+            self.assertIsNone(purchase.activated_at)
+
+
             def original_free_intact():
                 purchase.refresh_from_db()
                 old.refresh_from_db()
@@ -1710,6 +1757,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             self._exercise_private_replay(project,workspace,tls(base_login),
                                           tls(private_listener),tls(private_writer))
             self._exercise_private_wire(tls(base_login),tls(private_listener),tls(private_writer))
+            self._exercise_verified_sandbox_evidence(project,workspace)
         finally:
             with connection.cursor() as cursor:
                 for login in roles:
@@ -2046,3 +2094,72 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 "WHERE workspace_id=%s",(workspace,),
             )
             self.assertEqual(cursor.fetchone(),(9,8+rows[0][1]*2+rows[1][1]))
+
+    def _exercise_verified_sandbox_evidence(self, project, workspace):
+        from apps.billing.models import EventPlanCheckoutPolicy, VersionedPaymentSandboxEvidence
+        from apps.billing.payment_sandbox_evidence import (
+            payment_domain_matches,
+            sandbox_policy_valid,
+            verify_existing_sandbox_payment,
+        )
+        from apps.billing.pricing_preview_api import pricing_catalog_revision
+        from apps.billing.renewal import checkout_integration_identity
+        from apps.billing.usd_fx import FX_NAME
+
+        reference="synthetic-sandbox-verified-20261228"
+        payment={
+            "reference":reference,"id":901234,"domain":"test","status":"success",
+            "amount":5000,"currency":"GHS",
+            "paid_at":(timezone.now()-timedelta(minutes=1)).isoformat(),
+            "customer":{"email":"synthetic-private@example.invalid"},
+        }
+        with (
+            override_settings(PAYSTACK_SECRET_KEY="sk_test_synthetic_fixture_123456789",
+                              SECRET_KEY="synthetic-runtime-sandbox-key-"+"x"*64),
+            patch(
+                "apps.billing.payment_sandbox_evidence._fetch_test_payment",return_value=payment,
+            ) as fetch,
+        ):
+            evidence=verify_existing_sandbox_payment(reference,5000,"b"*64)
+            fetch.assert_called_once_with(reference)
+            evidence.refresh_from_db()
+            self.assertNotEqual(evidence.reference_digest,reference)
+            self.assertEqual(
+                (evidence.amount_minor,evidence.currency,evidence.provider_domain),(5000,"GHS","test"),
+            )
+            self.assertFalse(hasattr(evidence,"customer"))
+            self.assertEqual(VersionedPaymentSandboxEvidence.objects.count(),1)
+            with self.assertRaises(ValueError):
+                verify_existing_sandbox_payment(reference,5000,"b"*64)
+            fetch.return_value={**payment,"domain":"live"}
+            with self.assertRaises(ValueError):
+                verify_existing_sandbox_payment(reference,5000,"b"*64)
+            fetch.return_value={**payment,"amount":5001}
+            with self.assertRaises(ValueError):
+                verify_existing_sandbox_payment(reference,5000,"b"*64)
+            self.assertEqual(VersionedPaymentSandboxEvidence.objects.count(),1)
+            now=timezone.now()
+            policy=EventPlanCheckoutPolicy.objects.create(
+                plan_code="flex",revision=99,approval_reference="synthetic-verified-sandbox",
+                approved_at=now,effective_from=now,effective_until=now+timedelta(hours=1),
+                catalog_revision=pricing_catalog_revision(),terms_version="synthetic-bound-sandbox",
+                settlement_currency="GHS",fx_source=FX_NAME,tax_mode="included_as_quoted",
+                integration_identity=checkout_integration_identity(),runtime_manifest_digest="b"*64,
+                gateway_domain="test",sandbox_evidence=evidence,
+            )
+            self.assertTrue(sandbox_policy_valid(policy))
+            self.assertTrue(payment_domain_matches(policy,payment))
+            self.assertFalse(payment_domain_matches(policy,dict(payment,domain="live")))
+            self.assertFalse(payment_domain_matches(policy,{"status":"success"}))
+            with override_settings(PAYSTACK_SECRET_KEY="sk_test_other_integration_123456"):
+                self.assertFalse(sandbox_policy_valid(policy))
+                self.assertTrue(sandbox_policy_valid(policy,require_current_gateway=False))
+            from apps.billing.event_plan_runtime import checkout_runtime_ready
+
+            self.assertFalse(checkout_runtime_ready(
+                project,policy,{"plan":"flex","workspace_projects":3},
+            ))
+            with (
+                self.assertRaises(DatabaseError),transaction.atomic(),
+            ):
+                VersionedPaymentSandboxEvidence.objects.filter(pk=evidence.pk).update(amount_minor=5001)

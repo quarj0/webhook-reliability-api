@@ -1,8 +1,7 @@
 """Review-only paid pending → same-DB event-plan activation.
 
-Never called from an ordinary customer endpoint. The full commissioned Go
-publisher, admission, expiry, reconciliation and role evidence are still
-required before an actual checkout or activation readiness implementation.
+The independent runtime preflight and owner-bound sandbox evidence gate all
+new purchases. The durable activation transaction repeats financial scope.
 """
 
 import hashlib
@@ -28,13 +27,37 @@ from .workspace_entitlements import active_paid_subscriptions, lock_workspace
 
 
 def checkout_runtime_ready(project, policy, selection):
-    """No payment before independent complete runtime commissioning."""
-    return False
+    """Require actual independently observed runtime and exact source scope."""
+    from .payment_sandbox_evidence import sandbox_policy_valid
+    from .runtime_preflight import runtime_preflight
+
+    if (
+        not sandbox_policy_valid(policy) or not isinstance(selection,dict)
+        or selection.get("plan") not in {"flex","team"} or selection.get("plan")!=policy.plan_code
+    ):
+        return False
+    return runtime_preflight(
+        project.account_id,policy.runtime_manifest_digest,selection.get("workspace_projects"),
+        project_id=project.pk,plan=policy.plan_code,transfer_legacy=True,
+    )
 
 
 def activation_runtime_ready(purchase, target_id):
-    """Separate internal paid-pending witness; deliberately uncommissioned."""
-    return False
+    """Independent exact paid-pending preflight; no clock or charge here."""
+    from .payment_sandbox_evidence import sandbox_policy_valid
+    from .runtime_preflight import runtime_preflight
+
+    policy=purchase.quote.policy
+    if (
+        not sandbox_policy_valid(policy,require_current_gateway=False)
+        or purchase.activated_at is not None
+    ):
+        return False
+    return runtime_preflight(
+        purchase.workspace_id,policy.runtime_manifest_digest,purchase.project_limit,
+        target_id=target_id,project_id=purchase.quote.project_id,plan=purchase.plan_code,
+        transfer_legacy=True,
+    )
 
 
 def legacy_purchase_allowed(workspace_id):

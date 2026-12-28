@@ -12,8 +12,12 @@ from .workspace_entitlements import lock_workspace
 
 
 def free_period_runtime_ready(workspace_id,target_id,runtime_manifest_digest):
-    """No normal signup/period rollover until the complete reviewed runtime."""
-    return False
+    """No normal signup/period rollover without exact observed runtime."""
+    from .runtime_preflight import runtime_preflight
+
+    return runtime_preflight(
+        workspace_id,runtime_manifest_digest,1,target_id=target_id,plan="free",
+    )
 
 
 def _close_free_lot(cursor, period, reason, transition_purchase_id=None, *, custom_period_id=None):
