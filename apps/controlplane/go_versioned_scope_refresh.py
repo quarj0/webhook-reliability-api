@@ -135,6 +135,11 @@ def scope_publishers(target_id):
                 raise GoEscrowConflict("Versioned scope publisher role differs.")
             _assert_connection(conn, identity)
             publishers[kind] = conn
+        # Actual scoped publishers must heartbeat even before the first
+        # versioned workspace exists. Never infer either role from the
+        # other or from a configured DSN.
+        for kind in ("event_scope", "custom_scope"):
+            _heartbeat(publishers[kind], identity, target_id, manifest, kind)
         yield manifest, identity, publishers
 
 

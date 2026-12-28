@@ -3520,6 +3520,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 "versioned_billing_router.sql","versioned_billing_role_heartbeat.sql",
                 "versioned_billing_connection_identity.sql",
                 "versioned_billing_operational_readiness.sql",
+                "versioned_billing_operational_status.sql",
             ):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
             cursor.execute(
@@ -3652,6 +3653,51 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             self.assertEqual(router.execute(
                 "SELECT hookstride_data.versioned_billing_route_key(%s)",(digest_key,),
             ).fetchone(),("legacy",))
+            # Connection observation alone did not authorize a runtime.
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT * FROM hookstride_data.versioned_billing_operational_status(%s,%s)",
+                    (self.target,"b"*64),
+                )
+                status=dict(cursor.fetchall())
+                self.assertEqual(len(status),18)
+                self.assertEqual(
+                    {component for component,ready in status.items() if ready},{"base","router"},
+                )
+                cursor.execute(
+                    "SELECT hookstride_data.versioned_billing_workspace_source_compatible(%s)",
+                    (self.project.account_id,),
+                )
+                self.assertEqual(cursor.fetchone(),(True,))
+            from apps.billing.operational_readiness import operational_evidence
+
+            evidence=operational_evidence(self.project.account_id,self.target,"b"*64)
+            self.assertEqual(evidence.ready_components,{"base","router"})
+            self.assertTrue(evidence.source_compatible)
+            self.assertFalse(evidence.role_and_source_ready)
+            with self.assertRaises(Error):
+                router.execute(
+                    "SELECT * FROM hookstride_data.versioned_billing_operational_status(%s,%s)",
+                    (self.target,"b"*64),
+                )
+            with override_settings(
+                WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.urlsafe_b64encode(b"s"*32).decode(),
+            ):
+                source=IncomingSource.objects.create(
+                    project=self.project,name="Unsupported legacy source",provider="mailgun",
+                    signing_secret="synthetic-unmet-provider-proof",go_managed=True,
+                )
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT hookstride_data.versioned_billing_workspace_source_compatible(%s)",
+                    (self.project.account_id,),
+                )
+                self.assertEqual(cursor.fetchone(),(False,))
+            self.assertFalse(operational_evidence(
+                self.project.account_id,self.target,"b"*64,
+            ).source_compatible)
+            source.delete()
+
             self._activate_free()
             with connection.cursor() as cursor:
                 cursor.execute(

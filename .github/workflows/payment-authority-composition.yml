@@ -10,6 +10,7 @@ on:
       - review/dev-versioned-physical-service-observations-20261228
       - review/dev-versioned-paid-saml-authority-20261228
       - review/dev-versioned-billing-catalog-current-parity-20261228
+      - review/dev-versioned-billing-operational-status-20261228
       - review/dev-versioned-billing-live-dev-parity-20261228
       - review/dev-versioned-billing-current-dev-compose-20261227
       - review/dev-payment-authority-composition-20261226

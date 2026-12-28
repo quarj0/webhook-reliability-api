@@ -30,8 +30,8 @@ from apps.billing.go_escrow import (
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.plan_policy import FEATURE_PLANS, polling_consumer_group_limit
 from apps.billing.workspace_entitlements import (
-    feature_tier,
     active_paid_subscriptions,
+    feature_tier,
     workspace_project_allowance,
 )
 from apps.controlplane.go_dashboard_replay_key import publish_dashboard_replay_key
