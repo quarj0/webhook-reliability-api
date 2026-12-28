@@ -2,6 +2,7 @@
 from django.db import connection
 
 from apps.billing.go_escrow import GoEscrowConflict
+from apps.ingress.verification import valid_match_path
 
 PAGE_SIZE = 100
 
@@ -15,7 +16,8 @@ def publish_versioned_workspace_inbound(publisher, workspace_id, target_id, mani
     while True:
         with connection.cursor() as cursor:
             cursor.execute(
-                """SELECT r.id,r.project_id,r.provider,r.go_managed,r.routing,r.reference_path
+                """SELECT r.id,r.project_id,r.provider,r.go_managed,r.routing,r.reference_path,
+                          hookstride_data.versioned_chargeable_inbound_provider(r.provider)
                    FROM public.ingress_incomingsource r JOIN public.webhooks_project p
                      ON p.id=r.project_id
                    JOIN public.webhooks_account a ON a.id=p.account_id
@@ -27,13 +29,13 @@ def publish_versioned_workspace_inbound(publisher, workspace_id, target_id, mani
             page = cursor.fetchall()
         if not page:
             return complete
-        for source, project, provider, managed, routing, reference in page:
-            if (
-                provider not in {"custom", "shopify", "checkout", "sumsub",
-                                 "standard_webhooks", "gitbucket"}
-                or (provider != "shopify" and not managed)
-                or routing != "rules" or reference
-            ):
+        for source, project, provider, managed, routing, reference, supported in page:
+            shape = (
+                (routing == "rules" and not reference)
+                or (routing == "reference" and provider == "custom" and managed
+                    and (not reference or (len(reference) <= 160 and valid_match_path(reference))))
+            )
+            if not supported or (provider != "shopify" and not managed) or not shape:
                 # Never claim this provider/route shape has been commissioned.
                 complete = False
                 continue

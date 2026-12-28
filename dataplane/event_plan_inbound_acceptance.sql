@@ -515,8 +515,13 @@ BEGIN
     WHERE r.source_id=requested_source AND r.workspace_id=workspace
       AND (expected_project IS NULL OR r.project_id=expected_project)
       AND r.target_id=expected_target AND r.expires_at>clock_timestamp()
-      AND hookstride_data.versioned_chargeable_inbound_provider(src.provider) AND src.provider=r.provider AND src.routing='rules'
-      AND src.reference_path='' AND (src.provider='shopify' OR src.go_managed) AND src.is_active
+      AND hookstride_data.versioned_chargeable_inbound_provider(src.provider) AND src.provider=r.provider
+      AND ((src.routing='rules' AND src.reference_path='' AND NOT c.trusted_reference_mode)
+        OR (src.routing='reference' AND src.provider='custom' AND src.go_managed
+            AND (src.reference_path='' OR (length(src.reference_path)<=160
+                 AND src.reference_path COLLATE "C" ~ '^[A-Za-z_][A-Za-z0-9_]*([.][A-Za-z_][A-Za-z0-9_]*)*$'))
+            AND c.trusted_reference_mode AND c.trusted_reference_published_epoch=r.activation_id))
+      AND (src.provider='shopify' OR src.go_managed) AND src.is_active
       AND src.updated_at=r.source_revision AND c.control_revision=r.source_revision
       AND sha256(c.config)=r.snapshot_sha256 AND c.expires_at>clock_timestamp()
       AND s.environment='production' AND p.environment='production'
@@ -579,8 +584,13 @@ BEGIN
     WHERE r.source_id=requested_source AND r.workspace_id=workspace
       AND (expected_project IS NULL OR r.project_id=expected_project)
       AND r.target_id=expected_target AND r.expires_at>clock_timestamp()
-      AND hookstride_data.versioned_chargeable_inbound_provider(src.provider) AND src.provider=r.provider AND src.routing='rules'
-      AND src.reference_path='' AND (src.provider='shopify' OR src.go_managed) AND src.is_active
+      AND hookstride_data.versioned_chargeable_inbound_provider(src.provider) AND src.provider=r.provider
+      AND ((src.routing='rules' AND src.reference_path='' AND NOT c.trusted_reference_mode)
+        OR (src.routing='reference' AND src.provider='custom' AND src.go_managed
+            AND (src.reference_path='' OR (length(src.reference_path)<=160
+                 AND src.reference_path COLLATE "C" ~ '^[A-Za-z_][A-Za-z0-9_]*([.][A-Za-z_][A-Za-z0-9_]*)*$'))
+            AND c.trusted_reference_mode AND c.trusted_reference_published_epoch=r.activation_id))
+      AND (src.provider='shopify' OR src.go_managed) AND src.is_active
       AND src.updated_at=r.source_revision AND c.control_revision=r.source_revision
       AND sha256(c.config)=r.snapshot_sha256 AND c.expires_at>clock_timestamp()
       AND s.environment='production' AND p.environment='production'
@@ -747,6 +757,104 @@ CREATE OR REPLACE FUNCTION hookstride_data.versioned_inbound_paid_route(
 $typed$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_inbound_paid_route(hookstride_data.event_plan_inbound_source_projection) FROM PUBLIC;
 
+-- Versioned trusted-reference intake shares existing target binding IDs,
+-- retirement tombstones and advisory reference fences, additionally proving
+-- exact current Django source binding/project and current Go configuration.
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_inbound_reference_mode(
+ scope hookstride_data.event_plan_inbound_source_projection
+) RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog AS $reference$
+ SELECT EXISTS(SELECT FROM public.ingress_incomingsource src
+   WHERE src.id=(scope).source_id AND src.project_id=(scope).project_id
+     AND src.provider='custom' AND src.go_managed AND src.routing='reference'
+     AND src.is_active AND src.updated_at=(scope).source_revision)
+$reference$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_inbound_reference_mode(
+ hookstride_data.event_plan_inbound_source_projection
+) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_signed_reference(body jsonb,path text)
+RETURNS text LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $reference$
+DECLARE candidate jsonb; value text:='';
+BEGIN
+ IF path<>'' THEN
+   IF length(path)>160 OR path COLLATE "C" !~ '^[A-Za-z_][A-Za-z0-9_]*([.][A-Za-z_][A-Za-z0-9_]*)*$'
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='invalid signed reference path'; END IF;
+   candidate:=body#>string_to_array(path,'.');
+   value:=CASE WHEN jsonb_typeof(candidate)='string' THEN candidate#>>'{}' ELSE '' END;
+ ELSE
+   candidate:=body#>ARRAY['data','reference'];
+   value:=CASE WHEN jsonb_typeof(candidate)='string' THEN candidate#>>'{}' ELSE '' END;
+   IF value='' THEN
+     candidate:=body#>ARRAY['data','object','metadata','reference'];
+     value:=CASE WHEN jsonb_typeof(candidate)='string' THEN candidate#>>'{}' ELSE '' END;
+   END IF;
+   IF value='' THEN
+     candidate:=body->'reference';
+     value:=CASE WHEN jsonb_typeof(candidate)='string' THEN candidate#>>'{}' ELSE '' END;
+   END IF;
+ END IF;
+ IF length(value)>255 THEN RETURN ''; END IF;
+ RETURN value;
+END;
+$reference$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_signed_reference(jsonb,text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.versioned_inbound_reference_destination(
+ scope hookstride_data.event_plan_inbound_source_projection, original jsonb
+) RETURNS uuid LANGUAGE plpgsql SET search_path=pg_catalog AS $reference$
+DECLARE source_path text; signed_ref text; source_binding public.ingress_referencebinding%ROWTYPE;
+ binding hookstride_data.inbound_reference_bindings%ROWTYPE; destination uuid;
+BEGIN
+ IF NOT hookstride_data.versioned_inbound_reference_mode(scope)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='trusted reference source unavailable'; END IF;
+ SELECT src.reference_path INTO source_path FROM public.ingress_incomingsource src
+ JOIN hookstride_data.inbound_source_configs c ON c.id=src.id AND c.project_id=src.project_id
+ WHERE src.id=(scope).source_id AND src.project_id=(scope).project_id
+   AND src.updated_at=(scope).source_revision AND c.control_revision=src.updated_at
+   AND c.trusted_reference_mode AND c.trusted_reference_published_epoch=(scope).activation_id
+   AND sha256(c.config)=(scope).snapshot_sha256 AND c.expires_at>clock_timestamp()
+ FOR SHARE OF src,c NOWAIT;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='trusted reference config unavailable'; END IF;
+ signed_ref:=hookstride_data.versioned_signed_reference(original,source_path);
+ IF signed_ref='' THEN RETURN NULL; END IF;
+ IF NOT pg_try_advisory_xact_lock_shared(hashtextextended(
+      (scope).project_id::text||':'||(scope).source_id::text||':'||signed_ref,53))
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='trusted reference binding busy'; END IF;
+ SELECT b.* INTO source_binding FROM public.ingress_referencebinding b
+ WHERE b.source_id=(scope).source_id AND b.reference COLLATE "C"=signed_ref COLLATE "C"
+ FOR SHARE NOWAIT;
+ SELECT b.* INTO binding FROM hookstride_data.inbound_reference_bindings b
+ WHERE b.project_id=(scope).project_id AND b.source_id=(scope).source_id
+   AND b.reference=signed_ref FOR SHARE NOWAIT;
+ IF source_binding.id IS NULL AND binding.binding_id IS NULL THEN RETURN NULL; END IF;
+ IF source_binding.id IS NOT NULL AND binding.binding_id IS NULL
+    AND EXISTS(SELECT FROM hookstride_data.inbound_reference_tombstones t
+       WHERE t.binding_id=source_binding.id AND t.project_id=(scope).project_id
+         AND t.source_id=(scope).source_id FOR SHARE NOWAIT)
+ THEN RETURN NULL; END IF;
+ IF source_binding.id IS NULL OR binding.binding_id IS NULL
+    OR binding.binding_id<>source_binding.id OR binding.destination_id<>source_binding.endpoint_id
+    OR binding.activation_id<>(scope).activation_id
+    OR EXISTS(SELECT FROM hookstride_data.inbound_reference_tombstones t WHERE t.binding_id=binding.binding_id)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='trusted reference publication differs'; END IF;
+ SELECT e.id INTO destination FROM public.webhooks_endpoint e
+ JOIN hookstride_data.destinations d ON d.id=e.id AND d.project_id=e.project_id
+ WHERE e.id=source_binding.endpoint_id AND e.project_id=(scope).project_id
+   AND e.transport='http' AND d.transport='http' AND e.is_active AND d.active
+ FOR SHARE OF e,d NOWAIT;
+ IF destination IS NULL AND NOT EXISTS(
+   SELECT FROM public.webhooks_endpoint e JOIN hookstride_data.destinations d
+      ON d.id=e.id AND d.project_id=e.project_id
+   WHERE e.id=source_binding.endpoint_id AND e.project_id=(scope).project_id
+     AND e.transport='http' AND d.transport='http' FOR SHARE OF e,d NOWAIT)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='trusted reference destination differs'; END IF;
+ RETURN destination;
+END;
+$reference$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_inbound_reference_destination(
+ hookstride_data.event_plan_inbound_source_projection,jsonb
+) FROM PUBLIC;
+
 CREATE OR REPLACE FUNCTION hookstride_data.event_plan_accept_inbound(
     requested_source uuid, requested_project uuid, requested_activation uuid,
     encrypted_snapshot_digest bytea, raw_json text, external_key text,
@@ -770,6 +878,7 @@ DECLARE
     routed integer;
     older_waiting boolean:=false;
     held_result jsonb;
+    reference_mode boolean; reference_destination uuid;
 BEGIN
     pin:=hookstride_data.event_plan_inbound_pin();
     source_scope:=hookstride_data.event_plan_inbound_identity_scope(
@@ -798,6 +907,23 @@ BEGIN
     THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='signed event identity differs';
     END IF;
     submitted_destinations:=ARRAY(SELECT id::uuid FROM unnest(requested_destinations) ids(id) ORDER BY id);
+    reference_mode:=hookstride_data.versioned_inbound_reference_mode(source_scope);
+    IF reference_mode THEN
+      IF cardinality(submitted_destinations)<>0
+      THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='caller reference destinations forbidden'; END IF;
+      -- An authenticated duplicate keeps its original receipt after binding
+      -- retirement; resolve current ownership only for a new notification.
+      IF NOT EXISTS(SELECT FROM hookstride_data.inbound_receipts r
+           WHERE r.project_id=requested_project AND r.source_id=requested_source AND r.external_id=external_key)
+      THEN
+        IF hookstride_data.event_plan_inbound_scope(
+             requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest
+           ) IS DISTINCT FROM source_scope
+        THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned reference authority unavailable'; END IF;
+        reference_destination:=hookstride_data.versioned_inbound_reference_destination(source_scope,original);
+        IF reference_destination IS NOT NULL THEN submitted_destinations:=ARRAY[reference_destination]; END IF;
+      END IF;
+    END IF;
     routed:=cardinality(submitted_destinations);
     INSERT INTO hookstride_data.inbound_receipts(project_id,source_id,external_id,fingerprint,routed)
     VALUES(requested_project,requested_source,external_key,body_digest,routed)
@@ -828,6 +954,11 @@ BEGIN
          requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest
        ) IS DISTINCT FROM source_scope
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound financial authority unavailable'; END IF;
+    IF reference_mode THEN
+      reference_destination:=hookstride_data.versioned_inbound_reference_destination(source_scope,original);
+      expected_destinations:=CASE WHEN reference_destination IS NULL THEN '{}'::uuid[]
+                              ELSE ARRAY[reference_destination] END;
+    ELSE
     -- Independently derive current basic and paid typed routes. Reference and
     -- transformed routes still require separately reviewed authority.
     PERFORM 1 FROM public.ingress_eventroute r
@@ -845,6 +976,7 @@ BEGIN
     WHERE r.source_id=requested_source AND r.is_active AND e.is_active
       AND hookstride_data.versioned_inbound_route_matches(r,original,verified_type,
           hookstride_data.versioned_inbound_paid_route(source_scope));
+    END IF;
     IF expected_destinations IS DISTINCT FROM submitted_destinations
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='source destination set differs';
     END IF;
@@ -976,6 +1108,9 @@ BEGIN
         'hookstride_data.versioned_inbound_typed_conditions(jsonb,jsonb)'::regprocedure::oid,
         'hookstride_data.versioned_inbound_route_matches(public.ingress_eventroute,jsonb,text,boolean)'::regprocedure::oid,
         'hookstride_data.versioned_inbound_paid_route(hookstride_data.event_plan_inbound_source_projection)'::regprocedure::oid,
+        'hookstride_data.versioned_inbound_reference_mode(hookstride_data.event_plan_inbound_source_projection)'::regprocedure::oid,
+        'hookstride_data.versioned_signed_reference(jsonb,text)'::regprocedure::oid,
+        'hookstride_data.versioned_inbound_reference_destination(hookstride_data.event_plan_inbound_source_projection,jsonb)'::regprocedure::oid,
         'hookstride_data.guard_versioned_inbound_witness()'::regprocedure::oid,
         'hookstride_data.require_consumed_versioned_inbound_witness()'::regprocedure::oid,
         'hookstride_data.event_plan_debit_inbound(uuid,uuid,bytea,integer)'::regprocedure::oid,

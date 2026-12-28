@@ -355,12 +355,27 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
         # above, not a synthetic hand-inserted source projection.
         cfg=connection.settings_dict
         key=b"b"*32
-        with override_settings(WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(key).decode()):
+        with override_settings(
+            WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(key).decode(),
+            WEBHOOK_INGRESS_ENABLED=True,
+        ):
             source=IncomingSource.objects.create(
                 project=project,name="Actual publisher source",provider="custom",
                 go_managed=True,signing_secret="synthetic-versioned-custom-source-secret",
             )
             EventRoute.objects.create(source=source,endpoint=endpoint,event_pattern="fixture.fanout")
+            reference_source=IncomingSource.objects.create(
+                project=project,name="Actual reference source",provider="custom",
+                go_managed=True,signing_secret="synthetic-versioned-custom-source-secret",
+                routing="reference",reference_path="data.reference",
+            )
+            expanded_provider=IncomingSource.objects.create(
+                project=project,name="Actual expanded provider source",provider="github",
+                go_managed=True,signing_secret="synthetic-versioned-custom-source-secret",
+            )
+            EventRoute.objects.create(
+                source=expanded_provider,endpoint=endpoint,event_pattern="github.event",
+            )
             with connect(dsn(cfg["USER"],cfg["PASSWORD"]),autocommit=True) as target:
                 self.assertIn(commission_workspace(target,**{**args,"inbound_key":key}),
                               {"refreshed","draining"})
@@ -377,6 +392,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             with connection.cursor() as cursor:
                 cursor.execute((ROOT/"dataplane/versioned_billing_connection_identity.sql").read_text())
                 cursor.execute((ROOT/"dataplane/versioned_inbound_scope_publisher.sql").read_text())
+                cursor.execute((ROOT/"dataplane/versioned_reference_owner.sql").read_text())
                 cursor.execute(
                     """INSERT INTO hookstride_data.versioned_billing_connection_pin
                        (singleton,base_login_oid,target_id,runtime_manifest_digest,database_oid,
@@ -426,6 +442,14 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 return (f"postgresql://{login}:synthetic-new-project@{cfg['HOST']}:{cfg['PORT']}/"
                         f"{quote(cfg['NAME'],safe='')}?{query}")
             with connect(tls("versioned_inbound_scope_fixture"),autocommit=True) as publisher:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT trusted_reference_mode, "
+                        "trusted_reference_published_epoch IS NOT NULL "
+                        "FROM hookstride_data.inbound_source_configs WHERE id=%s",
+                        (reference_source.pk,),
+                    )
+                    self.assertEqual(cursor.fetchone(),(True,True))
                 self.assertTrue(publish_versioned_workspace_inbound(
                     publisher,project.account_id,self.target,"b"*64,
                 ))
@@ -474,12 +498,91 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                     self.assertEqual(cursor.fetchall(),[
                         ("event-v1",4,4,65537,65537),("payload-64kib-v1",1,2,65537,65537),
                     ])
+                self._exercise_reference_registration(
+                    project,endpoint,reference_source,tls("event_plan_inbound_fixture"),
+                )
                 source.name="Current source changed"
                 source.save(update_fields=["name","updated_at"])
                 self.assertFalse(publish_versioned_workspace_inbound(
                     publisher,project.account_id,self.target,"b"*64,
                 ))
 
+
+    def _exercise_reference_registration(self, project, endpoint, source, inbound_dsn):
+        from rest_framework.test import APIClient
+
+        from apps.ingress.models import ReferenceBinding, ReferenceRegistrationKey
+        from apps.ingress.reference_store import (
+            publish_reference_binding,
+            reference_target,
+            retire_reference_binding,
+        )
+
+        self.assertEqual(reference_target(project=project),(None,self.target))
+        key,raw=ReferenceRegistrationKey.issue(
+            source=source,endpoint=endpoint,name="Actual same-DB register only",
+            expires_at=timezone.now()+timedelta(days=1),
+        )
+        client=APIClient()
+        url="/control/v2/incoming/register-reference/"
+        response=client.post(url,{"reference":"actual-buyer"},format="json",secure=True,
+                             HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(response.status_code,201,response.data)
+        binding=ReferenceBinding.objects.get(pk=response.data["id"])
+        repeat=client.post(url,{"reference":"actual-buyer"},format="json",secure=True,
+                           HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(repeat.status_code,200,repeat.data)
+        self.assertEqual(repeat.data["id"],str(binding.pk))
+        scope={
+            "workspace":project.account_id,"project":project.pk,"source":source.pk,
+            "destination":endpoint.pk,"binding":binding.pk,"reference":binding.reference,
+        }
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT binding_id,destination_id FROM hookstride_data.inbound_reference_bindings
+                    WHERE source_id=%s AND reference=%s""",(source.pk,binding.reference),
+            )
+            self.assertEqual(cursor.fetchone(),(binding.pk,endpoint.pk))
+        self.assertFalse(publish_reference_binding(**{**scope,"binding":uuid4()}))
+        self.assertFalse(retire_reference_binding(**{**scope,"destination":uuid4()}))
+        with connect(inbound_dsn,autocommit=True) as inbound:
+            with self.assertRaises(Error) as unauthorized:
+                inbound.execute(
+                    "SELECT hookstride_data.versioned_reference_owner_write("
+                    "'retire',%s,%s,%s,%s,%s,%s,%s)",
+                    (self.target,project.account_id,project.pk,source.pk,endpoint.pk,
+                     binding.pk,binding.reference),
+                )
+            self.assertEqual(unauthorized.exception.sqlstate,"42501")
+        # Real source deletion and target retirement are one transaction.
+        with self.assertRaises(RuntimeError), transaction.atomic():
+            self.assertTrue(retire_reference_binding(**scope))
+            binding.delete()
+            raise RuntimeError("synthetic source rollback")
+        binding=ReferenceBinding.objects.get(pk=scope["binding"])
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM hookstride_data.inbound_reference_tombstones"
+                           " WHERE binding_id=%s",(binding.pk,))
+            self.assertEqual(cursor.fetchone(),(0,))
+            cursor.execute("SELECT count(*) FROM hookstride_data.inbound_reference_bindings"
+                           " WHERE binding_id=%s",(binding.pk,))
+            self.assertEqual(cursor.fetchone(),(1,))
+        with transaction.atomic():
+            self.assertTrue(retire_reference_binding(**scope))
+            binding.delete()
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM hookstride_data.inbound_reference_bindings"
+                           " WHERE binding_id=%s",(scope["binding"],))
+            self.assertEqual(cursor.fetchone(),(0,))
+            cursor.execute("SELECT count(*) FROM hookstride_data.inbound_reference_tombstones"
+                           " WHERE binding_id=%s",(scope["binding"],))
+            self.assertEqual(cursor.fetchone(),(1,))
+        self.assertFalse(publish_reference_binding(**scope))
+        key.is_active=False
+        key.save(update_fields=["is_active"])
+        revoked=client.post(url,{"reference":"wrong-after-revoke"},format="json",secure=True,
+                            HTTP_AUTHORIZATION=f"Bearer {raw}")
+        self.assertEqual(revoked.status_code,401)
 
     def _exercise_pristine_free_bootstrap(self, args, dsn, binary):
         cfg=connection.settings_dict

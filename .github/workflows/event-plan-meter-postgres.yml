@@ -5,6 +5,7 @@ on:
       - review/dev-versioned-billing-schema-composition-20261228
       - review/dev-versioned-single-body-provider-parity-20261228
       - review/dev-versioned-signed-batches-typed-routing-20261228
+      - review/dev-versioned-trusted-reference-parity-20261228
       - review/dev-versioned-normal-hold-runtime-20261228
       - review/dev-versioned-billing-live-dev-parity-20261228
       - review/dev-versioned-free-calendar-lifecycle-20261227
@@ -300,6 +301,7 @@ jobs:
               "test_versioned_gocardless_batch_atomic_signed_https",
               "test_versioned_hubspot_batch_canonical_retry_signed_https",
               "test_versioned_paid_advanced_typed_routing_actual_signed_https",
+              "test_versioned_trusted_reference_actual_scope_retirement_https",
           }
           assert required <= {row.attrib["name"] for row in rows}
           assert not any(row.findall("skipped") for row in rows)

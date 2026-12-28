@@ -1,7 +1,7 @@
 name: Isolated same-database billing QA topology
 on:
   push:
-    branches: ['review/dev-billing-qa-topology-20261227', 'review/dev-versioned-billing-schema-composition-20261228', 'review/dev-versioned-single-body-provider-parity-20261228', 'review/dev-versioned-signed-batches-typed-routing-20261228']
+    branches: ['review/dev-billing-qa-topology-20261227', 'review/dev-versioned-billing-schema-composition-20261228', 'review/dev-versioned-single-body-provider-parity-20261228', 'review/dev-versioned-signed-batches-typed-routing-20261228', 'review/dev-versioned-trusted-reference-parity-20261228']
     paths:
       - 'deploy/billing_qa/**'
       - '.github/workflows/billing-qa-topology.yml'
