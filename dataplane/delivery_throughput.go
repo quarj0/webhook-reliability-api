@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -13,7 +14,13 @@ type throughputWindow struct {
 }
 
 var throughputWindows = map[string]throughputWindow{
-	"1h": {600, 6}, "24h": {14400, 6}, "7d": {86400, 7}, "30d": {432000, 6},
+	"1h": {600, 6}, "24h": {14400, 6}, "7d": {86400, 7},
+}
+
+func init() {
+	for d := 8; d <= 360; d++ {
+		throughputWindows[strconv.Itoa(d)+"d"] = throughputWindow{d * 14400, 6}
+	}
 }
 
 type throughputBucket struct {
@@ -47,7 +54,7 @@ func (a api) deliveryThroughput(w http.ResponseWriter, r *http.Request) {
 		window = values[0]
 	}
 	if _, ok := throughputWindows[window]; !ok || len(params) > 1 || (len(params) == 1 && len(params["window"]) != 1) {
-		writeError(w, http.StatusBadRequest, "choose 1h, 24h, 7d or 30d")
+		writeError(w, http.StatusBadRequest, "invalid analytics window")
 		return
 	}
 	if a.throughputReader == nil {

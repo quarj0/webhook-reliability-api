@@ -52,6 +52,7 @@ BEGIN
       AND al.activation_confirmed_at=p.starts_at AND al.activation_digest=p.activation_digest
       AND policy.revoked_at IS NULL AND policy.runtime_manifest_digest=manifest
       AND c.workspace_id=wid AND c.status='approved' AND c.valid_from=g0.starts_at AND c.valid_until=g0.ends_at
+      AND c.retention_days=g0.retention_days
       AND c.reference='self-service-custom:'||q.id::text
       AND r.status='succeeded' AND r.provider_status='success' AND r.plan_code='custom' AND r.provider='direct'
       AND r.currency=q.currency AND r.amount_minor=q.amount_minor

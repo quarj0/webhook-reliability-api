@@ -15,7 +15,7 @@ from apps.billing.plan_policy import (
 )
 
 SCHEMA_VERSION = 2
-UNLIMITED_CAPACITY_KEYS = frozenset({"project_sources"})
+UNLIMITED_CAPACITY_KEYS = frozenset({"project_sources", "project_api_keys"})
 PLAN_ORDER = ("free", "flex", "team")
 CAPACITY_KEYS = {
     "workspace_projects": ("active_projects", "ACTIVE_PROJECT_LIMIT"),

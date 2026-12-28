@@ -3,8 +3,20 @@ from datetime import timedelta
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from django.db.models import Case, DateTimeField, Exists, OuterRef, Subquery, Value, When
-from django.db.models.functions import Coalesce
+from django.db.models import (
+    Case,
+    DateTimeField,
+    DurationField,
+    Exists,
+    ExpressionWrapper,
+    F,
+    IntegerField,
+    OuterRef,
+    Subquery,
+    Value,
+    When,
+)
+from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 
 from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
@@ -25,8 +37,22 @@ def expired_events(now, days):
     if days is not None:
         return terminal.filter(completed__lt=now - timedelta(days=days))
     paid = active_paid_subscriptions(OuterRef("endpoint__project__account_id"), now=now)
-    return terminal.filter(
+    from apps.billing.models import WorkspaceEnterpriseContract
+
+    contracts = WorkspaceEnterpriseContract.objects.filter(
+        workspace_id=OuterRef("endpoint__project__account_id"), workspace__is_active=True,
+        status="approved", approved_at__lte=now, valid_from__lte=now, valid_until__gt=now,
+        retention_days__isnull=False,
+    )
+    return terminal.annotate(
+        contract_days=Subquery(contracts.values("retention_days")[:1]),
+    ).filter(
         completed__lt=Case(
+            When(contract_days__isnull=False,
+                 then=Value(now) - ExpressionWrapper(
+                     Cast(F("contract_days"), IntegerField()) * Value(timedelta(days=1)),
+                     output_field=DurationField(),
+                 )),
             When(Exists(paid.filter(plan_code="team")),
                  then=Value(now - timedelta(days=settings.WEBHOOK_TEAM_LOG_RETENTION_DAYS))),
             When(Exists(paid.filter(plan_code="flex")),
@@ -35,7 +61,7 @@ def expired_events(now, days):
             output_field=DateTimeField(),
         ),
         # Pre-filter with the indexed created timestamp before checking attempts.
-        created_at__lt=now - timedelta(days=min(
+        created_at__lt=now - timedelta(days=min(7,
             settings.WEBHOOK_FREE_LOG_RETENTION_DAYS,
             settings.WEBHOOK_EVENT_RETENTION_DAYS,
             settings.WEBHOOK_TEAM_LOG_RETENTION_DAYS,

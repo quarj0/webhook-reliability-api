@@ -41,10 +41,11 @@ class CanonicalPlanLimitsTests(SimpleTestCase):
 
         self.assertEqual(plan_resource_limits("active_sources", "ACTIVE_SOURCE_LIMIT"),
                          {"free": None, "flex": None, "team": None, "custom": None})
-        result = capacity_selection(capacity_catalog(), resources={"project_sources": 105},
-                                    enterprise_features=[])
-        self.assertEqual(result["standard_fit"], "free")
-        self.assertEqual(result["unlimited_resources"], ["project_sources"])
+        result = capacity_selection(
+            capacity_catalog(), resources={"project_sources": 105, "project_api_keys": 50},
+            enterprise_features=[],
+        )
+        self.assertEqual(result["unlimited_resources"], ["project_api_keys", "project_sources"])
         self.assertIs(result["payment_available"], False)
 
     @override_settings(
@@ -143,3 +144,36 @@ class CanonicalPlanLimitsTests(SimpleTestCase):
             with self.assertRaises(WorkspacePlanUnavailable):
                 commercial_plan("fixture")
             old.assert_not_called()
+
+
+    def test_versioned_history_days_uses_exact_paid_terms_not_legacy(self):
+        from apps.billing.workspace_entitlements import (
+            WorkspacePlanUnavailable,
+            history_days,
+        )
+
+        with (
+            patch("apps.billing.workspace_entitlements.verified_versioned_resource_plan",
+                  return_value=("custom", 15)),
+            patch("apps.billing.custom_runtime.custom_workspace_active_terms",
+                  return_value={"retention_days": 120}),
+            patch("apps.billing.enterprise_contracts.active_enterprise_contract") as old,
+        ):
+            self.assertEqual(history_days("fixture"), 120)
+            old.assert_not_called()
+        for plan, days in (("free", 7), ("flex", 30), ("team", 90)):
+            with (
+                self.subTest(plan=plan),
+                patch("apps.billing.workspace_entitlements.verified_versioned_resource_plan",
+                      return_value=(plan, 1)),
+                patch("apps.billing.enterprise_contracts.active_enterprise_contract") as old,
+            ):
+                self.assertEqual(history_days("fixture"), days)
+                old.assert_not_called()
+        with (
+            patch("apps.billing.workspace_entitlements.verified_versioned_resource_plan",
+                  return_value=("custom", 15)),
+            patch("apps.billing.custom_runtime.custom_workspace_active_terms", return_value=None),
+            self.assertRaises(WorkspacePlanUnavailable),
+        ):
+            history_days("fixture")

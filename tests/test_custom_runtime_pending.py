@@ -577,6 +577,11 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
         old.refresh_from_db()
         self.assertEqual(old.consumed, 7)
         self.assertEqual(period.ends_at-period.starts_at, timedelta(days=30))
+        self.assertEqual(period.contract.retention_days,period.retention_days)
+        with self.assertRaises(DatabaseError), transaction.atomic():
+            WorkspaceEnterpriseContract.objects.filter(pk=period.contract_id).update(
+                retention_days=7 if period.retention_days!=7 else 30,
+            )
         self.assertEqual(activated.activation_digest, period.activation_digest)
         self.assertEqual(activated.activation_confirmed_at, period.starts_at)
         from apps.billing.plan_policy import (
@@ -601,6 +606,7 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
                 workspace,environment=Project.Environment.TESTING,
             ).limit,period.project_limit,
         )
+        self.assertEqual(workspace_plan_features(workspace)["retention_days"],period.retention_days)
         included=workspace_plan_features(workspace)["included"]
         self.assertEqual(
             included,{feature:"team" in plans for feature,plans in FEATURE_PLANS.items()},
@@ -615,7 +621,7 @@ class CustomPendingRuntimeTests(checkout.CustomCheckoutAuthorityTests):
         ):
             limits=plan_resource_limits(resource,suffix)
             self.assertEqual(limits["custom"],limits["team"])
-            if resource=="active_sources":
+            if resource in {"active_sources","active_api_keys"}:
                 self.assertIsNone(limits["custom"])
         self.assertEqual(auto_replay_plan_limits("custom"),auto_replay_plan_limits("team"))
         self.assertEqual(polling_consumer_group_limit("custom"),10)

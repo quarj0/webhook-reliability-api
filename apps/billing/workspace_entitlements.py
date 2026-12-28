@@ -235,12 +235,44 @@ def plan_feature_available(account_id, feature):
     return not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED or plan in FEATURE_PLANS[feature]
 
 
+def history_days(account_id, plan=None):
+    from apps.billing.enterprise_contracts import active_enterprise_contract
+
+    versioned = verified_versioned_resource_plan(account_id)
+    if versioned is not None:
+        if versioned[0] == "unavailable":
+            raise WorkspacePlanUnavailable()
+        if versioned[0] == "custom":
+            from .custom_runtime import custom_workspace_active_terms
+
+            terms = custom_workspace_active_terms(account_id)
+            if terms is None or type(terms.get("retention_days")) is not int:
+                raise WorkspacePlanUnavailable()
+            days = terms["retention_days"]
+            if not 7 <= days <= 360:
+                raise WorkspacePlanUnavailable()
+            return days
+        return {"free": 7, "flex": 30, "team": 90}[versioned[0]]
+    contract = active_enterprise_contract(account_id)
+    if contract and contract.retention_days:
+        if contract.reference.startswith("self-service-custom:"):
+            raise WorkspacePlanUnavailable()
+        return contract.retention_days
+    if plan is None or plan == "custom":
+        plan = effective_resource_plan(account_id)
+    return {
+        "free": settings.WEBHOOK_FREE_LOG_RETENTION_DAYS,
+        "flex": settings.WEBHOOK_EVENT_RETENTION_DAYS,
+        "team": settings.WEBHOOK_TEAM_LOG_RETENTION_DAYS,
+    }[plan]
+
+
 def workspace_plan_features(account_id):
     versioned=verified_versioned_resource_plan(account_id)
     if versioned is not None:
         if versioned[0]=="unavailable":
             return {"version":POLICY_VERSION,"plan":None,"included":None,
-                    "available":False,"code":"WORKSPACE_PLAN_UNAVAILABLE"}
+                    "available":False,"retention_days":None,"code":"WORKSPACE_PLAN_UNAVAILABLE"}
         plan=versioned[0]
     else:
         plan=commercial_plan(account_id)
@@ -249,6 +281,7 @@ def workspace_plan_features(account_id):
     return {
         "version": POLICY_VERSION,
         "plan": plan,
+        "retention_days": history_days(account_id, plan),
         "included": {feature: plan in plans for feature, plans in FEATURE_PLANS.items()},
     }
 

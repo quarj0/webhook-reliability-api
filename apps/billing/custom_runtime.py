@@ -135,6 +135,7 @@ def custom_workspace_active_terms(workspace_id):
                     AND p.payload_policy=g.payload_policy
                     AND c.workspace_id=p.workspace_id AND c.status='approved'
                     AND c.valid_from=p.starts_at AND c.valid_until=p.ends_at
+                    AND c.retention_days=p.retention_days
                     AND c.approved_at=p.starts_at AND c.reference='self-service-custom:'||q.id::text
                     AND r.status='succeeded' AND r.provider_status='success'
                     AND r.plan_code='custom'
@@ -546,6 +547,7 @@ def activate_paid_custom_period(*, workspace_id, period_id, target_id=None, prep
         contract = WorkspaceEnterpriseContract.objects.create(
             workspace_id=workspace_id, reference=f"self-service-custom:{period.quote_id}",
             valid_from=started, valid_until=end, approved_at=started,
+            retention_days=period.retention_days,
         )
         digest = _digest({
             "preparation": prep_digest, "period": str(period.pk), "contract": str(contract.pk),

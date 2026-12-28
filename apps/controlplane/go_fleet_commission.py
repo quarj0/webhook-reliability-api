@@ -551,11 +551,9 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
             if sealed is not None or expired:
                 raise GoEscrowConflict("The target grant is sealed or expired.")
             tier = feature_tier(workspace_id)
-            retention = {
-                "free": settings.WEBHOOK_FREE_LOG_RETENTION_DAYS,
-                "flex": settings.WEBHOOK_EVENT_RETENTION_DAYS,
-                "team": settings.WEBHOOK_TEAM_LOG_RETENTION_DAYS,
-            }[allocation.source]
+            from apps.billing.workspace_entitlements import history_days
+
+            retention = history_days(workspace_id, allocation.source)
             for project_id in scope:
                 project_initial = initial or project_id in additions
                 config = _configuration(

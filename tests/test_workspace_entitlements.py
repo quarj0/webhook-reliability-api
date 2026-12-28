@@ -165,6 +165,7 @@ class LogRetentionTests(TestCase):
         for name, plan, age in [
             ("free", "free", 8), ("flex", "flex", 8), ("team", "team", 31),
             ("old-flex", "flex", 31), ("old-team", "team", 91),
+            ("custom", "free", 100), ("custom-expired", "free", 121),
         ]:
             account = Account.objects.create(name=name, slug=name)
             project = project_for(account, name)
@@ -177,6 +178,13 @@ class LogRetentionTests(TestCase):
             )
             Event.objects.filter(pk=event.pk).update(created_at=now - timedelta(days=age + 5))
             events[name] = event
+            if name.startswith("custom"):
+                from apps.billing.models import WorkspaceEnterpriseContract
+
+                WorkspaceEnterpriseContract.objects.create(
+                    workspace=account, reference=name, valid_from=now,
+                    valid_until=now + timedelta(days=30), retention_days=120,
+                )
 
         recent_failure = Event.objects.create(
             endpoint=events["free"].endpoint, event_type="new.failure", status="failed", payload={},
@@ -191,7 +199,8 @@ class LogRetentionTests(TestCase):
         call_command("prune_webhook_data", verbosity=0)
         remaining = set(Event.objects.values_list("pk", flat=True))
         self.assertEqual(
-            remaining, {events["flex"].pk, events["team"].pk, recent_failure.pk, pending.pk},
+            remaining, {events["flex"].pk, events["team"].pk, events["custom"].pk,
+                        recent_failure.pk, pending.pk},
         )
 
         retired = events["free"]

@@ -23,6 +23,7 @@ class Command(BaseCommand):
         action.add_argument("--revoke-reference")
         parser.add_argument("--valid-from")
         parser.add_argument("--valid-until")
+        parser.add_argument("--retention-days", type=int)
         parser.add_argument("--replace", action="store_true")
 
     @transaction.atomic
@@ -45,6 +46,9 @@ class Command(BaseCommand):
             )
             .first()
         )
+        days = options.get("retention_days")
+        if days is not None and (not 7 <= days <= 360 or options.get("revoke_reference")):
+            raise CommandError("Specify 7 to 360 retention days only on approval.")
         if options.get("revoke_reference"):
             if options.get("valid_from") or options.get("valid_until") or options["replace"]:
                 raise CommandError("Revocation only accepts the exact current reference.")
@@ -86,6 +90,7 @@ class Command(BaseCommand):
                         reference=ref,
                         valid_from=start,
                         valid_until=end,
+                        retention_days=days,
                     )
             except IntegrityError as exc:
                 raise CommandError("Commercial agreement reference is already recorded.") from exc
@@ -96,6 +101,7 @@ class Command(BaseCommand):
             subject=str(record.pk),
             metadata={
                 "valid_from": record.valid_from.isoformat(),
+                "retention_days": record.retention_days,
                 "valid_until": record.valid_until.isoformat(),
             },
         )

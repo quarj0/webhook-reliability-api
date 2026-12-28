@@ -2,23 +2,29 @@
 
 from datetime import timedelta
 
+from django.conf import settings
 from django.db.models import Count, Q
 from django.http import Http404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from apps.billing.workspace_entitlements import require_plan_feature
+from apps.billing.workspace_entitlements import history_days
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.events import go_history
 from apps.webhooks.models import Event, Project
 
 # Match the existing dashboard's Testing chart exactly.
-WINDOWS = {"1h": (600, 6), "24h": (14400, 6), "7d": (86400, 7), "30d": (432000, 6)}
+WINDOWS = {
+    "1h": (600, 6),
+    "24h": (14400, 6),
+    "7d": (86400, 7),
+    **{f"{d}d": (14400 * d, 6) for d in range(8, 361)},
+}
 STATUSES = ("delivered", "retried", "failed")
 
 
@@ -28,8 +34,10 @@ def retained_throughput(project, window):
     end = timezone.now()
     start = end - step * size
     events = Event.objects.filter(
-        endpoint__project=project, endpoint__is_active=True,
-        created_at__gte=start, created_at__lt=end,
+        endpoint__project=project,
+        endpoint__is_active=True,
+        created_at__gte=start,
+        created_at__lt=end,
     )
     outcomes = {
         "delivered": Q(status=Event.Status.DELIVERED),
@@ -49,8 +57,10 @@ def retained_throughput(project, window):
             counters[f"{name}_{index}"] = Count("pk", filter=time_filter & condition)
     counts = events.aggregate(**counters)
     return {
-        "project": str(project.pk), "window": window,
-        "start": start.isoformat(), "end": end.isoformat(),
+        "project": str(project.pk),
+        "window": window,
+        "start": start.isoformat(),
+        "end": end.isoformat(),
         "buckets": [
             {
                 "start": (start + step * index).isoformat(),
@@ -91,10 +101,13 @@ def validate_throughput(data, project, window):
                 raise ValueError
             rows.append({"start": bucket["start"], **counts})
         return {
-            "project": str(project.pk), "window": window,
-            "start": data["start"], "end": data["end"], "buckets": rows,
+            "project": str(project.pk),
+            "window": window,
+            "start": data["start"],
+            "end": data["end"],
+            "buckets": rows,
         }
-    except (KeyError, TypeError, ValueError, OverflowError):
+    except KeyError, TypeError, ValueError, OverflowError:
         raise go_history.GoHistoryUnavailable from None
 
 
@@ -102,7 +115,9 @@ class ProjectDeliveryThroughputView(ControlPlaneAuthenticatedView):
     @extend_schema(
         parameters=[
             OpenApiParameter(
-                "window", str, enum=list(WINDOWS),
+                "window",
+                str,
+                enum=list(WINDOWS),
                 description="Retained delivery cohort on active destinations (default 24h).",
             ),
         ],
@@ -115,10 +130,15 @@ class ProjectDeliveryThroughputView(ControlPlaneAuthenticatedView):
         params = request.query_params
         window = params.get("window", "24h")
         if set(params) - {"window"} or len(params.getlist("window")) > 1 or window not in WINDOWS:
-            raise ValidationError({"window": "Choose 1h, 24h, 7d or 30d."})
-        # Honor the existing longer-window analytics entitlement.
-        if window == "30d":
-            require_plan_feature(project, "advanced_analytics")
+            raise ValidationError(
+                {"window": "Choose 1h, 24h or 7–360 days within your retention period."}
+            )
+        if (
+            settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED
+            and window.endswith("d")
+            and int(window[:-1]) > history_days(project.account_id)
+        ):
+            raise PermissionDenied("Range exceeds retained history.")
         if go_history.uses_go_history(project):
             data = go_history._read(project, "delivery-throughput/", {"window": window})
         else:

@@ -9,6 +9,7 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 
 from apps.api_keys.capabilities import (
     scoped_event_keys_available,
@@ -54,7 +55,17 @@ class ProjectAPIKeyScopeCatalogView(ControlPlaneAuthenticatedView):
         )
 
 
+class KeyCreationThrottle(UserRateThrottle):
+    scope = "project_key_creation"
+    rate = "30/min"
+
+    def get_cache_key(self, request, view):
+        return super().get_cache_key(request, view) if request.method == "POST" else None
+
+
 class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
+    throttle_classes = [*ControlPlaneAuthenticatedView.throttle_classes, KeyCreationThrottle]
+
     @extend_schema(responses=ControlAPIKeySerializer(many=True))
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
