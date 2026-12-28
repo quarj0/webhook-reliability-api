@@ -95,6 +95,7 @@ function BillingManagerContent({
     ? advertisedMax : 1;
   const flexBundles = selectedBundles <= flexMax ? selectedBundles : 1;
   const paidCheckoutPending = useRef(false);
+  const [sandboxQuote, setSandboxQuote] = useState<((plan: "flex" | "team") => void) | null>(null);
   const [paidCheckoutUnknown, setPaidCheckoutUnknown] = useState(false);
   const notificationCredits = parseNotificationCredits(initial.notification_credits);
 
@@ -370,12 +371,14 @@ function BillingManagerContent({
           flexCreditsRemain={planCode === "flex" && credits > 0}
           blocked={busy || renewalPending || paidCheckoutUnknown}
           checkoutReturnKey={checkoutReturnKey}
+          onReady={setSandboxQuote}
         /> : null}
         checkoutBlocked={!quoteVerified || quoteStale || renewalPending || paidCheckoutUnknown}
         activeTeam={activeTeam}
         busy={busy}
         needsFlexFirst={planCode === "flex" && credits > 0}
         onCheckout={plan => void checkout(plan)}
+        onSandboxQuote={sandboxQuote ?? undefined}
         teamAction={canOptIn && !renewalEnabled && initial.plans.team ? (
           <label className="flex items-start gap-2 text-xs text-zinc-400">
             <input type="checkbox" checked={optIn} disabled={busy} onChange={event => setOptIn(event.target.checked)} />

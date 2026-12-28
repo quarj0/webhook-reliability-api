@@ -7,6 +7,7 @@ import { formatMoney } from "@/lib/display-currency";
 import type { BillingResponse } from "@/lib/console-entities";
 import { validUnits } from "@/lib/dashboard-allowance";
 import type { UsdOffer } from "@/lib/usd-checkout";
+import { PLAN_TIERS } from "./dashboard-preview-data";
 
 const labels = { free: "Free", flex: "Flex", team: "Team" } as const;
 const planHighlights = {
@@ -35,6 +36,7 @@ type Props = {
   needsFlexFirst: boolean;
   teamAction: ReactNode;
   onCheckout: (plan: "flex" | "team") => void;
+  onSandboxQuote?: (plan: "flex" | "team") => void;
   priceTools: ReactNode;
   providerNotice: ReactNode;
   terms: ReactNode;
@@ -43,7 +45,7 @@ type Props = {
 export function DashboardBillingPlans({
   snapshot, allowance, features, flexBundles, checkoutMode,
   sandboxOffers, sandboxCheckout, checkoutBlocked, activeTeam, busy, needsFlexFirst, teamAction,
-  onCheckout, priceTools, providerNotice, terms,
+  onCheckout, onSandboxQuote, priceTools, providerNotice, terms,
 }: Props) {
   const effectivePlan = allowance?.effective_plan ?? snapshot.subscription.plan_code;
   const freeCount = snapshot.free_monthly_event_quota
@@ -65,6 +67,9 @@ export function DashboardBillingPlans({
         const listOffer = sandboxOffers?.find(entry => entry.plan_code === code && (!isFlex || entry.flex_bundles === 1));
         const amount = isFlex ? flexCount : code === "team" ? plan?.monthly_event_quota : freeCount;
         const featureEntries = planHighlights[code].filter(key => snapshot.plan_feature_catalog?.[code]?.[key] === true && features[key]);
+        const featureLines = featureEntries.length
+          ? featureEntries.map(key => features[key])
+          : PLAN_TIERS.find(plan => plan.id === code)?.features ?? [];
         const verifiedAmount = isFlex && listOffer ? listOffer.credits_per_purchase : amount;
         return <article className={card + (current ? " border-indigo-500/60" : " border-zinc-800/90")} key={code}>
           <div className="space-y-2">
@@ -89,15 +94,18 @@ export function DashboardBillingPlans({
                 : "Allowance not reported"}
             </p>
             {plan?.description && <p className="text-xs text-zinc-400">{plan.description}</p>}
-            {featureEntries.length > 0 && <ul className="space-y-1.5 pt-2 text-xs text-zinc-400" aria-label={label + " plan features"}>
-              {featureEntries.map(key => <li key={key} className="flex items-start gap-2">
-                <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" /><span>{features[key]}</span>
+            {featureLines.length > 0 && <ul className="space-y-1.5 pt-2 text-xs text-zinc-400" aria-label={label + " plan features"}>
+              {featureLines.map(line => <li key={line} className="flex items-start gap-2">
+                <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" /><span>{line}</span>
               </li>)}
             </ul>}
             {code === "team" && checkoutMode === "legacy" && !activeTeam && teamAction}
           </div>
           {code === "free" ? <p className={inactive}>{current ? "Active Subscription" : "No payment required"}</p>
-            : checkoutMode === "sandbox" ? listOffer && <a className={inactive} href="#dashboard-checkout-quote">Review a checkout quote</a>
+            : checkoutMode === "sandbox" ? listOffer ? <button type="button" className={button}
+              disabled={checkoutBlocked || busy} onClick={() => onSandboxQuote?.(code)}>
+              {isFlex ? "Get Flex quote" : current ? "Renew Team" : "Get Team quote"}
+            </button> : <p className={inactive}>No verified checkout offer</p>
             : !plan || activeTeam || (code === "team" && needsFlexFirst) ? <p className={inactive}>
               {current ? "Active Subscription" : activeTeam ? "Not an add-on to Team" : !plan ? "No verified checkout offer" : "Use remaining Flex credits first"}
             </p> : checkoutMode === "legacy" && <button type="button" className={button}

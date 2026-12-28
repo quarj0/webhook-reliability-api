@@ -53,9 +53,10 @@ type Props = {
   flexCreditsRemain: boolean;
   blocked: boolean;
   checkoutReturnKey: string;
+  onReady?: (request: (plan: "flex" | "team") => void) => void;
 };
 
-export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain, blocked, checkoutReturnKey }: Props) {
+export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain, blocked, checkoutReturnKey, onReady }: Props) {
   const [bundles, setBundles] = useState(1);
   const [quote, setQuote] = useState<{ offer: UsdOffer; details: UsdQuote } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -63,8 +64,22 @@ export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
   const [notice, setNotice] = useState("");
   const lock = useRef(false);
   const flex = offers.filter(offer => offer.plan_code === "flex");
-  const available = offers.filter(offer => offer.plan_code === "team" || offer.flex_bundles === bundles);
   const dollars = (offer: UsdOffer) => formatMoney("USD", offer.list_amount_minor / 100);
+  const requestQuoteRef = useRef<(offer: UsdOffer) => void>(() => {});
+  const offersRef = useRef(offers);
+  offersRef.current = offers;
+  const bundlesRef = useRef(bundles);
+  bundlesRef.current = bundles;
+  useEffect(() => {
+    onReady?.((plan) => {
+      const currentOffers = offersRef.current;
+      const offer = plan === "team"
+        ? currentOffers.find(item => item.plan_code === "team")
+        : currentOffers.find(item => item.plan_code === "flex" && item.flex_bundles === bundlesRef.current)
+          ?? currentOffers.find(item => item.plan_code === "flex");
+      if (offer) void requestQuoteRef.current(offer);
+    });
+  }, [onReady]);
 
   useEffect(() => {
     if (!quote) return;
@@ -99,6 +114,8 @@ export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
       setBusy(false);
     }
   }
+
+  requestQuoteRef.current = requestQuote;
 
   async function confirm() {
     if (!quote || lock.current || blocked || unknown) return;
@@ -139,70 +156,48 @@ export function UsdSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
   }
 
   return (
-    <div aria-label="USD test checkout">
-      <p className="workspace-muted mb-3">
-        <strong>Upgrading from Free?</strong> Your 50,000 monthly Free events do not carry over.
-        Flex uses purchased credits, and Team has its own prepaid allowance.
-      </p>
-      <div className="workspace-plan-grid billing-plan-options">
-        {available.filter(offer => !activeTeam || offer.plan_code === "team").map(offer => (
-          <article className="workspace-plan billing-plan-row" key={offer.plan_code}>
-            <div className="billing-plan-copy">
-              <h3>{offer.plan_code === "flex" ? "Flex" : "Team"}</h3>
-              {offer.plan_code === "flex" && <label className="workspace-field">
-                <span>Credits to buy</span>
-                <select value={bundles} disabled={busy || unknown} onChange={event => {
-                  setBundles(Number(event.target.value));
-                  setQuote(null);
-                  setNotice("");
-                }}>
-                  {flex.map(pack => <option key={pack.flex_bundles} value={pack.flex_bundles}>
-                    {dollars(pack)} · {pack.credits_per_purchase.toLocaleString("en-GB")} credits
-                  </option>)}
-                </select>
-              </label>}
-            </div>
-            <div className="billing-plan-controls">
-              <span className="billing-offer-price">
-                <span>{dollars(offer)}</span>
-                <span>{offer.plan_code === "team" ? " / 30 days" : " / " +
-                  offer.credits_per_purchase.toLocaleString("en-GB") + " event credits"}</span>
-              </span>
-              {offer.plan_code === "team" && flexCreditsRemain && !activeTeam
-                ? <span className="workspace-muted">Use remaining Flex credits first</span>
-                : <button type="button" className="workspace-button"
-                  disabled={busy || unknown || blocked || activeTeam}
-                  onClick={() => void requestQuote(offer)}>
-                  {activeTeam ? "Current plan" : "Get " + (offer.plan_code === "team" ? "Team" : "Flex") + " quote"}
-                </button>}
-            </div>
-          </article>
-        ))}
-      </div>
-      {quote && <section className="workspace-card" aria-label="Review checkout quote">
-        <h3>Review checkout quote</h3>
-        <p>USD price: <strong>{dollars(quote.offer)}</strong></p>
-        <p>Paystack charge: <strong>{formatMoney("GHS", quote.details.amount_minor / 100)}</strong></p>
-        <p className="workspace-muted">Paystack test mode. No real charge.</p>
+    <div aria-label="USD test checkout" className="space-y-3">
+      {flex.length > 1 && <label className="block max-w-sm space-y-1.5 text-xs text-zinc-400">
+        <span>Credits to buy</span>
+        <select className="w-full bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 font-mono text-zinc-100"
+          value={bundles} disabled={busy || unknown} onChange={event => {
+            setBundles(Number(event.target.value));
+            setQuote(null);
+            setNotice("");
+          }}>
+          {flex.map(pack => <option key={pack.flex_bundles} value={pack.flex_bundles}>
+            {dollars(pack)} · {pack.credits_per_purchase.toLocaleString("en-GB")} credits
+          </option>)}
+        </select>
+      </label>}
+      {quote && <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3" aria-label="Review checkout quote">
+        <h3 className="text-sm font-semibold text-zinc-100">Review checkout quote</h3>
+        <p className="text-zinc-200">USD price: <strong>{dollars(quote.offer)}</strong></p>
+        <p className="text-zinc-200">Paystack charge: <strong>{formatMoney("GHS", quote.details.amount_minor / 100)}</strong></p>
+        <p className="text-zinc-400">Paystack test mode. No real charge.</p>
         {quote.offer.plan_code === "team" && (
-          <p className="workspace-muted">This checkout does not enable automatic renewal.</p>
+          <p className="text-zinc-400">This checkout does not enable automatic renewal.</p>
         )}
-        <p className="workspace-muted">
+        {flexCreditsRemain && quote.offer.plan_code === "team" && !activeTeam && (
+          <p className="text-zinc-400">Use remaining Flex credits first.</p>
+        )}
+        <p className="text-zinc-400">
           Quote expires {new Date(quote.details.expires_at).toLocaleTimeString()}.
         </p>
-        <div className="mt-4 grid gap-3">
-          <button type="button" className="workspace-button" disabled={busy || blocked || unknown}
+        <div className="grid gap-2">
+          <button type="button" className="w-full py-2 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
+            disabled={busy || blocked || unknown || (quote.offer.plan_code === "team" && flexCreditsRemain && !activeTeam)}
             onClick={() => void confirm()}>Confirm and continue to Paystack</button>
-          <button type="button" className="workspace-button workspace-button-alt" disabled={busy}
-            onClick={() => setQuote(null)}>Cancel</button>
+          <button type="button" className="w-full py-2 rounded-lg text-xs font-medium bg-zinc-900 border border-zinc-800 text-zinc-200 disabled:opacity-50"
+            disabled={busy} onClick={() => setQuote(null)}>Cancel</button>
         </div>
-        <p className="workspace-muted mt-3">
+        <p className="text-zinc-500">
           <a className="underline" href={FX_ATTRIBUTION} target="_blank" rel="noopener noreferrer">
             Rates by ExchangeRate-API
           </a>
         </p>
       </section>}
-      {notice && <p role="status">{notice}</p>}
+      {notice && <p role="status" className="text-zinc-300">{notice}</p>}
     </div>
   );
 }

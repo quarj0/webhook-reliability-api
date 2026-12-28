@@ -565,12 +565,9 @@ test('invalid credit quantities do not create billing records and valid local pu
   await page.goto('/dashboard');
   await page.getByRole('button',{name:'Production',exact:true}).click();
   await navigate(page,'Billing & Quota');
-  const amount=page.getByLabel('Custom Credit Amount',{exact:true});
-  await amount.fill('4999');
-  await expect(page.getByRole('button',{name:/Buy .* Flex Credits/})).toBeDisabled();
+  await expect(page.getByLabel('Custom Credit Amount')).toHaveCount(0);
   await expect(page.getByText('No payment history yet.',{exact:true})).toBeVisible();
-  await amount.fill('25000');
-  await page.getByRole('button',{name:/Buy 25,000 Flex Credits/}).click();
+  await page.getByRole('button',{name:/Buy 50,000 Flex Credits/}).click();
   await expect(page.getByRole('row').filter({hasText:'Flex Prepaid Credit Pack'})).toBeVisible();
   await page.getByRole('button',{name:'Testing',exact:true}).click();
   await expect(page.getByRole('row').filter({hasText:'PREVIEW_FLEX_'})).toHaveCount(0);

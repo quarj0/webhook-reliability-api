@@ -246,16 +246,18 @@ export function DestinationsSection({
                               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
                                 Rate & Concurrency
                               </span>
-                              <span className="font-mono text-zinc-200 mt-0.5 block">
-                                {recoveryMetricsLocked ? "—" : ep.rateLimit} • {recoveryMetricsLocked ? "—" : ep.concurrency}
+                              <span className="font-mono text-zinc-200 mt-0.5 block"
+                                title={recoveryMetricsLocked ? "Dispatch rate and concurrency are reported with Team recovery." : undefined}>
+                                {recoveryMetricsLocked ? "Requires Team" : `${ep.rateLimit} • ${ep.concurrency}`}
                               </span>
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
                               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
                                 Queue / Oldest Age
                               </span>
-                              <span className="font-mono text-zinc-200 mt-0.5 block">
-                                {recoveryMetricsLocked ? "—" : formatQueueDepth(ep.queueDepth)} • {recoveryMetricsLocked ? "—" : ep.oldestPending}
+                              <span className="font-mono text-zinc-200 mt-0.5 block"
+                                title={recoveryMetricsLocked ? "Queue depth and oldest pending age are reported with Team recovery." : undefined}>
+                                {recoveryMetricsLocked ? "Requires Team" : `${formatQueueDepth(ep.queueDepth)} • ${ep.oldestPending}`}
                               </span>
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800 flex items-center justify-between gap-2">

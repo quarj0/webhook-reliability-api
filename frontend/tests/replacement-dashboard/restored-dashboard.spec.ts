@@ -564,7 +564,8 @@ test('workspace stays separate while the signed-in profile and email follow the 
   await expect(page.getByText(/8\.8\.8\.8|IP: Not recorded/)).toHaveCount(0);
   await page.getByLabel('Full Name',{exact:true}).fill('Testing profile');
   await page.getByRole('button',{name:'Save',exact:true}).click();
-  await expect(page.locator('aside')).toContainText('Testing profile');
+  await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Testing profile');
+  await expect(page.locator('aside')).toContainText('Support');
   await page.getByLabel('New Email Address').fill(email);
   await page.getByRole('button',{name:'Send Verification',exact:true}).click();
   for (const code of ['000000','123456']) {
@@ -572,7 +573,8 @@ test('workspace stays separate while the signed-in profile and email follow the 
     await page.getByRole('button',{name:'Verify & Switch',exact:true}).click();
     if (code === '000000') await expect(page.getByText('Invalid code.')).toBeVisible();
   }
-  await expect(page.locator('aside')).toContainText(email);
+  await expect(page.getByText(email)).toBeVisible();
+  await expect(page.locator('aside')).not.toContainText(email);
   await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Testing profile');
   await navigate(page,'Workspace & Team');
@@ -582,7 +584,8 @@ test('workspace stays separate while the signed-in profile and email follow the 
   await page.reload();
   await navigate(page,'Account Settings');
   await expect(page.getByLabel('Full Name',{exact:true})).toHaveValue('Testing profile');
-  await expect(page.locator('aside')).toContainText(email);
+  await expect(page.getByText(email)).toBeVisible();
+  await expect(page.locator('aside')).not.toContainText(email);
   expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(email);
 });
 
@@ -880,13 +883,10 @@ test('invalid Testing credit quantities do not create local receipts or reach li
   await mockEmptyProductionInventory(page);
   await page.goto('/dashboard');
   await navigate(page,'Billing & Quota');
-  const amount=page.getByLabel('Custom Credit Amount',{exact:true});
-  await amount.fill('4999');
-  await expect(page.getByRole('button',{name:/Buy .* Flex Credits/})).toBeDisabled();
+  await expect(page.getByLabel('Custom Credit Amount')).toHaveCount(0);
   const receipt=page.getByRole('row').filter({hasText:'PREVIEW_FLEX_'});
   await expect(receipt).toHaveCount(0);
-  await amount.fill('25000');
-  await page.getByRole('button',{name:/Buy 25,000 Flex Credits/}).click();
+  await page.getByRole('button',{name:/Buy 50,000 Flex Credits/}).click();
   await expect(receipt).toHaveCount(1);
   await page.getByRole('button',{name:'Production',exact:true}).click();
   await expect(page.getByText(/Billing is unavailable for this project/)).toBeVisible();
@@ -934,8 +934,7 @@ test('preview billing stays in memory, isolates modes and clears legacy receipts
   )).toBe(false);
   await assertNoReceipts();
 
-  await page.getByLabel('Custom Credit Amount',{exact:true}).fill('25000');
-  await page.getByRole('button',{name:/Buy 25,000 Flex Credits/}).click();
+  await page.getByRole('button',{name:/Buy 50,000 Flex Credits/}).click();
   const row = page.getByRole('row').filter({hasText: 'PREVIEW_FLEX_'});
   await expect(row).toBeVisible();
   await assertNoReceipts();

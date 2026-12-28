@@ -43,7 +43,8 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
   const refresh = useCallback(() => setVersion(value => value + 1), []);
   const visibleProject = billingProject(projectId) !== null && project?.id === projectId;
   const owner = visibleProject && project?.role === "owner";
-  const usdCheckout = useUsdCheckout(owner ? "/api/control/projects/" + projectId + "/billing" : "");
+  const [loadedProject, setLoadedProject] = useState<string | null>(null);
+  const usdCheckout = useUsdCheckout(owner && loadedProject === projectId ? "/api/control/projects/" + projectId + "/billing" : "");
 
   useEffect(() => {
     if (!owner) return;
@@ -62,11 +63,13 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
       const allowance = await loadBillingAllowance(data, () => allowanceRequest);
       if (!controller.signal.aborted) {
         setSnapshot({ projectId, data, allowance });
+        setLoadedProject(projectId);
         setFailedProject(null);
       }
     }).catch(() => {
       if (!controller.signal.aborted) {
         setSnapshot(null);
+        setLoadedProject(null);
         setFailedProject(projectId);
       }
     });
