@@ -81,7 +81,9 @@ func (s privateControlStore) wireHandler(w http.ResponseWriter,r *http.Request) 
     w.Header().Set(privateVersionedControlMarker,"1")
     keys,proofs:=r.Header.Values("X-Hookstride-Control-Key"),r.Header.Values("X-Hookstride-Control-Proof")
     if len(keys)!=1 || len(keys[0])!=64 || len(proofs)!=1 || len(proofs[0])!=86 ||
-        r.Header.Get("Authorization")!="" || r.URL.RawQuery!="" {
+        r.Host!="hookstride-go-dashboard:8092" || r.Header.Get("Content-Type")!="application/json" ||
+        r.Header.Get("Content-Encoding")!="" || r.Header.Get("Authorization")!="" ||
+        r.URL.RawQuery!="" || r.URL.ForceQuery {
         writeStoreError(w,errAuthorization);return
     }
     body,err:=io.ReadAll(http.MaxBytesReader(w,r.Body,4096))

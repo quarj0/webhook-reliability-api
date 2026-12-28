@@ -25,6 +25,7 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken
+from apps.events import go_dashboard_replay, versioned_control_bridge
 from apps.events.go_dashboard_replay import locked_replay_project as locked_dashboard_project
 from apps.webhooks.models import Endpoint
 
@@ -223,8 +224,14 @@ class GoStudioSessionView(ControlPlaneAuthenticatedView):
         account_id, handoff = project.account_id, project.django_admission_epoch
         user_id, token_id = request.user.pk, request.auth.pk
         try:
-            _command(project, destination)
-        except UnconfirmedStudioCommand:
+            if versioned_control_bridge.has_source_history(project.account_id):
+                if not versioned_control_bridge.studio_capability(
+                    request,project_id,destination_id,
+                ):
+                    raise UnconfirmedStudioCommand
+            else:
+                _command(project, destination)
+        except (UnconfirmedStudioCommand,go_dashboard_replay.GoReplayUnavailable):
             return Response(
                 {"detail": "Live Studio is not ready for this destination."},
                 status=503,
@@ -262,7 +269,6 @@ class GoStudioSessionView(ControlPlaneAuthenticatedView):
     @extend_schema(
         request=GoTestInput, responses={202: dict, 400: dict, 409: dict, 429: dict, 503: dict}
     )
-    @transaction.atomic
     def post(self, request, project_id, destination_id):
         _require_dashboard_session(request)
         if (
@@ -280,9 +286,30 @@ class GoStudioSessionView(ControlPlaneAuthenticatedView):
         draft = data.validated_data
         if self.quick:
             draft = {**draft, "event_type": "webhook.test", "payload_json": _QUICK_PAYLOAD}
+
+        project,member=get_project_membership(request.user,project_id)
+        require_role(member,AccountMembership.Role.DEVELOPER)
+        if versioned_control_bridge.has_source_history(project.account_id):
+            _destination(project,destination_id)
+            receipt=versioned_control_bridge.studio(
+                request,project_id,destination_id,studio=not self.quick,
+                request_id=draft["request_id"],event_type=draft["event_type"],
+                payload_json=draft["payload_json"],
+            )
+            receipt.update(
+                workflow=QUICK_WORKFLOW if self.quick else TEST_STUDIO_WORKFLOW,
+                authorization="dashboard_session",
+            )
+            return Response(receipt,status=202,headers=_headers)
+        return self._legacy_post(request,project_id,destination_id,draft)
+
+    @transaction.atomic
+    def _legacy_post(self,request,project_id,destination_id,draft):
         # Reuse only Django's locked membership/session/SAML authority. The
         # replay token and all public project credentials are unrelated.
         project = locked_dashboard_project(request, project_id)
+        if versioned_control_bridge.has_source_history(project.account_id):
+            raise go_dashboard_replay.GoReplayUnavailable
         _require_dashboard_session(request, locked=True)
         destination = _destination(project, destination_id, lock=True)
         try:
@@ -325,7 +352,7 @@ class GoStudioSessionView(ControlPlaneAuthenticatedView):
                 "id": receipt["id"],
                 "project": str(project_id),
                 "destination": str(destination_id),
-                "request_id": str(data.validated_data["request_id"]),
+                "request_id": str(draft["request_id"]),
                 "workflow": QUICK_WORKFLOW if self.quick else TEST_STUDIO_WORKFLOW,
                 "authorization": "dashboard_session",
             },

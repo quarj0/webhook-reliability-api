@@ -4,7 +4,9 @@ import json
 from datetime import datetime
 from uuid import UUID, uuid4
 
+import anyio
 import httpx
+from asgiref.sync import async_to_sync
 from django.conf import settings
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
@@ -12,9 +14,13 @@ from apps.billing.models import CustomWorkspacePeriod, EventPlanFreePeriod, Even
 from apps.events import go_dashboard_replay
 from apps.events.versioned_control_command import CONTRACT, prepare_command
 
-_client = httpx.Client(
-    timeout=httpx.Timeout(12.0, connect=2.0), follow_redirects=False, trust_env=False,
-)
+
+def _client():
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(4.0,connect=2.0),follow_redirects=False,trust_env=False,
+    )
+
+
 _PATH = "/internal/v2/dashboard-control/"
 _MARKER = "X-Hookstride-Versioned-Control-V1"
 
@@ -38,50 +44,58 @@ def _require_uuid(value):
     return value
 
 
+async def _exchange(body,key_id,proof):
+    # One hard total deadline includes connection, fragmented response and
+    # joined teardown; no detached worker or mutating retry.
+    with anyio.fail_after(12.0):
+        async with _client() as client:
+            async with client.stream(
+                "POST",settings.GO_STUDIO_PRIVATE_ORIGIN+_PATH,
+                headers={
+                    "X-Hookstride-Control-Key":key_id,"X-Hookstride-Control-Proof":proof,
+                    "Content-Type":"application/json","Accept-Encoding":"identity",
+                },
+                content=body,
+            ) as response:
+                if (
+                    response.headers.get_list("X-Hookstride-Data-Plane")!=["go"]
+                    or response.headers.get_list(_MARKER)!=["1"]
+                    or response.headers.get_list("Content-Encoding") not in ([],["identity"])
+                ):
+                    raise go_dashboard_replay.GoReplayUnavailable
+                raw=bytearray()
+                async for chunk in response.aiter_raw():
+                    if len(raw)+len(chunk)>64*1024:
+                        raise go_dashboard_replay.GoReplayUnavailable
+                    raw.extend(chunk)
+                receipt=json.loads(raw)
+                if not isinstance(receipt,dict):
+                    raise go_dashboard_replay.GoReplayUnavailable
+                return response.status_code,receipt
+
+
 def _request(request, project_id, **selection):
-    # The reviewed private origin is not derived from browser input, public
-    # API origin, provider data or redirects. This service is unpublished.
+    # The exact reviewed private origin is not derived from browser input.
     if settings.GO_STUDIO_PRIVATE_ORIGIN != "http://hookstride-go-dashboard:8092":
         raise go_dashboard_replay.GoReplayUnavailable
-    body, key_id, proof = prepare_command(request, project_id, **selection)
-    command = json.loads(body)
+    body,key_id,proof=prepare_command(request,project_id,**selection)
+    command=json.loads(body)
     try:
-        with _client.stream(
-            "POST", settings.GO_STUDIO_PRIVATE_ORIGIN + _PATH,
-            headers={
-                "X-Hookstride-Control-Key": key_id,
-                "X-Hookstride-Control-Proof": proof,
-                "Content-Type": "application/json",
-            },
-            content=body,
-        ) as response:
-            if (
-                response.headers.get("X-Hookstride-Data-Plane") != "go"
-                or response.headers.get(_MARKER) != "1"
-            ):
-                raise go_dashboard_replay.GoReplayUnavailable
-            data = bytearray()
-            for chunk in response.iter_bytes():
-                if len(data) + len(chunk) > 64 * 1024:
-                    raise go_dashboard_replay.GoReplayUnavailable
-                data.extend(chunk)
-            receipt = json.loads(data)
-            if not isinstance(receipt, dict):
-                raise go_dashboard_replay.GoReplayUnavailable
-            if response.status_code == 401:
-                raise PermissionDenied("Current dashboard session authority is unavailable.")
-            if response.status_code == 404:
-                raise NotFound("Event or destination not found.")
-            if response.status_code == 409:
-                raise go_dashboard_replay.GoReplayConflict
-            if response.status_code == 429:
-                raise go_dashboard_replay.GoReplayQuota
-            if response.status_code == 400:
-                raise ValidationError("The requested operation is unavailable.")
-            if response.status_code not in {200, 201, 202}:
-                raise go_dashboard_replay.GoReplayUnavailable
-            return response.status_code, receipt, command
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
+        status,receipt=async_to_sync(_exchange)(body,key_id,proof)
+        if status==401:
+            raise PermissionDenied("Current dashboard session authority is unavailable.")
+        if status==404:
+            raise NotFound("Event or destination not found.")
+        if status==409:
+            raise go_dashboard_replay.GoReplayConflict
+        if status==429:
+            raise go_dashboard_replay.GoReplayQuota
+        if status==400:
+            raise ValidationError("The requested operation is unavailable.")
+        if status not in {200,201,202}:
+            raise go_dashboard_replay.GoReplayUnavailable
+        return status,receipt,command
+    except (httpx.HTTPError,httpx.InvalidURL,ValueError,TypeError,TimeoutError,RecursionError):
         raise go_dashboard_replay.GoReplayUnavailable from None
 
 
@@ -140,6 +154,17 @@ def studio(request, project_id, destination_id, *, studio, request_id, event_typ
     if deadline is not None:
         result["credit_hold_expires_at"] = deadline
     return result
+
+
+def studio_capability(request,project_id,destination_id):
+    status,receipt,command=_request(
+        request,project_id,action="studio_capability",request_id=uuid4(),destination_id=destination_id,
+    )
+    return (
+        status==200 and _validate_scope(receipt,command)
+        and receipt.get("destination")==command["destination"]
+        and receipt.get("single") is True
+    )
 
 
 def capability(request, project_id):

@@ -276,6 +276,7 @@ BEGIN
  RETURN jsonb_build_object('contract',command->>'contract','project',command->>'project',
   'workspace',command->>'workspace','handoff',command->>'handoff','generation',generation,
   'target',pin.target_id,'manifest',pin.runtime_manifest_digest,'request_id',command->>'request_id',
+  'destination',command->>'destination',
   'single',true,'bulk',coalesce(selected_plan IN('flex','team','custom'),false),'max_batch',25);
 END;
 $cap$;
