@@ -6,6 +6,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.conf import settings
+from django.db import connections
 
 
 def studio_signer():
@@ -56,6 +57,11 @@ def publish_versioned_control_verifier(sender, using, apps=None):
     try:
         model = (apps or sender.apps).get_model("destinations", "VersionedControlVerifier")
     except LookupError:
+        return
+    # MigrationExecutor's historical test schema may intentionally lack
+    # this later table even when the live app registry knows its model.
+    # No verifier means the new private authority remains unavailable.
+    if model._meta.db_table not in connections[using].introspection.table_names():
         return
     try:
         _, key = versioned_control_signer()

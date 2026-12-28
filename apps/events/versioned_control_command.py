@@ -113,27 +113,15 @@ def _prepare_locked(request,project_id,*,action,request_id,destination_id,event_
     command["expires_at"] = command["issued_at"] + 15
     with connection.cursor() as cursor:
         cursor.execute(
-            """SELECT p.versioned_billing_target_id,p.config_generation,pin.runtime_manifest_digest
-               FROM hookstride_data.projects p
-               JOIN hookstride_data.versioned_billing_connection_pin pin
-                 ON pin.singleton AND pin.target_id=p.versioned_billing_target_id
-               WHERE p.id=%s AND p.versioned_delivery_target_id=pin.target_id
-                 AND p.delivery_authority_handoff_epoch=%s
-               FOR SHARE OF p,pin NOWAIT""",
-            (project.pk, project.django_admission_epoch),
+            "SELECT * FROM hookstride_data.versioned_private_control_source_descriptor("
+            "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (actor,token.pk,member.pk,project.account_id,project.pk,project.django_admission_epoch,
+             member.role,action,command["expires_at"],token.dashboard_without_mfa),
         )
         descriptor = cursor.fetchone()
         if descriptor is None:
             raise PermissionDenied("Current versioned project authority is unavailable.")
         target, generation, manifest = descriptor
-        cursor.execute(
-            "SELECT hookstride_data.versioned_private_control_scope("
-            "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-            (actor,token.pk,member.pk,project.account_id,project.pk,project.django_admission_epoch,
-             generation,member.role,action,command["expires_at"],token.dashboard_without_mfa),
-        )
-        if cursor.fetchone() != (generation,):
-            raise PermissionDenied("Current versioned project authority is unavailable.")
     command.update(target=str(target), manifest=manifest, generation=generation)
     if action in {"studio", "quick", "studio_capability"}:
         endpoint = Endpoint.objects.select_for_update(nowait=True).filter(

@@ -194,11 +194,14 @@ func main() {
 		routerDSN: os.Getenv("HOOKSTRIDE_BILLING_ROUTER_DATABASE_URL"),
 		outboundDSN: os.Getenv("HOOKSTRIDE_BILLING_OUTBOUND_DATABASE_URL"),
 		inboundDSN: os.Getenv("HOOKSTRIDE_BILLING_INBOUND_DATABASE_URL"),
+		privateListenerDSN: os.Getenv("HOOKSTRIDE_BILLING_PRIVATE_LISTENER_DATABASE_URL"),
+		privateWriterDSN: os.Getenv("HOOKSTRIDE_BILLING_PRIVATE_WRITER_DATABASE_URL"),
 		target: os.Getenv("HOOKSTRIDE_GO_FLEET_TARGET_ID"),
 		manifest: os.Getenv("HOOKSTRIDE_BILLING_RUNTIME_MANIFEST"),
 	}
 	if billingSchema || billingConfig.routerDSN != "" || billingConfig.outboundDSN != "" ||
-		billingConfig.inboundDSN != "" || billingConfig.manifest != "" {
+		billingConfig.inboundDSN != "" || billingConfig.manifest != "" ||
+		billingConfig.privateListenerDSN!="" || billingConfig.privateWriterDSN!="" {
 		if !billingSchema || !fleet || idleSelection || len(sources) != 0 ||
 			os.Args[1] != "serve-public-ingress" || managedSources == nil || !managedSources.commissioned {
 			log.Fatal("versioned billing requires commissioned fleet source authority")
@@ -322,8 +325,13 @@ func main() {
 			log.Print("private Studio listener unavailable")
 		} else {
 			log.Print("private Studio listener ready on port 8092")
+			privateAPI:=api{admission:admission,writes:intake}
+			var privateStore *privateControlStore
+			if billingRuntime!=nil { privateStore=billingRuntime.private }
+			privateMux:=privateControlMux(privateAPI,
+				privateAPI.managedStudioRoutes(postgresStore{ingressReader}),privateStore)
 			studio = &http.Server{
-				Handler:           (api{admission: admission, writes: intake}).managedStudioRoutes(postgresStore{ingressReader}),
+				Handler:           privateMux,
 				ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second,
 				WriteTimeout: 7 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 4 * 1024,
 			}
