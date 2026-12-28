@@ -28,23 +28,23 @@ AUTO_REPLAY_PLAN_LIMITS = {
     "free": AutoReplayPlan(0, ()),
     "flex": AutoReplayPlan(3, (AUTO_REPLAY_ON_RECOVERY,)),
     "team": AutoReplayPlan(10, (AUTO_REPLAY_ON_RECOVERY, AUTO_REPLAY_SCHEDULED)),
+    "custom": AutoReplayPlan(10, (AUTO_REPLAY_ON_RECOVERY, AUTO_REPLAY_SCHEDULED)),
 }
 
 
 def auto_replay_plan_limits(plan_code):
-    tier = "team" if plan_code == "custom" else plan_code
-    return AUTO_REPLAY_PLAN_LIMITS.get(tier, AUTO_REPLAY_PLAN_LIMITS["free"])
+    return AUTO_REPLAY_PLAN_LIMITS.get(plan_code, AUTO_REPLAY_PLAN_LIMITS["free"])
 
 
 # Owner-approved polling packaging. Keep these limits in the canonical plan
 # policy, but do not expose them as active capabilities before runtime acceptance.
 # Enterprise limits will come from the approved custom contract, not an
 # unbounded fallback. Unknown plans receive no polling allocation.
-POLLING_CONSUMER_GROUP_LIMITS = {"free": 1, "flex": 3, "team": 10}
+POLLING_CONSUMER_GROUP_LIMITS = {"free": 1, "flex": 3, "team": 10, "custom": 10}
 
 
 def polling_consumer_group_limit(plan_code):
-    return POLLING_CONSUMER_GROUP_LIMITS.get("team" if plan_code == "custom" else plan_code, 0)
+    return POLLING_CONSUMER_GROUP_LIMITS.get(plan_code, 0)
 
 # Keep purchases and historical allowances in the existing billing records.
 # These ceilings govern new resource admissions and never multiply on renewal.
@@ -81,14 +81,14 @@ RESOURCE_LIMITS = {
 CUSTOMER_PORTAL_PLANS = frozenset({"flex", "team", "custom"})
 
 FEATURE_PLANS = {
-    "advanced_routing": frozenset({"flex", "team"}),
-    "payload_transformations": frozenset({"flex", "team"}),
-    "slack_alerts": frozenset({"flex", "team"}),
-    "paid_notification_credits": frozenset({"flex", "team"}),
-    "custom_webhook_alerts": frozenset({"team"}),
-    "bulk_replay": frozenset({"flex", "team"}),
-    "advanced_recovery": frozenset({"team"}),
-    "advanced_analytics": frozenset({"team"}),
+    "advanced_routing": frozenset({"flex", "team", "custom"}),
+    "payload_transformations": frozenset({"flex", "team", "custom"}),
+    "slack_alerts": frozenset({"flex", "team", "custom"}),
+    "paid_notification_credits": frozenset({"flex", "team", "custom"}),
+    "custom_webhook_alerts": frozenset({"team", "custom"}),
+    "bulk_replay": frozenset({"flex", "team", "custom"}),
+    "advanced_recovery": frozenset({"team", "custom"}),
+    "advanced_analytics": frozenset({"team", "custom"}),
 }
 
 
@@ -137,6 +137,10 @@ def plan_resource_limits(resource, setting_suffix):
             limits[plan] = min(approved, configured)
         else:
             limits[plan] = configured
+    # Custom inherits only existing standard Team ceilings. Its configured
+    # project allowance is resolved from the verified paid period, not here.
+    if resource != "active_projects":
+        limits["custom"] = limits["team"]
     return limits
 
 

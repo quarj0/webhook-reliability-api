@@ -19,7 +19,7 @@ var inboundMTLSBoundSchema string
 var inboundMTLSPublishSchema string
 
 type boundMTLSIdentity struct {
-	external, internal, certificate             [32]byte
+	external, internal, certificate, proof      [32]byte
 	workspace, project, environment, generation string
 }
 type boundMTLSContextKey struct{}

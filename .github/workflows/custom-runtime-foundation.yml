@@ -1,0 +1,94 @@
+name: Dormant Custom runtime foundation PostgreSQL
+on:
+  push:
+    branches: ['review/dev-custom-runtime-foundation-20261227', 'review/dev-versioned-billing-current-dev-compose-20261227', 'review/dev-versioned-billing-live-dev-parity-20261228', 'review/dev-versioned-billing-schema-composition-20261228', 'review/dev-versioned-single-body-provider-parity-20261228', 'review/dev-versioned-signed-batches-typed-routing-20261228', 'review/dev-versioned-trusted-reference-parity-20261228', 'review/dev-versioned-mapped-delivery-mtls-readiness-20261228', 'review/dev-versioned-physical-service-observations-20261228', 'review/dev-versioned-paid-saml-authority-20261228', 'review/dev-versioned-billing-catalog-current-parity-20261228', 'review/dev-versioned-billing-operational-status-20261228', 'review/dev-versioned-paid-configuration-atomic-20261228', 'review/dev-versioned-paid-inbound-atomic-20261228', 'review/dev-versioned-paid-polling-atomic-20261228', 'review/dev-versioned-paid-mtls-atomic-20261228', 'review/dev-versioned-paid-replay-atomic-20261228', 'review/dev-versioned-billing-current-contract-parity-20261228', 'review/dev-versioned-private-control-source-20261228']
+    paths:
+      - .github/workflows/custom-runtime-foundation.yml
+      - apps/billing/custom_runtime.py
+      - apps/billing/custom_checkout.py
+      - apps/billing/models.py
+      - apps/billing/migrations/001*_custom*
+      - apps/billing/go_escrow.py
+      - apps/controlplane/account_erasure.py
+      - apps/webhooks/usage.py
+      - dataplane/custom_period_foundation.sql
+      - tests/test_custom_runtime_pending.py
+  pull_request:
+    branches: ['review/dev-custom-checkout-authority-20261226']
+    paths:
+      - .github/workflows/custom-runtime-foundation.yml
+      - apps/billing/custom_runtime.py
+      - apps/billing/migrations/001*_custom*
+      - dataplane/custom_period_foundation.sql
+      - tests/test_custom_runtime_pending.py
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  foundation:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: synthetic-custom-foundation
+          POSTGRES_DB: hookstride_source_test
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_source_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:synthetic-custom-foundation@127.0.0.1:55432/hookstride_source_test?sslmode=disable
+    steps:
+      - name: Require disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Verify isolated database and model graph
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
+          uv run python manage.py shell -c 'from django.db import connection; connection.ensure_connection(); assert connection.vendor=="postgresql"; assert connection.pg_version==180007; assert connection.settings_dict["HOST"]=="127.0.0.1"; assert connection.settings_dict["NAME"]=="hookstride_source_test"'
+          uv run python manage.py makemigrations --check --dry-run
+          uv run ruff check apps/billing/custom_runtime.py apps/billing/models.py apps/billing/migrations/0011_custom_period_allocation.py apps/billing/migrations/0012_custom_period_allocation_guards.py apps/billing/go_escrow.py apps/billing/custom_checkout.py apps/controlplane/account_erasure.py apps/webhooks/usage.py tests/test_custom_runtime_pending.py
+      - name: Build actual Go schema before dormant fixture installation
+        working-directory: dataplane
+        run: go build -o "$RUNNER_TEMP/custom-go-fixture" .
+      - name: Prove synthetic pending payment, exact same-DB activation and rollback
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_CUSTOM_TEST_GO_BINARY="$RUNNER_TEMP/custom-go-fixture"
+          uv run pytest -q -rs tests/test_custom_checkout_authority.py tests/test_custom_runtime_pending.py::CustomPendingRuntimeTests::test_pending_preparation_and_atomic_source_target_activation --junitxml="$RUNNER_TEMP/custom-source.xml"
+          python3 - "$RUNNER_TEMP/custom-source.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases=ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          required={"test_pending_preparation_and_atomic_source_target_activation",
+                    "test_exact_quote_consent_one_initialize_and_verified_pending_capacity",
+                    "test_zero_flex_eligible_but_new_balance_refuses_checkout"}
+          assert required <= {case.attrib["name"] for case in cases if not list(case)}
+          assert not any(case.find("skipped") is not None for case in cases)
+          PY

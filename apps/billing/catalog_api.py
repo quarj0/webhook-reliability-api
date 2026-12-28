@@ -47,3 +47,45 @@ def public_billing_catalog(request):
             },
         }
     )
+
+
+@never_cache
+@require_safe
+def public_versioned_billing_catalog(request):
+    """Canonical approved price shape, separate from per-workspace payment authority.
+
+    A public price is not a GHS payment quote, a reservation, or a promise of
+    currently commissioned runtime. Authenticated checkout remains exact and
+    independently scoped. Old schema-1 receipts preserve purchased terms.
+    """
+    from apps.billing.continuity_pricing import candidate_catalog
+    from apps.billing.pricing_preview_api import pricing_catalog_revision
+
+    catalog = candidate_catalog()
+    return JsonResponse({
+        "schema_version": 2,
+        "catalog_revision": pricing_catalog_revision(),
+        "display_currency": "USD",
+        "settlement_currency": "GHS",
+        "checkout_authority": "scoped_signed_quote",
+        "payment_available": False,
+        "catalog": catalog,
+        "credit_rollover": {
+            "free": "expires_at_calendar_end",
+            "flex": "eligible_active_prepaid_packs_only",
+            "team": "included_expires_at_period_end",
+            "custom": "included_expires_at_period_end",
+            "existing_purchases": "preserve_original_terms",
+        },
+        "credit_accounting": {
+            "outbound": "per_accepted_destination",
+            "inbound": "per_distinct_verified_notification",
+            "manual_replay": "charged_as_new_acceptance",
+            "automatic_retry": "no_additional_charge",
+            "duplicate": "no_additional_charge",
+            "storage_compression": "does_not_change_credit_units",
+            "held_for_credits": "charged_only_on_release",
+            "hold_hours": 24,
+        },
+        "pricing_envelope": "in_envelope_scoped_checkout_outside_commercial_review",
+    })

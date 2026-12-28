@@ -9,9 +9,23 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+func versionedReplayInstalled(ctx context.Context, pool *pgxpool.Pool) bool {
+	if pool == nil {
+		return false
+	}
+	var installed bool
+	err := pool.QueryRow(ctx, `SELECT coalesce(has_function_privilege(
+	    to_regprocedure('hookstride_data.refresh_versioned_replay_worker()'), 'EXECUTE'), false)`).Scan(&installed)
+	return err == nil && installed
+}
+
 func commissionedReplayMode(ctx context.Context, pool *pgxpool.Pool, fleet bool) (bool, error) {
 	if !fleet || pool == nil {
 		return false, errors.New("replay requires pinned fleet authority")
+	}
+	// The installed versioned authority is independent of legacy staging mode.
+	if versionedReplayInstalled(ctx, pool) {
+		return true, nil
 	}
 	var permitted bool
 	err := pool.QueryRow(ctx, `
@@ -36,7 +50,11 @@ func commissionedReplayMode(ctx context.Context, pool *pgxpool.Pool, fleet bool)
 
 func refreshReplayWorkerReceipt(ctx context.Context, pool *pgxpool.Pool) error {
 	var allowed bool
-	if err := pool.QueryRow(ctx, "SELECT hookstride_data.refresh_staging_replay_worker()").Scan(&allowed); err != nil || !allowed {
+	query := "SELECT hookstride_data.refresh_staging_replay_worker()"
+	if versionedReplayInstalled(ctx, pool) {
+		query = "SELECT hookstride_data.refresh_versioned_replay_worker()"
+	}
+	if err := pool.QueryRow(ctx, query).Scan(&allowed); err != nil || !allowed {
 		return errors.New("staging replay worker receipt unavailable")
 	}
 	return nil
@@ -97,3 +115,4 @@ func runFleetScheduledReplay(ctx context.Context, store postgresStore) {
 		cancel()
 	}
 }
+

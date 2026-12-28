@@ -1,0 +1,72 @@
+"""Bounded current source/target readiness evidence; never a commercial grant."""
+
+from dataclasses import dataclass
+from uuid import UUID
+
+from django.db import DatabaseError, connection, transaction
+
+REQUIRED_COMPONENTS = frozenset({
+    "base", "router", "outbound", "inbound", "event_scope", "custom_scope",
+    "replay_worker", "replay_publisher", "polling_runtime", "polling_publisher", "polling_control",
+    "inbound_scope", "mtls_publisher", "mtls_inbound_publisher", "mtls_listener", "mtls_writer",
+    "hold_worker", "hold_notice",
+})
+
+
+@dataclass(frozen=True)
+class OperationalEvidence:
+    components: frozenset[str]
+    ready_components: frozenset[str]
+    source_compatible: bool
+
+    @property
+    def missing(self):
+        return REQUIRED_COMPONENTS - self.ready_components
+
+    @property
+    def role_and_source_ready(self):
+        # Necessary, not sufficient: exact private listener/Studio routes,
+        # committed target configuration and payment approval are independent.
+        return (
+            self.components == REQUIRED_COMPONENTS
+            and not self.missing
+            and self.source_compatible
+        )
+
+
+def operational_evidence(workspace_id, target_id, manifest):
+    unavailable = OperationalEvidence(frozenset(), frozenset(), False)
+    if connection.vendor != "postgresql":
+        return unavailable
+    try:
+        workspace = UUID(str(workspace_id))
+        target = UUID(str(target_id))
+        if (
+            not workspace.int or not target.int or not isinstance(manifest, str)
+            or len(manifest) != 64 or any(char not in "0123456789abcdef" for char in manifest)
+        ):
+            return unavailable
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT * FROM hookstride_data.versioned_billing_operational_status(%s,%s)",
+                (target, manifest),
+            )
+            rows = cursor.fetchmany(len(REQUIRED_COMPONENTS) + 1)
+            if (
+                len(rows) != len(REQUIRED_COMPONENTS)
+                or {row[0] for row in rows} != REQUIRED_COMPONENTS
+                or any(type(row[1]) is not bool for row in rows)
+            ):
+                return unavailable
+            cursor.execute(
+                "SELECT hookstride_data.versioned_billing_workspace_source_compatible(%s)",
+                (workspace,),
+            )
+            compatible = cursor.fetchone() == (True,)
+            return OperationalEvidence(
+                REQUIRED_COMPONENTS,
+                frozenset(kind for kind, ready in rows if ready),
+                compatible,
+            )
+    except (DatabaseError, ValueError, TypeError, AttributeError):
+        return unavailable

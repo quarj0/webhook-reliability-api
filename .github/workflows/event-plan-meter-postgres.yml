@@ -1,0 +1,336 @@
+name: Event plan mixed-lot PostgreSQL foundation
+on:
+  push:
+    branches:
+      - review/dev-versioned-billing-schema-composition-20261228
+      - review/dev-versioned-single-body-provider-parity-20261228
+      - review/dev-versioned-signed-batches-typed-routing-20261228
+      - review/dev-versioned-trusted-reference-parity-20261228
+      - review/dev-versioned-mapped-delivery-mtls-readiness-20261228
+      - review/dev-versioned-physical-service-observations-20261228
+      - review/dev-versioned-paid-saml-authority-20261228
+      - review/dev-versioned-billing-catalog-current-parity-20261228
+      - review/dev-versioned-billing-operational-status-20261228
+      - review/dev-versioned-paid-configuration-atomic-20261228
+      - review/dev-versioned-paid-inbound-atomic-20261228
+      - review/dev-versioned-paid-polling-atomic-20261228
+      - review/dev-versioned-paid-mtls-atomic-20261228
+      - review/dev-versioned-paid-replay-atomic-20261228
+      - review/dev-versioned-billing-current-contract-parity-20261228
+      - review/dev-versioned-private-control-source-20261228
+      - review/dev-versioned-normal-hold-runtime-20261228
+      - review/dev-versioned-billing-live-dev-parity-20261228
+      - review/dev-versioned-free-calendar-lifecycle-20261227
+      - review/dev-versioned-billing-current-dev-compose-20261227
+      - review/dev-event-plan-meter-foundation-20261227
+      - review/dev-billing-runtime-composition-20261227
+      - review/dev-event-plan-source-activation-20261227
+      - review/dev-event-plan-restricted-outbound-20261227
+      - review/dev-event-plan-restricted-replay-20261227
+      - review/dev-event-plan-versioned-holds-20261227
+      - review/dev-versioned-hold-worker-priority-20261227
+      - review/dev-event-plan-versioned-polling-20261227
+      - review/dev-versioned-mixed-polling-hold-20261227
+      - review/dev-event-plan-funded-retention-20261227
+      - review/dev-event-plan-effective-scope-publisher-20261227
+      - review/dev-versioned-calendar-free-authority-20261227
+      - review/dev-event-plan-source-financial-composition-20261227
+      - review/dev-event-plan-financial-reconciliation-20261227
+      - review/dev-event-plan-calendar-runtime-composition-20261227
+      - review/dev-event-plan-restricted-inbound-20261227
+      - review/dev-event-plan-inbound-retention-composition-20261227
+      - review/dev-event-plan-inbound-polling-20261227
+      - review/dev-event-plan-inbound-holds-20261227
+      - review/dev-versioned-billing-router-20261227
+      - review/dev-versioned-billing-normal-runtime-20261227
+      - review/dev-versioned-free-custom-source-20261227
+      - review/dev-common-versioned-custom-runtime-20261227
+      - review/dev-versioned-managed-provider-shapes-20261227
+      - review/dev-versioned-catalog-entitlements-20261227
+      - review/dev-versioned-hold-expiry-notice-20261227
+      - review/dev-versioned-billing-complete-compose-20261227
+      - review/dev-versioned-billing-scope-scheduler-20261227
+      - review/dev-versioned-inbound-scope-publication-20261227
+      - review/dev-versioned-pristine-free-bootstrap-20261227
+    paths:
+      - 'apps/billing/**'
+      - 'dataplane/event_plan_meter.sql'
+      - 'dataplane/event_plan_holds.sql'
+      - 'dataplane/event_plan_funded_retention.sql'
+      - 'dataplane/event_plan_delivery_prune.sql'
+      - 'dataplane/event_plan_polling.sql'
+      - 'dataplane/event_plan_hold_worker*'
+      - 'dataplane/event_plan_outbound_acceptance*'
+      - 'dataplane/versioned_outbound_acceptance_witness.sql'
+      - 'dataplane/intake.go'
+      - 'dataplane/raw_payload_measurement*'
+      - 'dataplane/schema.sql'
+      - 'dataplane/workspace_budget.sql'
+      - 'tests/test_event_plan_meter_foundation.py'
+      - 'tests/test_versioned_billing_complete_install.py'
+      - 'dataplane/versioned_full_body_provider_roster_test.go'
+      - 'apps/controlplane/**'
+      - 'apps/security/**'
+      - 'apps/ingress/**'
+      - 'config/**'
+      - 'tests/test_custom_checkout_authority.py'
+      - 'tests/test_event_plan_checkout_authority.py'
+      - 'tests/test_billing_payment_intents.py'
+      - 'tests/test_versioned_commercial_offers.py'
+      - 'tests/test_payment_authority_composition.py'
+      - 'tests/test_hookstride_billing.py'
+      - 'tests/test_paystack_refunds.py'
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - '.github/workflows/event-plan-meter-postgres.yml'
+      - 'dataplane/event_plan_scope_publisher.sql'
+      - 'dataplane/event_plan_financial_reconciliation.sql'
+      - 'dataplane/event_plan_inbound_acceptance*'
+      - 'dataplane/event_plan_inbound_holds.sql'
+      - 'dataplane/versioned_billing_router.sql'
+      - 'dataplane/versioned_billing_router*'
+      - 'dataplane/versioned_billing_runtime.go'
+      - 'dataplane/versioned_billing_role_heartbeat.sql'
+      - 'dataplane/versioned_billing_connection_identity.sql'
+      - 'dataplane/main.go'
+      - 'dataplane/inbound_config.go'
+      - 'dataplane/inbound_managed.go'
+permissions:
+  contents: read
+concurrency:
+  group: event-plan-meter-foundation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  isolated-payment-postgres:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-payment-authority-ci
+          POSTGRES_DB: hookstride_ci
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:disposable-payment-authority-ci@127.0.0.1:55432/hookstride_ci
+    steps:
+      - name: Require disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Build exact Go schema fixture binary
+        working-directory: dataplane
+        run: |
+          go build -o "$RUNNER_TEMP/event-plan-go-fixture" .
+          go test -c -o "$RUNNER_TEMP/event-plan-outbound-test" .
+      - name: Install SAML verification dependency
+        run: |
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --no-install-recommends -y xmlsec1
+      - name: Enable exact disposable PostgreSQL verify-full TLS
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
+          cert_dir="$(mktemp -d "$RUNNER_TEMP/hookstride-billing-tls.XXXXXX")"
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+            -subj '/CN=Disposable Hookstride Billing CA' \
+            -keyout "$cert_dir/ca.key" -out "$cert_dir/ca.crt" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -sha256 -subj '/CN=localhost' \
+            -keyout "$cert_dir/server.key" -out "$cert_dir/server.csr" >/dev/null 2>&1
+          printf 'subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n' \
+            > "$cert_dir/server.ext"
+          openssl x509 -req -sha256 -days 1 -in "$cert_dir/server.csr" \
+            -CA "$cert_dir/ca.crt" -CAkey "$cert_dir/ca.key" -CAcreateserial \
+            -extfile "$cert_dir/server.ext" -out "$cert_dir/server.crt" >/dev/null 2>&1
+          openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+            -subj '/CN=Untrusted synthetic CA' -keyout "$cert_dir/wrong.key" \
+            -out "$cert_dir/wrong.crt" >/dev/null 2>&1
+          docker exec -u root "$PG_CONTAINER" install -d -o postgres -g postgres -m 700 \
+            /tmp/hookstride-billing-tls
+          docker cp "$cert_dir/server.key" "$PG_CONTAINER:/tmp/hookstride-billing-tls/server.key"
+          docker cp "$cert_dir/server.crt" "$PG_CONTAINER:/tmp/hookstride-billing-tls/server.crt"
+          docker exec -u root "$PG_CONTAINER" chown postgres:postgres \
+            /tmp/hookstride-billing-tls/server.key /tmp/hookstride-billing-tls/server.crt
+          docker exec -u root "$PG_CONTAINER" chmod 600 /tmp/hookstride-billing-tls/server.key
+          docker exec "$PG_CONTAINER" psql -U ci -d hookstride_ci -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET ssl_cert_file='/tmp/hookstride-billing-tls/server.crt'"
+          docker exec "$PG_CONTAINER" psql -U ci -d hookstride_ci -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET ssl_key_file='/tmp/hookstride-billing-tls/server.key'"
+          docker exec "$PG_CONTAINER" psql -U ci -d hookstride_ci -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET ssl='on'"
+          docker restart "$PG_CONTAINER" >/dev/null
+          for attempt in $(seq 1 30); do
+            if docker exec "$PG_CONTAINER" pg_isready -U ci -d hookstride_ci >/dev/null; then break; fi
+            sleep 1
+          done
+          docker exec "$PG_CONTAINER" pg_isready -U ci -d hookstride_ci
+          printf 'HOOKSTRIDE_BILLING_ROUTER_TEST_CA=%s\n' "$cert_dir/ca.crt" >> "$GITHUB_ENV"
+          printf 'HOOKSTRIDE_BILLING_ROUTER_TEST_WRONG_CA=%s\n' "$cert_dir/wrong.crt" >> "$GITHUB_ENV"
+      - name: Verify isolated PostgreSQL and migration graph
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
+          uv run python manage.py shell -c 'from django.db import connection; connection.ensure_connection(); assert connection.vendor == "postgresql"; assert connection.pg_version == 180007; assert connection.settings_dict["HOST"] == "127.0.0.1"; assert connection.settings_dict["NAME"] == "hookstride_ci"'
+          uv run python manage.py makemigrations --check --dry-run
+          uv run python manage.py migrate --noinput
+          uv run python manage.py spectacular --file "$RUNNER_TEMP/schema.yml" --validate --fail-on-warn
+      - name: Run actual PostgreSQL and mocked-provider regressions
+        run: |
+          set -euo pipefail
+          uv run pytest -q -rs tests/test_billing_payment_intents.py tests/test_versioned_commercial_offers.py tests/test_payment_authority_composition.py tests/test_custom_checkout_authority.py tests/test_event_plan_checkout_authority.py --junitxml="$RUNNER_TEMP/payment-authority.xml"
+          python3 - "$RUNNER_TEMP/payment-authority.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases = ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          required = {
+              "test_missing_runtime_or_policy_never_fetches_fx_or_provider",
+              "test_all_exact_flex_packs_and_team_marginal_bands",
+              "test_verified_flex_funding_pending_without_reinterpreting_old_lot",
+              "test_team_clock_waits_and_refund_stops_exact_purchase",
+              "test_foreign_quote_and_stale_settlement_fail_closed",
+              "test_parallel_v2_reservation_and_verification_one_purchase",
+              "test_exact_quote_consent_one_initialize_and_verified_pending_capacity",
+              "test_missing_runtime_or_revoked_policy_cannot_fetch_rate_or_initialize",
+              "test_late_verified_payment_does_not_grant_capacity",
+              "test_database_guards_preserve_approved_policy_and_quote",
+              "test_processed_refund_revokes_only_paid_period_once",
+              "test_owner_session_revoked_during_provider_init_never_discloses_link",
+              "test_concurrent_custom_reservation_and_settlement_one_period",
+              "test_foreign_preview_and_quote_cannot_initialize",
+              "test_stale_fx_or_revoked_approval_refuses_new_charge",
+              "test_zero_flex_eligible_but_new_balance_refuses_checkout",
+              "test_sibling_cancelled_renewal_and_expired_manual_contract_protected",
+              "test_owner_lock_contention_cannot_create_paid_pending_until_revalidation",
+              "test_same_key_parallel_initialization_and_parallel_settlement_are_exact_once",
+              "test_workspace_lock_wait_revoked_or_expired_before_reservation_does_not_initialize",
+              "test_offer_and_consent_evidence_are_immutable_and_reservation_is_unique",
+              "test_pending_workspace_lock_cannot_persist_quote_after_revocation_or_expiry",
+              "test_saml_session_scope_and_revoked_binding_are_rechecked_at_reservation",
+              "test_quote_session_binding_revoked_after_authentication_and_exact_workspace",
+              "test_pending_commercial_charge_blocks_intent_and_legacy_checkout",
+              "test_pending_intent_blocks_consented_commercial_reservation",
+              "test_changed_integration_refuses_commercial_verify_and_refund_before_io",
+          }
+          names = {case.attrib["name"] for case in cases}
+          assert required <= names, f"Missing exact regression cases: {required - names}"
+          assert len(cases) >= 25 and not any(case.findall("skipped") for case in cases)
+          print("Mandatory PostgreSQL payment authority tests executed:", len(cases))
+          PY
+          uv run pytest -q -rs tests/test_hookstride_billing.py tests/test_paystack_refunds.py
+
+      - name: Exercise actual same-DB grandfathered transfer and versioned debit
+        env:
+          HOOKSTRIDE_TEST_EVENT_PLAN_METER: '1'
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_EVENT_PLAN_TEST_GO_BINARY="$RUNNER_TEMP/event-plan-go-fixture"
+          export HOOKSTRIDE_VERSIONED_OUTBOUND_TEST_BINARY="$RUNNER_TEMP/event-plan-outbound-test"
+          export HOOKSTRIDE_VERSIONED_INBOUND_TEST_BINARY="$RUNNER_TEMP/event-plan-outbound-test"
+          uv run pytest -q -rs -s tests/test_event_plan_meter_foundation.py --junitxml="$RUNNER_TEMP/meter.xml"
+          python3 - "$RUNNER_TEMP/meter.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          rows = ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          required = {
+              "test_actual_custom_preparation_blocks_with_versioned_lot",
+              "test_unexpired_cancelled_legacy_team_funding_remains_protected",
+              "test_initial_target_cannot_debit_before_paid_commit",
+              "test_initial_target_must_include_exact_full_production_roster",
+              "test_replay_schema_refuses_prior_draft_without_mutation",
+              "test_restricted_actual_https_manual_replay_scope_and_exact_debit",
+              "test_restricted_outbound_actual_https_atomic_meter_and_idempotency",
+              "test_versioned_outbound_hold_tls_release_and_expiry",
+              "test_normal_versioned_hold_runtime_releases_actual_held_receipt",
+              "test_identity_system_digest_non_super_owner_narrow_privilege",
+              "test_restricted_versioned_router_lineage_and_legacy_commit_fence",
+              "test_versioned_polling_funded_https_and_actual_lease_ack",
+              "test_versioned_mixed_http_polling_hold_releases_no_position_before_funding",
+              "test_versioned_team_retention_survives_project_downgrade_and_real_prune",
+              "test_funded_team_retention_uses_actual_receipt_before_period_expiry",
+              "test_retention_elapsed_is_fixed_utc_seconds_across_dst",
+              "test_restricted_outbound_actual_https_grandfathered_event_credit",
+              "test_versioned_witness_rejects_committed_event_and_unconsumed_marker",
+              "test_actual_atomic_event_plan_activation_settles_old_flex",
+              "test_unreconciled_sealed_legacy_grant_rolls_back_paid_clock",
+              "test_new_team_clock_without_same_db_target_is_rolled_back",
+              "test_source_debit_rolls_back_without_exact_both_target_lots",
+              "test_mixed_legacy_and_payload_exact_once_across_concurrent_receipts",
+              "test_team_period_first_then_old_credit_and_immediate_source_stop",
+              "test_account_deactivation_and_lock_wait_expiry_are_fail_closed",
+              "test_many_receipts_adjacent_delta_and_same_policy_split",
+              "test_dormant_no_normal_initializer_or_runtime_role_grant",
+              "test_publisher_archived_purchase_project_preserves_workspace_credits",
+              "test_versioned_free_calendar_credit_boundary_and_paid_transition",
+              "test_versioned_free_refuses_current_legacy_usage_without_fence_or_reset",
+              "test_versioned_free_refuses_already_reconciled_current_legacy_grant",
+              "test_versioned_free_refuses_orphan_historical_target_grant",
+              "test_versioned_free_historical_usage_exact_both_directions",
+              "test_versioned_free_prior_source_only_zero_is_not_a_second_grant",
+              "test_publisher_team_and_flex_share_effective_plan_not_additive_limits",
+              "test_financial_scope_churn_compact_historical_summary",
+              "test_financial_revoked_pack_and_unexpired_team_are_exact",
+              "test_financial_grandfathered_lot_settlement_preserves_active_payload_pack",
+              "test_versioned_free_real_https_retention_and_duplicate",
+              "test_versioned_free_held_receipt_released_by_actual_paid_activation",
+              "test_restricted_custom_inbound_actual_https_once_per_notification",
+              "test_restricted_inbound_mixed_http_polling_funds_one_notification",
+              "test_restricted_inbound_held_fanout_and_zero_release_expiry",
+              "test_restricted_custom_inbound_actual_https_grandfathered_event_credit",
+              "test_restricted_inbound_late_source_authority_expiry_rolls_back",
+              "test_versioned_github_provider_actual_signed_https",
+              "test_versioned_paystack_provider_actual_signed_https",
+              "test_versioned_stripe_provider_actual_signed_https",
+              "test_versioned_monnify_provider_actual_signed_https",
+              "test_versioned_lemon_squeezy_provider_actual_signed_https",
+              "test_versioned_resend_provider_actual_signed_https",
+              "test_versioned_full_body_provider_identity_exact_roster",
+              "test_versioned_gocardless_batch_atomic_signed_https",
+              "test_versioned_hubspot_batch_canonical_retry_signed_https",
+              "test_versioned_paid_advanced_typed_routing_actual_signed_https",
+              "test_versioned_trusted_reference_actual_scope_retirement_https",
+          }
+          assert required <= {row.attrib["name"] for row in rows}
+          assert not any(row.findall("skipped") for row in rows)
+          print("Mandatory mixed-lot same-database tests executed:", len(rows))
+          PY
+      - name: Install complete dormant billing schema in one actual PostgreSQL transaction
+        env:
+          HOOKSTRIDE_TEST_EVENT_PLAN_METER: '1'
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_EVENT_PLAN_TEST_GO_BINARY="$RUNNER_TEMP/event-plan-go-fixture"
+          uv run pytest -q -rs tests/test_versioned_billing_complete_install.py --junitxml="$RUNNER_TEMP/billing-install.xml"
+          python3 - "$RUNNER_TEMP/billing-install.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          rows=ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          assert len(rows)==1 and rows[0].attrib["name"]=="test_actual_complete_dormant_schema_single_transaction"
+          assert not any(rows[0].findall(tag) for tag in ("skipped","failure","error"))
+          print("Actual complete dormant same-database installation passed")
+          PY
