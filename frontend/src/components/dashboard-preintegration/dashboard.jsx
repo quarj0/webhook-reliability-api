@@ -1,4 +1,5 @@
 'use client';
+import { DashboardToast } from '../dashboard-toast';
 import { CompactSelect } from '../new-dashboard/compact-select';
 import { NATIVE_SOURCE_GROUPS } from '../new-dashboard/native-source-catalog';
 import { DashboardDate } from "../dashboard-date";
@@ -25,7 +26,6 @@ import {
   AlertTriangle,
   Key,
   Search,
-  CheckCircle2,
   RefreshCw,
   Copy,
   Check,
@@ -2912,22 +2912,7 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
           setActiveNav={setActiveNav} authenticated={Boolean(profile)} />
 
         {/* Toast Notification */}
-        {toast && (
-          <div className="fixed bottom-5 right-5 z-50 max-w-sm bg-[#141417] border border-zinc-700/90 shadow-2xl rounded-xl p-3.5 flex items-start gap-3">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-            <div className="text-xs">
-              <p className="font-semibold text-zinc-100">{toast.title}</p>
-              <p className="text-zinc-400 mt-0.5 leading-relaxed">{toast.message}</p>
-            </div>
-            <button
-              onClick={() => setToast(null)}
-              aria-label="Dismiss notification"
-              className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+        <DashboardToast toast={toast} onDismiss={() => setToast(null)} />
 
         {/* =================================================================== */}
         {/* MAIN VIEWPORT                                                       */}
