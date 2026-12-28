@@ -68,6 +68,7 @@ SQL_ORDER = (
     "versioned_billing_operational_readiness.sql",
     "versioned_saml_commercial_authority.sql",
     "versioned_billing_operational_status.sql",
+    "versioned_paid_activation_configuration.sql",
 )
 EXPLICIT_TRANSACTIONS = frozenset(
     path for path in SQL_ORDER if path.startswith("experimental/")

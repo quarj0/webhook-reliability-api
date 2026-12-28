@@ -7,7 +7,7 @@ from uuid import UUID
 
 import psycopg
 from django.core.management.base import BaseCommand, CommandError
-from django.db import DatabaseError
+from django.db import DatabaseError, connection
 from django.utils import timezone
 from psycopg.conninfo import conninfo_to_dict
 
@@ -260,6 +260,34 @@ class Command(BaseCommand):
                 sync_studio_verifier(target, options["expected_target_id"])
             except (DatabaseError, psycopg.Error):
                 self.stderr.write("Studio verifier sync unavailable. Existing trust will expire.")
+            if versioned_scope is not None:
+                from apps.billing.paid_activation_configuration import (
+                    atomic_paid_configuration_installed,
+                )
+                from apps.billing.versioned_lifecycle import activate_verified_pending
+                from apps.controlplane.go_versioned_project_commission import (
+                    _prepare_versioned_workspace_configuration_locked,
+                )
+
+                with connection.cursor() as cursor:
+                    atomic_configured = atomic_paid_configuration_installed(cursor)
+                if atomic_configured:
+                    manifest,_,_=versioned_scope
+
+                    def prepare_paid(workspace_id,target_id,expected_manifest):
+                        if target_id!=options["expected_target_id"] or expected_manifest!=manifest:
+                            raise GoEscrowConflict("Paid activation target or manifest changed.")
+                        _prepare_versioned_workspace_configuration_locked(
+                            target,workspace_id=workspace_id,expected_target_id=target_id,
+                            delivery_key=delivery,inbound_key=inbound,**roles,
+                        )
+
+                    activated,blocked=activate_verified_pending(
+                        options["expected_target_id"],manifest,prepare_delivery=prepare_paid,
+                    )
+                    self.stdout.write(
+                        f"Verified paid activation: {activated} completed, {blocked} pending."
+                    )
             for workspace in active_workspace_ids():
                 try:
                     refresh_usage(target, workspace, options["expected_target_id"])
