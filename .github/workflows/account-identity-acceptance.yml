@@ -1,0 +1,81 @@
+name: Account identity PostgreSQL acceptance
+on:
+  push:
+    branches: ['**']
+    paths:
+      - .github/workflows/account-identity-acceptance.yml
+      - apps/security/email_change_api.py
+      - apps/security/passwordless*.py
+      - apps/security/auth_views.py
+      - apps/security/mfa*.py
+      - apps/security/recovery_generation.py
+      - apps/security/passkey_recovery.py
+      - apps/security/tasks.py
+      - apps/controlplane/models.py
+      - apps/controlplane/serializers.py
+      - tests/test_public_account_identity.py
+      - apps/controlplane/migrations/**
+      - apps/security/models.py
+      - apps/security/migrations/**
+      - tests/test_account_email_change_api.py
+      - tests/test_account_erasure.py
+permissions:
+  contents: read
+concurrency:
+  group: account-identity-postgres-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  account-identity-postgres:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-fixture-only
+          POSTGRES_DB: hookstride_account_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_account_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - name: Verify GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      - run: uv sync --frozen --all-groups
+      - name: Verify account email generations and PostgreSQL races
+        env:
+          DJANGO_PORT: ${{ job.services.postgres.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_account_fixture?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/account-identity.xml" tests/test_account_email_change_api.py tests/test_public_account_identity.py
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "account-identity.xml").findall(".//testcase")
+          expected = {
+              "test_concurrent_distinct_accounts_claim_same_email_once",
+              "test_concurrent_cancellation_and_confirmation_are_linearized",
+              "test_stale_generation_cannot_confirm_or_cancel_replacement",
+              "test_opaque_identity_stable_across_login_profile_and_workspace_changes",
+              "test_peer_has_distinct_identity_and_cannot_select_another_account",
+              "test_database_prevents_reassigning_or_rotating_public_id",
+              "test_forward_backfill_populates_existing_users_and_new_users_get_stable_ids",
+              "test_legacy_parent_delete_cascades_without_new_model_collector",
+              "test_current_orm_erasure_cascades",
+              "test_postgres_does_not_allow_identifier_delete_while_parent_exists",
+          }
+          assert expected <= {case.attrib["name"] for case in cases}
+          assert len(cases) == 23 and all(len(case) == 0 for case in cases)
+          PY
+          uv run pytest -q -rA tests/test_account_erasure.py

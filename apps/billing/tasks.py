@@ -111,3 +111,10 @@ def reconcile_unresolved_payments():
             _reconcile_verified_payment(reference)
         checked += 1
     return checked
+
+
+@shared_task(name="apps.billing.tasks.deliver_credit_hold_expiry_notices", time_limit=90)
+def deliver_credit_hold_expiry_notices():
+    from apps.billing.credit_hold_notices import dispatch_credit_hold_notices
+
+    return dispatch_credit_hold_notices()

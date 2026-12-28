@@ -1,6 +1,8 @@
 """HTTP remains compatible while polling is being implemented."""
 
-from django.db import IntegrityError, transaction
+from uuid import uuid4
+
+from django.db import IntegrityError, connection, transaction
 from django.test import SimpleTestCase, TestCase
 
 from apps.billing.plan_policy import polling_consumer_group_limit
@@ -40,7 +42,36 @@ class DestinationTransportFoundationTests(TestCase):
                         project=self.project, name="Rejected", url="https://example.com/webhook",
                         transport=transport,
                     )
-                with self.assertRaises(IntegrityError), transaction.atomic():
+                with self.assertRaises(ValueError), transaction.atomic():
                     Endpoint.objects.filter(pk=endpoint.pk).update(transport=transport)
+                pk = endpoint.pk.hex if connection.vendor == "sqlite" else endpoint.pk
+                with (
+                    self.assertRaises(IntegrityError), transaction.atomic(),
+                    connection.cursor() as cursor,
+                ):
+                    cursor.execute("UPDATE webhooks_endpoint SET transport=%s WHERE id=%s",
+                                   (transport, pk))
         endpoint.refresh_from_db()
         self.assertEqual(endpoint.transport, Endpoint.Transport.HTTP)
+
+    def test_commissioned_polling_has_no_http_credentials_and_cannot_change_transport(self):
+        self.project.django_admission_epoch = uuid4()
+        self.project.save(update_fields=["django_admission_epoch"])
+        pull = Endpoint.objects.create(
+            project=self.project, name="Pull", url="", transport=Endpoint.Transport.POLLING,
+            auto_replay_epoch=None, auto_replay_preference=False,
+        )
+        self.assertEqual(pull.signing_secret_ciphertext, "")
+        self.assertEqual(pull.standard_signing_secret_ciphertext, "")
+        self.assertFalse(pull.auto_replay_enabled)
+        with self.assertRaises(ValueError):
+            _ = pull.signing_secret
+        if connection.vendor == "postgresql":
+            with (
+                self.assertRaises(IntegrityError), transaction.atomic(),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute("UPDATE webhooks_endpoint SET transport='http' WHERE id=%s",
+                               (pull.pk,))
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Endpoint.objects.filter(pk=pull.pk).update(url="https://example.com")

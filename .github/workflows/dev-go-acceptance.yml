@@ -1,7 +1,7 @@
 name: Go reliability checks
 on:
   push:
-    branches: [backend-dev, release/backend-dev-reconciliation]
+    branches: [backend-dev, release/backend-dev-reconciliation, 'integration/auto-replay-*']
   workflow_dispatch:
 
 permissions:

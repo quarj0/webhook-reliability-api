@@ -1,0 +1,28 @@
+# DEV infrastructure only: join the separately commissioned, internal issuer network.
+# No private CA key, provider credentials, or traffic router in the control plane.
+services:
+  api:
+    networks:
+      mtls-issuer-private: {}
+      mtls-readiness-private: {}
+    volumes:
+      - type: bind
+        source: /var/lib/hookstride/mtls-dev/issuer/issuer.crt
+        target: /run/mtls-issuer/issuer.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /var/lib/hookstride/mtls-dev/readiness-public
+        target: /run/mtls-readiness
+        read_only: true
+        bind:
+          create_host_path: false
+
+networks:
+  mtls-issuer-private:
+    external: true
+    name: hookstride-mtls-issuer-staging
+  mtls-readiness-private:
+    external: true
+    name: hookstride-mtls-readiness-staging

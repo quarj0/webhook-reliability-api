@@ -1,8 +1,10 @@
 from datetime import timedelta
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
 import httpx
+import pytest
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -10,7 +12,12 @@ from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.events.go_history import GoHistoryUnavailable, delivery_security_observation
+from apps.ingress.models import TestingWorkspaceProject
+from apps.security.models import WorkspaceSAMLSession
 from apps.webhooks.models import Account, APIKey, Project
+from tests import test_saml_workspace_login as saml_fixture
+
+configured = saml_fixture.configured
 
 
 def path(project):
@@ -62,14 +69,11 @@ class DeliverySecurityPostureTests(TestCase):
     def test_exact_project_role_membership_and_testing_scope(self):
         other = Account.objects.create(name="Other", slug="other-posture")
         hidden = Project.objects.create(account=other, name="Other", slug="other")
-        testing = uuid4()
+        testing = TestingWorkspaceProject.objects.create(account=self.account, name="Testing")
         with patch("apps.events.go_history.delivery_security_observation") as read:
+            self.assertEqual(self.client.get(path(testing)).status_code, 404)
             self.assertEqual(APIClient().get(path(self.project)).status_code, 401)
             self.assertEqual(self.client.get(path(hidden)).status_code, 404)
-            self.assertEqual(
-                self.client.get(f"/control/v2/projects/{testing}/delivery-security/").status_code,
-                404,
-            )
             self.project.is_active = False
             self.project.save(update_fields=["is_active"])
             self.assertEqual(self.client.get(path(self.project)).status_code, 404)
@@ -284,3 +288,54 @@ class DeliverySecurityPostureTests(TestCase):
                         with self.assertRaises(GoHistoryUnavailable):
                             delivery_security_observation(*args)
                 self.assertEqual(seen, ["/internal/v2/history/delivery-security/"])
+
+
+@pytest.mark.django_db
+def test_signed_saml_delivery_security_is_workspace_scoped(configured, tmp_path):
+    _, _, own, other, *_ = configured
+    client, acs, payload = saml_fixture._start_and_sign(configured, tmp_path)
+    accepted = client.post(
+        acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True
+    )
+    assert accepted.status_code == 302
+    challenge = parse_qs(urlsplit(accepted["Location"]).fragment)["challenge"][0]
+    completed = saml_fixture._complete(client, challenge)
+    assert completed.status_code == 200, completed.content
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {completed.data['token']}")
+    assert client.get(path(own)).status_code == 200
+    assert client.get(path(other)).status_code == 403
+    assert client.post(path(own), {}).status_code == 405
+
+@pytest.mark.django_db
+def test_signed_saml_revocation_during_private_observation(configured, tmp_path):
+    _, _, own, _, *_ = configured
+    client, acs, payload = saml_fixture._start_and_sign(configured, tmp_path)
+    accepted = client.post(
+        acs, urlencode(payload), content_type="application/x-www-form-urlencoded", secure=True
+    )
+    assert accepted.status_code == 302
+    challenge = parse_qs(urlsplit(accepted["Location"]).fragment)["challenge"][0]
+    completed = saml_fixture._complete(client, challenge)
+    assert completed.status_code == 200, completed.content
+    raw = completed.data["token"]
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+    own.django_admission_epoch = uuid4()
+    own.save(update_fields=["django_admission_epoch"])
+    receipt = {
+        "project": str(own.pk),
+        "environment": "production",
+        "runtime_verification": "recent_worker_observation",
+        "observed_at": timezone.now().isoformat(),
+    }
+
+    def revoked(*args, **kwargs):
+        deleted, _ = WorkspaceSAMLSession.objects.filter(
+            token__prefix=raw.split("_", 2)[1]
+        ).delete()
+        assert deleted == 1
+        return receipt
+
+    with patch("apps.events.go_history.delivery_security_observation", side_effect=revoked):
+        result = client.get(path(own))
+    assert result.status_code in (401, 403), result.data
+    assert "recent_worker_observation" not in str(result.data)

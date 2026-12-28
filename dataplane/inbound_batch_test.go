@@ -42,10 +42,10 @@ func TestProviderBatchEventShapesAndRetryIdentity(t *testing.T) {
 	}
 }
 
-func TestProviderBatchesRemainCatalogOnlyForManagedSetup(t *testing.T) {
+func TestProviderBatchesSupportManagedSetup(t *testing.T) {
 	for _, provider := range []string{"gocardless", "hubspot", "okta"} {
-		if validManagedProvider(inboundSource{Provider: provider, Routes: []inboundRoute{{Pattern: "*"}}}, true) {
-			t.Fatalf("%s was promoted from catalog metadata to live setup", provider)
+		if !validManagedProvider(inboundSource{Provider: provider, Routes: []inboundRoute{{Pattern: "*"}}}, true) {
+			t.Fatalf("%s verified provider missing from managed setup", provider)
 		}
 	}
 }

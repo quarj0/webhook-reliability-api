@@ -1,10 +1,12 @@
-# Native source setup rollout
+# Native source setup
 
-The public provider catalog is metadata, not a setup allowlist. The first
-managed rollout covers Checkout.com and Sumsub. Other entries stay catalog-only
-until the control-plane input, delivery receiver contract, authentication,
-payload parsing, and signed delivery are covered. Existing source types are
-unchanged.
+## Shared provider availability
+
+All projects use the same verified provider registry. The dashboard lists the entire
+catalog, including Braintree, which has no supported verifier. Go advertises
+verified native providers and handles Shopify and Custom HMAC separately.
+Django checks the edge response, project ownership, environment, source allowance
+and destination before accepting setup. Testing remains a local simulation.
 
 ## Project setup contract
 

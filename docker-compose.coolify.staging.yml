@@ -12,15 +12,17 @@
 # DJANGO_SECRET_KEY and DJANGO_ALLOWED_HOSTS. All other values below are
 # deployment defaults; application-level settings live in config/settings.py.
 x-app-env: &app-env
-  HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED: "${HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED:-1}"
-  HOOKSTRIDE_LEGACY_WEBHOOK_API_ENABLED: "${HOOKSTRIDE_LEGACY_WEBHOOK_API_ENABLED:-1}"
   DATABASE_URL: ${DATABASE_URL:?}
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
   DJANGO_DEBUG: "0"
+  # Testing derives readiness from the shared verified dev hosts, not a flag.
   HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN: "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN:-}"
-  HOOKSTRIDE_GO_DASHBOARD_ORIGIN: "${HOOKSTRIDE_GO_DASHBOARD_ORIGIN:-}"
+  HOOKSTRIDE_GO_DASHBOARD_ORIGIN: "${HOOKSTRIDE_GO_DASHBOARD_ORIGIN:-http://hookstride-go-dashboard:8088}"
   HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:?}"
+  HOOKSTRIDE_SAML_SP_ORIGIN: "${HOOKSTRIDE_SAML_SP_ORIGIN:-https://api-dev.hookstride.com}"
+  # Opt-in development acceptance only; never enable via a default.
+  HOOKSTRIDE_LOGIN_METADATA_SECRET: "${HOOKSTRIDE_LOGIN_METADATA_SECRET:-}"
   # Staff Access credentials are deployment security configuration, not commercial settings.
   HOOKSTRIDE_OPS_ACCESS_ISSUER: "${HOOKSTRIDE_OPS_ACCESS_ISSUER:-}"
   HOOKSTRIDE_OPS_ACCESS_AUD: "${HOOKSTRIDE_OPS_ACCESS_AUD:-}"
@@ -57,9 +59,7 @@ x-app-env: &app-env
   WEBHOOK_SIGNING_ACTIVE_KEY_ID: "${WEBHOOK_SIGNING_ACTIVE_KEY_ID:-k1}"
   WEBHOOK_SIGNING_WRITE_MODE: "${WEBHOOK_SIGNING_WRITE_MODE:-encrypted}"
   WEBHOOK_SIGNING_ALLOW_PLAINTEXT: "${WEBHOOK_SIGNING_ALLOW_PLAINTEXT:-1}"
-  WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"
   WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"
-  WEBHOOK_LOCAL_FORWARDING_ENABLED: "${WEBHOOK_LOCAL_FORWARDING_ENABLED:-0}"
   # Account deletion is enabled only for commissioned staging stores.
   HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN: "${HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN:-}"
   HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY: "${HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY:-}"
@@ -107,10 +107,17 @@ services:
     networks:
       default: {}
       dashboard: {}
+      polling-db: {}
+    volumes:
+      - polling_control:/run/polling:ro
     environment:
       <<: *app-env
       HOOKSTRIDE_GO_EVENT_API_ORIGIN: "https://api-dev.hookstride.com/go"
       HOOKSTRIDE_GO_INBOUND_ORIGIN: "${HOOKSTRIDE_GO_INBOUND_ORIGIN:-https://api-dev.hookstride.com/go}"
+      HOOKSTRIDE_GO_POLLING_CONTROL_DATABASE_URL: "${HOOKSTRIDE_GO_POLLING_CONTROL_DATABASE_URL:-}"
+      HOOKSTRIDE_GO_TRUSTED_REFERENCE_DATABASE_URL: "${HOOKSTRIDE_GO_TRUSTED_REFERENCE_DATABASE_URL:-}"
+      HOOKSTRIDE_GO_TRUSTED_REFERENCE_TARGET_ID: "${HOOKSTRIDE_GO_TRUSTED_REFERENCE_TARGET_ID:-}"
+      HOOKSTRIDE_GO_FLEET_TARGET_ID: "${HOOKSTRIDE_GO_FLEET_TARGET_ID:-}"
       HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN: http://hookstride-go-destination-probe:8088
       HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN: "${HOOKSTRIDE_GO_DESTINATION_PROBE_SERVICE_TOKEN:-}"
       HOOKSTRIDE_DASHBOARD_OPTIONAL_MFA: "1"
@@ -228,6 +235,9 @@ services:
       start_period: 30s
 
 networks:
+  polling-db:
+    external: true
+    name: hookstride-staging-polling-db
   # Operator-created internal bridge shared only with staging Go PostgreSQL.
   erasure-db:
     name: hookstride-staging-erasure-db
@@ -247,4 +257,5 @@ networks:
         - subnet: 10.240.243.0/29
 
 volumes:
+  polling_control:
   redis_data:

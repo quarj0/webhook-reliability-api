@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 //go:embed event_detail.sql
@@ -52,8 +53,15 @@ func queryEventDetail(ctx context.Context, db eventDetailQuerier, digest [32]byt
 	}
 	var record json.RawMessage
 	var authorized bool
-	err := db.QueryRow(ctx, `SELECT authorized, record FROM hookstride_data.api_event_details($1,$2)`,
-		digest[:], []pgtype.UUID{eventID}).Scan(&authorized, &record)
+	var err error
+	if productionHistory(db) {
+		err = db.QueryRow(ctx, `SELECT authorized, record FROM hookstride_data.api_event_details($1,$2)`,
+			digest[:], []pgtype.UUID{eventID}).Scan(&authorized, &record)
+	} else {
+		err = db.QueryRow(ctx, eventDetailSQL+`
+SELECT EXISTS (SELECT 1 FROM authorized), (SELECT record FROM detail);`,
+			digest[:], []pgtype.UUID{eventID}, false).Scan(&authorized, &record)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -64,4 +72,15 @@ func queryEventDetail(ctx context.Context, db eventDetailQuerier, digest [32]byt
 		return nil, errNotFound
 	}
 	return record, nil
+}
+
+func productionHistory(db eventDetailQuerier) bool {
+	switch reader := db.(type) {
+	case *pgxpool.Pool:
+		return (postgresStore{reader}).productionAPI()
+	case pgx.Tx:
+		return reader.Conn().Config().User == productionAPILogin
+	default:
+		return false
+	}
 }

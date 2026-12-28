@@ -1,10 +1,12 @@
 -- Install only with the reviewed delivery authority contract. The owner
 -- executes bounded retention. Worker logins receive EXECUTE only.
-CREATE FUNCTION hookstride_data.prune_commissioned_history(target uuid)
+CREATE OR REPLACE FUNCTION hookstride_data.prune_commissioned_history(target uuid)
 RETURNS TABLE(events_deleted bigint, receipts_deleted bigint)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE
     ids uuid[];
+    stream_id uuid;
+    pruned bigint;
 BEGIN
     PERFORM 1 FROM hookstride_data.projects p
     WHERE p.id = target AND p.active AND p.delivery_authority_epoch > 0
@@ -20,6 +22,8 @@ BEGIN
 WITH expired AS MATERIALIZED (
     SELECT e.id
     FROM hookstride_data.events e JOIN hookstride_data.projects p ON p.id = e.project_id
+    JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
+        AND d.transport='http'
     LEFT JOIN LATERAL (
         SELECT finished_at FROM hookstride_data.delivery_attempts a
         WHERE a.event_id = e.id ORDER BY attempt_number DESC LIMIT 1
@@ -46,6 +50,31 @@ WHERE r.project_id = target AND EXISTS (
 DELETE FROM hookstride_data.delivery_attempts WHERE event_id = ANY(ids);
 DELETE FROM hookstride_data.events WHERE id = ANY(ids);
 GET DIAGNOSTICS events_deleted = ROW_COUNT;
+
+-- Pull items remain pending in HTTP terminology and can never use terminal
+-- HTTP cleanup. Choose the oldest eligible retained heads, then lock streams
+-- in canonical UUID order to match fan-out admission and avoid deadlocks.
+-- Cap each transaction and allow paused destinations to expire normally.
+FOR stream_id IN
+    WITH eligible AS MATERIALIZED (
+        SELECT s.destination_id,e.created_at
+        FROM hookstride_data.polling_streams s
+        JOIN hookstride_data.projects p ON p.id=s.project_id
+        JOIN hookstride_data.polling_items i ON (i.project_id,i.destination_id,i.position)=
+            (s.project_id,s.destination_id,s.retained_from)
+        JOIN hookstride_data.events e ON (e.project_id,e.destination_id,e.id)=
+            (i.project_id,i.destination_id,i.event_id)
+        WHERE s.project_id=target AND p.environment='production'
+          AND e.created_at<statement_timestamp()-make_interval(days=>p.log_retention_days)
+        ORDER BY e.created_at,s.destination_id LIMIT 16
+    )
+    SELECT s.destination_id FROM eligible x
+    JOIN hookstride_data.polling_streams s ON s.project_id=target AND s.destination_id=x.destination_id
+    ORDER BY s.destination_id FOR UPDATE OF s SKIP LOCKED
+LOOP
+    SELECT hookstride_data.prune_polling_stream(target,stream_id,250) INTO pruned;
+    events_deleted:=events_deleted+pruned;
+END LOOP;
 
 DELETE FROM hookstride_data.acceptance_receipts r
 USING (

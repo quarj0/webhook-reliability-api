@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.webhooks.models import Endpoint, Event, Project
 
+from .native_setup import NATIVE_SETUP_PROVIDERS
 from .secrets import decrypt_secret, encrypt_secret
 
 
@@ -36,18 +37,7 @@ class IncomingSource(models.Model):
     )
     name = models.CharField(max_length=120)
     provider = models.CharField(
-        # Persist the reviewed inventory enum without enabling providers.
-        # The unchanged main control API continues using its narrower
-        # deployment-readiness registry until the runtime port is verified.
-        max_length=20,
-        choices=[
-            *Provider.choices,
-            ("checkout", "Checkout.com"),
-            ("sumsub", "Sumsub"),
-            ("standard_webhooks", "Standard Webhooks"),
-            ("gitbucket", "GitBucket"),
-            ("medusa_cloud", "Medusa Cloud"),
-        ],
+        max_length=20, choices=list({**dict(Provider.choices), **NATIVE_SETUP_PROVIDERS}.items()),
     )
     routing = models.CharField(
         max_length=20, choices=Routing.choices, default=Routing.RULES
@@ -125,6 +115,9 @@ class IncomingSource(models.Model):
 
     def __str__(self):
         return f"{self.project_id} / {self.name} ({self.provider})"
+
+
+MANAGED_PROVIDER_CHOICES = IncomingSource._meta.get_field("provider").choices
 
 
 class EventRoute(models.Model):
@@ -497,6 +490,7 @@ class LocalForwardingSession(models.Model):
     revoked_at = models.DateTimeField(null=True, blank=True)
     stop_reason = models.CharField(max_length=32, blank=True)
     poll_until = models.DateTimeField(default=timezone.now)
+    go_preview = models.BooleanField(default=False)
 
 
 class LocalForwardingDelivery(models.Model):

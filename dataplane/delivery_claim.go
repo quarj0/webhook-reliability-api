@@ -19,6 +19,9 @@ type deliveryJob struct {
 	id                      string
 	destination             string
 	config                  []byte
+	mtlsRequired            bool
+	mtlsWorkspace           string
+	mtlsGeneration          string
 	autoReplayPolicy        []byte
 	autoReplayExpired       bool
 	payloadContractSnapshot json.RawMessage
@@ -79,7 +82,9 @@ func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scop
 	err := s.db.QueryRow(ctx, `
 		WITH candidate AS (
 		    SELECT o.event_id, o.available_at AS due_at, o.lease_token IS NOT NULL AS reclaimed,
-		           m.config, m.auto_replay_activated_at
+		           m.config, m.auto_replay_activated_at, COALESCE(m.mtls_required,false) AS mtls_required,
+                   COALESCE(m.mtls_workspace::text,'') AS mtls_workspace,
+                   COALESCE(m.mtls_generation::text,'') AS mtls_generation
 		    FROM hookstride_data.delivery_outbox o
 		    JOIN hookstride_data.destinations d
 		        ON (d.project_id, d.id) = (o.scope_project, o.scope_destination)
@@ -87,7 +92,7 @@ func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scop
 		    LEFT JOIN hookstride_data.destination_delivery m
 		        ON (m.project_id, m.destination_id) = (d.project_id, d.id)
 		    WHERE o.scope_project = $1::uuid
-		      AND o.available_at <= statement_timestamp() AND d.active AND p.active
+		      AND o.available_at <= statement_timestamp() AND d.active AND d.transport='http' AND p.active
 		      AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
 		      `+scopeFilter+` `+circuitFilter+`
 		    ORDER BY o.available_at, o.event_id
@@ -96,7 +101,8 @@ func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scop
 		    UPDATE hookstride_data.delivery_outbox o
 		    SET lease_token = gen_random_uuid(), available_at = statement_timestamp() + $3::interval
 		    FROM candidate c WHERE o.event_id = c.event_id
-		    RETURNING o.event_id, o.lease_token, o.completed_attempts, c.due_at, c.reclaimed, c.config, c.auto_replay_activated_at, o.payload_contract_snapshot, o.auto_replay_policy
+		    RETURNING o.event_id, o.lease_token, o.completed_attempts, c.due_at, c.reclaimed, c.config, c.auto_replay_activated_at, o.payload_contract_snapshot, o.auto_replay_policy,
+                      c.mtls_required,c.mtls_workspace,c.mtls_generation
 		)
 		UPDATE hookstride_data.events e SET status = 'delivering'
 		FROM claimed c WHERE e.id = c.event_id
@@ -105,11 +111,12 @@ func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scop
 		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - e.created_at)) * 1000))::bigint,
 		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - c.due_at)) * 1000))::bigint,
 		          c.reclaimed, c.payload_contract_snapshot, c.auto_replay_policy,
+                  c.mtls_required,c.mtls_workspace,c.mtls_generation,
 		          COALESCE(e.recovery_failed_at + $4::interval <= statement_timestamp(), false)
 		          OR (c.auto_replay_policy IS NOT NULL AND (c.auto_replay_activated_at IS NULL
 		              OR e.created_at < c.auto_replay_activated_at))`,
 		scope.project, destination, leaseDuration, autoReplayWindow,
-	).Scan(&job.id, &job.destination, &job.config, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS, &job.dueWaitMS, &job.reclaimed, &job.payloadContractSnapshot, &job.autoReplayPolicy, &job.autoReplayExpired)
+	).Scan(&job.id, &job.destination, &job.config, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS, &job.dueWaitMS, &job.reclaimed, &job.payloadContractSnapshot, &job.autoReplayPolicy, &job.mtlsRequired, &job.mtlsWorkspace, &job.mtlsGeneration, &job.autoReplayExpired)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

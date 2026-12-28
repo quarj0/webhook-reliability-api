@@ -8,6 +8,7 @@ import os
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
 from django.contrib.auth import get_user_model
@@ -108,17 +109,20 @@ class GoRecoveryAlertWireTests(TestCase):
             project=self.project, owner=self.owner, kind="slack", enabled=False,
         )
         email = {}
+        email_attempts = []
         wire = []
         got_cursors = []
 
         def private_feed(request):
-            self.assertEqual(request.url.path, "/api/v1/recovery-notices/")
+            self.assertEqual(request.url.path, "/internal/v2/history/recovery-notices/")
             self.assertEqual(request.headers["Authorization"], "Bearer "+TOKEN)
             self.assertEqual(request.headers["X-Hookstride-Project"], str(self.project.pk))
             after = int(request.url.params["after"])
             got_cursors.append(after)
             return httpx.Response(
-                200, headers={"X-Hookstride-Data-Plane": "go"},
+                200, headers={
+                    "X-Hookstride-Data-Plane": "go", "X-Hookstride-Private-History-V2": "1",
+                },
                 json={**self.feed, "results": [
                     row for row in self.feed["results"] if row["sequence"] > after
                 ]},
@@ -129,8 +133,16 @@ class GoRecoveryAlertWireTests(TestCase):
             self.assertEqual(json["to"], ["recovery@example.net"])
             key = headers["Idempotency-Key"]
             self.assertNotIn(key, email)
+            email_attempts.append(key)
+            if (json["subject"] == "Hookstride: a delivery recovered"
+                    and email_attempts.count(key) == 1):
+                return httpx.Response(
+                    200, json={"id": "not-a-receipt"}, request=httpx.Request("POST", url),
+                )
             email[key] = json["subject"]
-            return httpx.Response(200, request=httpx.Request("POST", url))
+            return httpx.Response(
+                200, json={"id": str(uuid4())}, request=httpx.Request("POST", url),
+            )
 
         def local_webhook(url, *, body, headers, proxy):
             self.assertEqual(url, "https://alerts.example.net/wire")
@@ -158,8 +170,12 @@ class GoRecoveryAlertWireTests(TestCase):
             deliver_recovery_alerts()
             recovery = RecoveryAlertOutbox.objects.get(kind="delivery_recovered")
             self.assertEqual(recovery.alertchanneldelivery_set.count(), 2)
+            self.assertEqual(
+                set(recovery.alertchanneldelivery_set.filter(status=Status.PENDING)
+                    .values_list("channel_kind", flat=True)), {"email", "webhook"},
+            )
             AlertChannelDelivery.objects.filter(
-                recovery=recovery, channel_kind="webhook",
+                recovery=recovery, status=Status.PENDING,
             ).update(next_attempt_at=timezone.now() - timedelta(seconds=1))
             deliver_recovery_alerts()
             deliver_recovery_alerts()
@@ -171,9 +187,10 @@ class GoRecoveryAlertWireTests(TestCase):
             [i for kind, i in wire if kind == "delivery_recovered"], [one_id, one_id],
         )
         self.assertEqual(email["hookstride-recovery-"+one_id], "Hookstride: a delivery recovered")
+        self.assertEqual(email_attempts.count("hookstride-recovery-"+one_id), 2)
         self.assertEqual(
             dict(recovery.alertchanneldelivery_set.values_list("channel_kind", "attempts")),
-            {"email": 1, "webhook": 2},
+            {"email": 2, "webhook": 2},
         )
 
     def test_no_read_or_send_when_off_and_downgrade_revokes_eligibility(self):

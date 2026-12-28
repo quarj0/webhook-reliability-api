@@ -1,11 +1,13 @@
 """projects API controllers for the Hookstride Control API."""
 
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.text import slugify
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, require_role
@@ -19,13 +21,47 @@ from apps.controlplane.serializers import (
     ProjectUpdateSerializer,
     ProjectUsageResponseSerializer,
 )
+from apps.ingress.models import IncomingSource
 from apps.projects.creation import create_project
 from apps.projects.deletion import deactivate_project
 from apps.projects.initial_key import issue_initial_key, wants_initial_key
 from apps.webhooks.allowances import usage_snapshot
-from apps.webhooks.models import Project, UsageMonthly
+from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 from apps.webhooks.serializers import UsageMonthlySerializer
-from apps.webhooks.usage import get_current_usage
+from apps.webhooks.usage import current_period_start, get_current_usage
+
+
+def _attach_project_reports(projects, rows):
+    # Group separately to avoid multiplying endpoints, sources and keys in a join.
+    ids = [project.pk for project in projects]
+
+    def counts(query):
+        return dict(
+            query.filter(project_id__in=ids).order_by().values("project_id")
+            .annotate(total=Count("pk")).values_list("project_id", "total")
+        )
+
+    destinations = counts(Endpoint.objects.all())
+    sources = counts(IncomingSource.objects.all())
+    keys = counts(APIKey.objects.filter(
+        Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()),
+        Q(scopes__isnull=True) | Q(project__django_admission_epoch__isnull=False),
+        is_active=True, revoked_at__isnull=True,
+    ))
+    events = {
+        pk: local + reconciled
+        for pk, local, reconciled in UsageMonthly.objects.filter(
+            project_id__in=ids, period_start=current_period_start(),
+        ).values_list("project_id", "events_ingested", "go_events_ingested")
+    }
+    for project, row in zip(projects, rows, strict=True):
+        row["report"] = {
+            "synced_at": project.data_plane_synced_at if project.django_admission_epoch else None,
+            "events": events.get(project.pk, 0),
+            "destinations": destinations.get(project.pk, 0),
+            "sources": sources.get(project.pk, 0),
+            "active_keys": keys.get(project.pk, 0),
+        }
 
 
 class ProjectListCreateView(ControlPlaneAuthenticatedView):
@@ -42,28 +78,47 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
             is_active=True,
             account__is_active=True,
         )
+        saml_account_id = getattr(request.auth, "saml_account_id", None)
+        if saml_account_id is not None:
+            memberships = memberships.filter(account_id=saml_account_id)
+        cli_workspace_id = getattr(request.auth, "cli_workspace_id", None)
+        if cli_workspace_id is not None:
+            if environment != Project.Environment.PRODUCTION:
+                raise PermissionDenied("This project environment is outside the CLI session.")
+            memberships = memberships.filter(account_id=cli_workspace_id)
         role_map = {str(item.account_id): item.role for item in memberships}
         projects = (
             Project.objects.select_related("account", "subscription")
             .filter(account_id__in=role_map, is_active=True, environment=environment)
             .order_by("account__name", "name")
         )
-        return Response(
-            ControlProjectSerializer(
-                projects,
-                many=True,
-                context={"role_map": role_map},
-            ).data
-        )
+        rows = ControlProjectSerializer(projects, many=True, context={"role_map": role_map}).data
+        if (
+            environment == Project.Environment.PRODUCTION
+            and request.headers.get("X-Hookstride-Project-Report") == "1"
+        ):
+            _attach_project_reports(projects, rows)
+        return Response(rows, headers={"Cache-Control": "private, no-store"})
 
-    @extend_schema(
-        request=ProjectCreateSerializer, responses={201: ControlProjectSerializer}
-    )
+    @extend_schema(request=ProjectCreateSerializer, responses={201: ControlProjectSerializer})
     @transaction.atomic
     def post(self, request):
         serializer = ProjectCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        saml_account_id = getattr(request.auth, "saml_account_id", None)
+        if saml_account_id is not None and data["account_id"] != saml_account_id:
+            raise PermissionDenied("This workspace is outside the SAML session.")
+        cli_workspace_id = getattr(request.auth, "cli_workspace_id", None)
+        if cli_workspace_id is not None and (
+            data["account_id"] != cli_workspace_id
+            or data["environment"] != Project.Environment.PRODUCTION
+        ):
+            raise PermissionDenied(
+                "This workspace or project environment is outside the CLI session."
+            )
+        if cli_workspace_id is not None and request.headers.get("X-Hookstride-Initial-Key") == "1":
+            raise PermissionDenied("Issue delivery API keys separately in your dashboard.")
         membership = get_object_or_404(
             AccountMembership.objects.select_related("account"),
             account_id=data["account_id"],
@@ -73,9 +128,7 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         )
         require_role(membership, AccountMembership.Role.ADMIN)
 
-        if Project.objects.filter(
-            account=membership.account, slug=data["slug"]
-        ).exists():
+        if Project.objects.filter(account=membership.account, slug=data["slug"]).exists():
             raise ValidationError({"slug": "A project with this slug already exists."})
 
         try:
@@ -86,17 +139,17 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
                 environment=data["environment"],
             )
         except IntegrityError as exc:
-            raise ValidationError(
-                {"slug": "A project with this slug already exists."}
-            ) from exc
+            raise ValidationError({"slug": "A project with this slug already exists."}) from exc
 
         payload = ControlProjectSerializer(
-            project, context={"role_map": {str(project.account_id): membership.role}},
+            project,
+            context={"role_map": {str(project.account_id): membership.role}},
         ).data
         if wants_initial_key(request):
             payload["initial_api_key"] = issue_initial_key(project)
         return Response(
-            payload, status=status.HTTP_201_CREATED,
+            payload,
+            status=status.HTTP_201_CREATED,
             headers={"Cache-Control": "private, no-store"},
         )
 

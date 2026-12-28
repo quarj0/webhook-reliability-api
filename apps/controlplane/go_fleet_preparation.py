@@ -12,7 +12,9 @@ def active_project_batches(batch_size):
 
     after = None
     while True:
-        projects = Project.objects.filter(is_active=True, account__is_active=True)
+        projects = Project.objects.filter(
+            is_active=True, account__is_active=True, environment=Project.Environment.PRODUCTION,
+        )
         if after is not None:
             projects = projects.filter(pk__gt=after)
         ids = list(projects.order_by("pk").values_list("pk", flat=True)[:batch_size])

@@ -37,6 +37,9 @@ func parseInboundBatch(src inboundSource, body []byte) ([]inboundMessage, error)
 	if !utf8.Valid(body) {
 		return nil, invalid
 	}
+	if _, err := storedRawJSONBytes(body); err != nil {
+		return nil, err
+	}
 	var events []json.RawMessage
 	switch src.Provider {
 	case "hubspot":
@@ -110,6 +113,9 @@ func parseInboundBatch(src inboundSource, body []byte) ([]inboundMessage, error)
 			return nil, err
 		}
 		messages = append(messages, msg)
+	}
+	if err := validateStoredInboundWork(messages); err != nil {
+		return nil, err
 	}
 	return messages, nil
 }

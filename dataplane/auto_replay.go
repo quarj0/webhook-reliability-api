@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	autoReplayWindow = 24 * time.Hour
+	autoReplayWindow = 48 * time.Hour
 	autoReplayDelay = 10 * time.Second
 )
 
@@ -32,6 +32,7 @@ func advanceAutoReplay(ctx context.Context, tx pgx.Tx, job deliveryJob, result d
 	// not a slow concurrent delivery that was already in flight.
 	const eligible = `
 		  e.recovery_policy=$3 AND e.status='failed' AND e.recovery_replayed_at IS NULL
+		  AND e.recovery_replay_count=0
 		  AND e.recovery_failed_at>=clock_timestamp()-$4::interval
 		  AND e.recovery_due_at<=clock_timestamp()
 		  AND e.recovery_failed_at < (SELECT available_at-$6::interval
@@ -77,7 +78,8 @@ func advanceAutoReplay(ctx context.Context, tx pgx.Tx, job deliveryJob, result d
 			    recovery_due_at=clock_timestamp()+$4::interval
 			FROM hookstride_data.delivery_outbox o
 			WHERE e.id=$1::uuid AND o.event_id=e.id AND o.lease_token=$3::uuid
-			  AND e.replayed_from IS NULL AND e.recovery_replayed_at IS NULL`,
+			  AND e.replayed_from IS NULL AND e.recovery_replayed_at IS NULL
+			  AND e.recovery_replay_count=0`,
 			job.id, result.autoReplayPolicy, job.lease, result.receiverRetryAfter)
 		return err
 	}
@@ -103,8 +105,11 @@ func advanceAutoReplay(ctx context.Context, tx pgx.Tx, job deliveryJob, result d
 	_, err = tx.Exec(ctx, `
 		WITH selected AS (
 		  UPDATE hookstride_data.events e
-		  SET status='pending', recovery_replayed_at=clock_timestamp()
-		  WHERE e.id=$1::uuid AND e.status='failed' AND e.recovery_replayed_at IS NULL
+		  SET status='pending', recovery_replayed_at=clock_timestamp(),
+		      recovery_replay_count=e.recovery_replay_count+1
+		  WHERE e.id=$1::uuid AND e.project_id=$3::uuid AND e.destination_id=$4::uuid
+		    AND e.status='failed' AND e.recovery_replayed_at IS NULL AND e.recovery_replay_count=0
+		    AND e.recovery_failed_at>clock_timestamp()-$5::interval
 		    AND NOT EXISTS (SELECT FROM hookstride_data.events manual
 		      WHERE manual.project_id=e.project_id AND manual.replayed_from=e.id)
 		  RETURNING e.id,e.project_id,e.destination_id,e.recovery_snapshot,e.recovery_policy
@@ -116,6 +121,6 @@ func advanceAutoReplay(ctx context.Context, tx pgx.Tx, job deliveryJob, result d
 		SELECT e.id,e.project_id,e.destination_id,
 		  (SELECT max(attempt_number) FROM hookstride_data.delivery_attempts WHERE event_id=e.id),
 		  clock_timestamp()+$2::interval,e.recovery_snapshot,e.recovery_policy
-		FROM selected e`, source, autoReplayDelay)
+		FROM selected e`, source, autoReplayDelay, project, destination, autoReplayWindow)
 	return err
 }

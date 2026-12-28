@@ -1,0 +1,82 @@
+name: CLI device authorization PostgreSQL
+on:
+  push:
+    paths:
+      - 'apps/controlplane/**'
+      - 'apps/security/**'
+      - 'apps/projects/**'
+      - 'apps/support/assisted_actions.py'
+      - 'config/control_urls.py'
+      - 'tests/test_cli_device_authorization.py'
+      - 'tests/test_cli_device_installed_wire.py'
+      - 'cli/**'
+      - '.github/workflows/cli-device-auth-ci.yml'
+  pull_request:
+    paths:
+      - 'apps/controlplane/**'
+      - 'apps/security/**'
+      - 'apps/projects/**'
+      - 'apps/support/assisted_actions.py'
+      - 'config/control_urls.py'
+      - 'tests/test_cli_device_authorization.py'
+      - 'tests/test_cli_device_installed_wire.py'
+      - 'cli/**'
+      - '.github/workflows/cli-device-auth-ci.yml'
+permissions:
+  contents: read
+jobs:
+  device-postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: synthetic-cli-ci-only
+          POSTGRES_DB: hookstride_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DJANGO_DEBUG: "1"
+      DATABASE_URL: postgresql://ci:synthetic-cli-ci-only@127.0.0.1:5432/hookstride_ci
+    steps:
+      - run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Confirm native PostgreSQL and exercise device concurrency
+        run: |
+          uv run python manage.py shell -c 'from django.db import connection; connection.ensure_connection(); assert connection.vendor == "postgresql"'
+          uv run pytest -q -rs tests/test_cli_device_authorization.py --junitxml="$RUNNER_TEMP/device.xml"
+          python3 - "$RUNNER_TEMP/device.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          if ElementTree.parse(sys.argv[1]).findall(".//skipped"):
+              raise SystemExit("CLI device PostgreSQL tests must execute without skips")
+          PY
+
+      - name: Install exact CLI wheel and exercise real disposable Django HTTPS
+        run: |
+          set -euo pipefail
+          uv build cli --out-dir "$RUNNER_TEMP/cli-wire-dist"
+          uv venv "$RUNNER_TEMP/cli-wire-env" --python 3.14.6
+          uv export --project cli --frozen --no-dev --no-emit-project --format requirements-txt > "$RUNNER_TEMP/cli-wire-req.txt"
+          uv pip install --python "$RUNNER_TEMP/cli-wire-env/bin/python" --require-hashes -r "$RUNNER_TEMP/cli-wire-req.txt"
+          uv pip install --python "$RUNNER_TEMP/cli-wire-env/bin/python" --offline --no-deps "$RUNNER_TEMP"/cli-wire-dist/*.whl
+          export HOOKSTRIDE_TEST_DEVICE_WHEEL_PYTHON="$RUNNER_TEMP/cli-wire-env/bin/python"
+          uv run pytest -q -rs tests/test_cli_device_installed_wire.py --junitxml="$RUNNER_TEMP/device-wire.xml"
+          python3 - "$RUNNER_TEMP/device-wire.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          if ElementTree.parse(sys.argv[1]).findall(".//skipped"):
+              raise SystemExit("Installed CLI HTTPS fixture must execute without skips")
+          PY

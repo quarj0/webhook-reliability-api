@@ -22,16 +22,19 @@ import (
 
 type inboundMessage struct {
 	Key, Type    string
+	Reference    string
 	Fingerprint  [32]byte
 	Body         []byte
 	Destinations []string
 	Transformed  map[string][]byte
 }
 type inboundResult struct {
-	ID        string `json:"id"`
-	Type      string `json:"event_type"`
-	Routed    int    `json:"routed"`
-	Duplicate bool   `json:"duplicate"`
+	ID                  string     `json:"id"`
+	Type                string     `json:"event_type"`
+	Routed              int        `json:"routed"`
+	Duplicate           bool       `json:"duplicate"`
+	Status              string     `json:"status,omitempty"`
+	CreditHoldExpiresAt *time.Time `json:"credit_hold_expires_at,omitempty"`
 }
 type inboundAcceptor interface {
 	acceptInbound(context.Context, inboundSource, inboundMessage) (inboundResult, error)
@@ -42,6 +45,7 @@ type inboundBatchAcceptor interface {
 }
 
 func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	id := strings.ToLower(r.PathValue("source"))
 	src, ok := a.sources[id]
 	if a.managedSources != nil && uuidPattern.MatchString(id) {
@@ -119,7 +123,19 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 			writeStoreError(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"events": results})
+		if len(results) == len(messages) {
+			for i, r := range results {
+				a.previews.offer(src, messages[i], r, started)
+			}
+		}
+		status := http.StatusOK
+		for _, result := range results {
+			if result.Status == heldCreditStatus && !result.Duplicate {
+				status = http.StatusAccepted
+				break
+			}
+		}
+		writeJSON(w, status, map[string]any{"events": results})
 		return
 	}
 	msg, err := parseInboundContent(src, body, media)
@@ -127,19 +143,35 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error())
 		return
 	}
+	if src.Provider == "standard_webhooks" {
+		// The verifier authenticated the exact, unique Webhook-Id value.
+		msg.Key = r.Header.Get("Webhook-Id")
+	}
 	result, err := a.inbound.acceptInbound(r.Context(), src, msg)
 	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
+	a.previews.offer(src, msg, result, started)
 	if dropboxForm {
+		if result.Status != "" {
+			w.Header().Set("X-Hookstride-Status", result.Status)
+			w.Header().Set("X-Hookstride-Receipt", result.ID)
+			if result.CreditHoldExpiresAt != nil {
+				w.Header().Set("X-Hookstride-Hold-Expires-At", result.CreditHoldExpiresAt.UTC().Format(time.RFC3339))
+			}
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, "Hello API Event Received")
 		return
 	}
-	writeJSON(w, 200, result)
+	status := http.StatusOK
+	if result.Status == heldCreditStatus && !result.Duplicate {
+		status = http.StatusAccepted
+	}
+	writeJSON(w, status, result)
 }
 
 func dropboxCallbackJSON(body []byte, boundary string) ([]byte, error) {
@@ -218,6 +250,11 @@ func parseInboundContent(src inboundSource, body []byte, media string) (inboundM
 	case "shopify":
 		// The body HMAC does not cover Shopify topic or delivery ID headers.
 		msg.Type = "shopify.event"
+	case "standard_webhooks":
+		msg.Type = str(data["type"])
+		if msg.Type == "" {
+			msg.Type = "standard_webhooks.event"
+		}
 	case "paystack":
 		msg.Type = str(data["event"])
 	case "twilio":
@@ -245,8 +282,15 @@ func parseInboundContent(src inboundSource, body []byte, media string) (inboundM
 }
 
 func routeInboundMessage(src inboundSource, msg inboundMessage, data map[string]json.RawMessage) (inboundMessage, error) {
+	if _, err := storedRawJSONBytes(msg.Body); err != nil {
+		return msg, err
+	}
 	if len(msg.Type) == 0 || len(msg.Type) > 160 || strings.ContainsFunc(msg.Type, func(r rune) bool { return r < 32 || r > 126 }) {
 		return msg, errors.New("invalid event type")
+	}
+	if src.ReferenceRouting {
+		msg.Reference = signedInboundReference(data, src.ReferencePath)
+		return msg, nil
 	}
 	ref := signedStringAt(data, "data", "reference")
 	if ref == "" {

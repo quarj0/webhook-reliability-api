@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime, time, timedelta
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
@@ -20,9 +20,9 @@ from apps.billing.workspace_entitlements import require_plan_feature
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
-from apps.events import go_history
+from apps.events import go_dashboard_replay, go_history
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
-from apps.webhooks.models import Event
+from apps.webhooks.models import DeliveryAttempt, Event
 from apps.webhooks.serializers import (
     EventSerializer,
     SafeEventDetailSerializer,
@@ -40,7 +40,11 @@ class EventPagination(PageNumberPagination):
 
 def _filtered_events(request, project):
     """A single bounded filter contract shared by table, CSV and JSON export."""
-    query = Event.objects.select_related("endpoint").filter(endpoint__project=project)
+    latest = DeliveryAttempt.objects.filter(event_id=OuterRef("pk")).order_by("-attempt_number")
+    query = Event.objects.select_related("endpoint").filter(endpoint__project=project).annotate(
+        last_http=Subquery(latest.values("status_code")[:1]),
+        last_receiver=Subquery(latest.values("receiver_response_ms")[:1]),
+    )
     state = request.query_params.get("status", "")
     if state:
         if state not in Event.Status.values:
@@ -86,6 +90,13 @@ def _filtered_events(request, project):
                 {"http_status": "Use an HTTP status between 100 and 599."}
             )
         query = query.filter(attempts__status_code=int(code)).distinct()
+    http_class = request.query_params.get("http_class", "")
+    if http_class:
+        if code or http_class not in {"2xx", "5xx"}:
+            raise ValidationError({"http_class": "Choose 2xx or 5xx without an exact status."})
+        floor = 200 if http_class == "2xx" else 500
+        query = query.filter(attempts__status_code__gte=floor,
+                             attempts__status_code__lte=floor + 99).distinct()
     idempotency_key = request.query_params.get("idempotency_key", "")
     if idempotency_key:
         if len(idempotency_key) > 255 or "\x00" in idempotency_key:
@@ -98,11 +109,11 @@ def _filtered_events(request, project):
         try:
             event_id = uuid.UUID(q)
         except ValueError:
-            query = query.filter(
-                Q(event_type__icontains=q)
-                | Q(endpoint__name__icontains=q)
-                | Q(idempotency_key=q)
-            )
+            predicate = Q(event_type__icontains=q) | Q(endpoint__name__icontains=q)
+            predicate |= Q(idempotency_key=q)
+            if q.isascii() and q.isdecimal() and len(q) == 3 and 100 <= int(q) <= 599:
+                predicate |= Q(attempts__status_code=int(q))
+            query = query.filter(predicate).distinct()
         else:
             query = query.filter(
                 Q(id=event_id) | Q(idempotency_key=q)
@@ -132,6 +143,7 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
                 "origin",
                 "source_id",
                 "http_status",
+                "http_class",
                 "idempotency_key",
                 "q",
                 "from_date",
@@ -259,12 +271,29 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
 
 
 class ProjectEventReplayView(ControlPlaneAuthenticatedView):
-    @extend_schema(request=None, responses={201: EventSerializer})
+    @extend_schema(request=go_dashboard_replay.ManualReplayInput, responses={200: dict, 201: dict})
     def post(self, request, project_id, event_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         if go_history.uses_go_history(project):
-            raise go_history.GoHistoryReadOnly
+            form = go_dashboard_replay.ManualReplayInput(data=request.data)
+            form.is_valid(raise_exception=True)
+            request_id = form.validated_data["request_id"]
+            with transaction.atomic():
+                project = go_dashboard_replay.locked_replay_project(request, project_id)
+                go_dashboard_replay.reserve_selection(
+                    project, request.user, request_id, [event_id], bulk=False,
+                )
+                try:
+                    code, receipt = go_dashboard_replay.replay(project, event_id, request_id)
+                except go_dashboard_replay.GoReplayUnavailable as exc:
+                    # Commit the pinned request selection even if Go accepted
+                    # the replay before the receipt was lost in transit.
+                    return Response({"detail": str(exc.detail)}, status=503,
+                                    headers={"Cache-Control": "private, no-store"})
+                return Response(
+                    receipt, status=code, headers={"Cache-Control": "private, no-store"},
+                )
         source = get_object_or_404(
             Event.objects.select_related("endpoint"),
             pk=event_id,

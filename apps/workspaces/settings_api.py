@@ -8,11 +8,12 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.billing.renewal import cancel_workspace_team_renewal
-from apps.billing.workspace_entitlements import lock_workspace, workspace_project_allowance
+from apps.billing.workspace_entitlements import workspace_project_allowance
 from apps.controlplane.account_erasure import unsettled_billing
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent, WorkspaceInvitation
 from apps.webhooks.models import Account
+from apps.workspaces.api_views import _locked_admin
 
 
 class WorkspaceRenameSerializer(serializers.Serializer):
@@ -60,8 +61,9 @@ class WorkspaceSettingsView(ControlPlaneAuthenticatedView):
     @transaction.atomic
     def patch(self, request, account_id):
         owner_for(request.user, account_id)
-        lock_workspace(account_id)
-        member = owner_for(request.user, account_id)
+        member = _locked_admin(request, account_id)
+        if member.role != AccountMembership.Role.OWNER:
+            raise PermissionDenied("Only workspace owners can change workspace settings.")
         serializer = WorkspaceRenameSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         old_name = member.account.name
@@ -77,8 +79,9 @@ class WorkspaceSettingsView(ControlPlaneAuthenticatedView):
     @transaction.atomic
     def delete(self, request, account_id):
         owner_for(request.user, account_id)
-        lock_workspace(account_id)
-        member = owner_for(request.user, account_id)
+        member = _locked_admin(request, account_id)
+        if member.role != AccountMembership.Role.OWNER:
+            raise PermissionDenied("Only workspace owners can change workspace settings.")
         serializer = WorkspaceDeleteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         if serializer.validated_data["confirmation_name"] != member.account.name:

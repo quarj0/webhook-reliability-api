@@ -13,7 +13,7 @@ from apps.webhooks.models import Endpoint
 from .channels import FANOUT, active_channel, send_configured_external
 from .credits import reserve_paid_notification
 from .fanout_settings import eligible_channels
-from .issues import is_muted
+from .issues import outbox_issue_muted
 from .models import (
     AlertChannelDelivery,
     FailureAlertOutbox,
@@ -22,6 +22,7 @@ from .models import (
     RecoveryAlertOutbox,
     RecoveryAlertPreference,
 )
+from .transport import EMAIL_RETRY_MAX_AGE
 
 logger = logging.getLogger(__name__)
 Status = FailureAlertOutbox.Status
@@ -91,9 +92,7 @@ def _authorize(delivery, parent, *, django_recovery=False):
             return None
     elif (
         (parent.go_event_id and not go_terminal_alerts_enabled(parent.project))
-        or (parent.event_id and is_muted(
-            parent.project_id, parent.event.endpoint_id, parent.issue_http_status,
-        ))
+        or outbox_issue_muted(parent)
     ):
         return None
 
@@ -191,7 +190,10 @@ def dispatch_due(*, recovery_project_id=None, django_recovery_project_id=None):
             if authorization is None:
                 _finish(delivery, parent, status=Status.SUPPRESSED)
                 continue
-            if delivery.attempts >= MAX_SEND_ATTEMPTS:
+            if delivery.attempts >= MAX_SEND_ATTEMPTS or (
+                delivery.channel_kind == "email" and delivery.attempts > 0
+                and delivery.created_at <= now - EMAIL_RETRY_MAX_AGE
+            ):
                 _finish(delivery, parent, status=Status.EXHAUSTED)
                 continue
             claim = uuid.uuid4()

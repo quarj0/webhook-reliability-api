@@ -520,7 +520,7 @@ measures local performance at the achieved rate. Regional latency and sustained
 throughput under a specified arrival rate require a deployed load test.
 
 The managed ingress benchmark uses the same disposable database setup and
-checks 100,000 signed requests through the Go `/go/ingest/v1/` handler.
+checks 100,000 signed requests through the canonical Go `/ingest/v2/` handler.
 Eight clients submit equal numbers of Custom and Shopify events with one
 matching destination. The test reconciles signed receipts, events, allowance
 debits and queued deliveries, and requires an HTTP p99 below 50 ms.
@@ -529,11 +529,52 @@ debits and queued deliveries, and requires an HTTP p99 below 50 ms.
 HOOKSTRIDE_INTAKE_LOAD=1 go test -count=1 -run '^TestManagedInboundStagingBenchmark$' -v .
 ```
 
-To run both checks on the Contabo CI runner, select **Backend dev API + Docker
+To run both checks on a GitHub-hosted CI runner, select **Backend dev API + Docker
 Compose checks** on `backend-dev` and enable **isolated_go_load** when starting
 the workflow. The run creates a disposable loopback database and uses synthetic
 credentials. It does not touch the staging workspace allowance, contact an
 external destination, or measure latency through the public proxy.
+
+### Open-loop v2 acceptance and mixed delivery measurements
+
+With the same disposable PostgreSQL database guard, run:
+
+```sh
+HOOKSTRIDE_OPEN_LOOP=1 go test -count=1 -v -run '^TestOpenLoop(ProjectIsolation|BoundedAuthWaitCandidate|SevenProjectCapacity)$' .
+HOOKSTRIDE_OPEN_LOOP=1 HOOKSTRIDE_SUSTAINED_LOAD=1 go test -count=1 -v -run '^TestOpenLoopSustainedCapacity$' .
+HOOKSTRIDE_MIXED_LOAD=1 go test -count=1 -v -run '^TestV2MixedAcceptanceDelivery$' .
+```
+
+The open-loop fixture offers requests independently of prior responses, counts
+missed generator offers and rejected HTTP responses, and reconciles each
+acknowledged identity to a durable receipt, usage entry, and outbox row. It
+reports per-project p50/p95/p99 for the actual scheduled-to-response interval,
+request execution, generator queue, server ingestion (excluding admission),
+and separate rejection latencies. Store stages include credential resolution,
+rate reservation, persistence (including grouping/commit), with sample counts.
+The 520 requests/s seven-project tests use a deliberately larger candidate
+in-memory admission profile, not a default, a production capacity promise, or
+a deployed configuration. The sustained fixture lasts 30 seconds.
+
+The mixed fixture offers 600 canonical v2 events (200 each to three independent
+projects, 150 requests/s in fixed bursts), runs concurrent delivery workers
+and verifies every real TLS/HMAC receiver request. One receiver delays replies
+by 40ms; another fails once with 503 and must recover using the unmodified
+first-retry delay. It reports admission, due-to-claim, age at first claim,
+internal pre-dispatch, actual receiver response, final attempt age, and retry
+lateness separately, with counts and maxima (a single retry is one observation,
+not a percentile). It samples leased plus pending outbox depth every 200ms
+through the offer and drain windows, not a precise inter-sample maximum.
+All acknowledgements, receiver identities, attempts, quotas, outbox and permit
+counts must reconcile. No attempt is made against a live service.
+
+Use a fresh database for independent repetitions. Record CPU budget, memory,
+database version/configuration, concurrent load, WAL/checkpoint timing and
+resource pressure. Do not relax `fsync` or `synchronous_commit` just to improve
+reported latency. Separate accepted requests from rejections and do not hide
+the generator delay or the scheduled retry tail. These are local fixture
+measurements; network, proxy, and multi-host commissioned fleet performance
+remain separate acceptance tests.
 
 The single-event writer groups up to 16 waiting requests for the same API
 credential in one PostgreSQL transaction. It sends no successful response until

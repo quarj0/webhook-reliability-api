@@ -60,5 +60,8 @@ func canonicalPayload(raw json.RawMessage) (json.RawMessage, error) {
 	if len(data) > maxPayload {
 		return nil, errors.New("payload is too large")
 	}
+	if _, err := storedJSONBytes(value, len(data)); err != nil {
+		return nil, err
+	}
 	return data, nil
 }

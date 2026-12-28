@@ -138,6 +138,27 @@ class AlertChannelFanoutTests(TestCase):
         self.assertEqual(outbox.status, "sent")
         self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1)
 
+    def test_old_uncertain_email_retry_exhausts_without_blocking_other_channels(self):
+        self.configure_discord()
+        self.set_enabled("discord", True)
+        self.assertTrue(queue_failure(self.failed_event().pk))
+        outbox = FailureAlertOutbox.objects.get()
+        AlertChannelDelivery.objects.filter(failure=outbox, channel_kind="email").update(
+            attempts=1, created_at=timezone.now()-timedelta(hours=25),
+            next_attempt_at=timezone.now()-timedelta(seconds=1),
+        )
+        with (
+            patch("apps.alerts.fanout_worker.send_configured_external") as post,
+            patch("apps.alerts.tasks._send_email") as email,
+        ):
+            deliver_failure_alerts()
+            email.assert_not_called()
+            post.assert_called_once()
+        self.assertEqual(dict(AlertChannelDelivery.objects.filter(failure=outbox).values_list(
+            "channel_kind", "status",
+        )), {"email": "exhausted", "discord": "sent"})
+        self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1)
+
     def test_failure_fanout_does_not_send_after_lease_is_lost(self):
         from apps.alerts.fanout_worker import _authorize
 

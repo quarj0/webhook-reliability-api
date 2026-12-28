@@ -24,6 +24,7 @@ from apps.security.passwordless import (
     email_address,
     issue_code,
     issue_login_code,
+    lock_verified_email_user,
     registered_user,
     require_secure_transport,
     verified_user,
@@ -147,7 +148,7 @@ def verify_email(request):
         challenge_id = uuid.UUID(
             str(request.POST.get("challenge") or request.GET.get("challenge"))
         )
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return redirect("console-login")
     if request.method == "GET":
         return render(
@@ -165,46 +166,48 @@ def verify_email(request):
         challenge = consume_code(
             challenge_id=challenge_id, code=form.cleaned_data["code"].strip().upper()
         )
-        if challenge.workspace_name:
-            user = verified_user(
-                email=challenge.email,
-                workspace_name=challenge.workspace_name,
-                create_workspace=not bool(
-                    request.session.get("workspace_invite_token")
-                ),
-            )
-        else:
-            user = registered_user(challenge.email)
-            if user is None:
-                invite_token = request.session.get("workspace_invite_token")
-                if (
-                    active_invitation_for_email(
-                        token=invite_token, email=challenge.email
-                    )
-                    is None
-                ):
-                    raise ValidationError("Invalid or expired code.")
-                # The invitation is checked again at verification, then
-                # membership creation is atomic with account provisioning.
-                with transaction.atomic():
-                    user = verified_user(email=challenge.email, create_workspace=False)
-                    accept_invitation(token=invite_token, user=user)
-                mark_invite_accepted(request)
-                request.session.pop("workspace_invite_token", None)
-        pending_google = request.session.pop("pending_google_link", None)
-        if (
-            isinstance(pending_google, dict)
-            and email_address(pending_google.get("email", "")) == challenge.email
-        ):
-            with transaction.atomic():
-                identity, created = OAuthIdentity.objects.get_or_create(
-                    provider="google",
-                    subject=pending_google["sub"],
-                    defaults={"user": user},
+        with transaction.atomic():
+            if challenge.workspace_name:
+                user = verified_user(
+                    email=challenge.email,
+                    workspace_name=challenge.workspace_name,
+                    create_workspace=not bool(
+                        request.session.get("workspace_invite_token")
+                    ),
                 )
-                if not created and identity.user_id != user.pk:
-                    raise ValidationError("Google identity already linked.")
-        return _finalize_login(request, user)
+            else:
+                user = registered_user(challenge.email)
+                if user is None:
+                    invite_token = request.session.get("workspace_invite_token")
+                    if (
+                        active_invitation_for_email(
+                            token=invite_token, email=challenge.email
+                        )
+                        is None
+                    ):
+                        raise ValidationError("Invalid or expired code.")
+                    # The invitation is checked again at verification, then
+                    # membership creation is atomic with account provisioning.
+                    with transaction.atomic():
+                        user = verified_user(email=challenge.email, create_workspace=False)
+                        accept_invitation(token=invite_token, user=user)
+                    mark_invite_accepted(request)
+                    request.session.pop("workspace_invite_token", None)
+            user = lock_verified_email_user(user, challenge)
+            pending_google = request.session.pop("pending_google_link", None)
+            if (
+                isinstance(pending_google, dict)
+                and email_address(pending_google.get("email", "")) == challenge.email
+            ):
+                with transaction.atomic():
+                    identity, created = OAuthIdentity.objects.get_or_create(
+                        provider="google",
+                        subject=pending_google["sub"],
+                        defaults={"user": user},
+                    )
+                    if not created and identity.user_id != user.pk:
+                        raise ValidationError("Google identity already linked.")
+            return _finalize_login(request, user)
     except (ValidationError, ImproperlyConfigured, IntegrityError) as exc:
         return render(
             request,

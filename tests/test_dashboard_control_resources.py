@@ -227,6 +227,10 @@ class DashboardResourceContractTests(TestCase):
                 extended = plan == "team"
                 billing = self.client.get(billing_url)
                 self.assertEqual(billing.status_code, 200)
+                self.assertEqual(billing.data["plan_limits"][plan], {
+                    "retention_days": {"free": 7, "flex": 30, "team": 90}[plan],
+                    "polling_groups": {"free": 1, "flex": 3, "team": 10}[plan],
+                })
                 actual = billing.data["workspace_plan_features"]
                 self.assertEqual(actual["plan"], plan)
                 self.assertEqual(actual["included"], {
@@ -423,8 +427,11 @@ class DashboardResourceContractTests(TestCase):
         payload = {"name": "Custom", "provider": "custom", "routing": "rules"}
         first = self.client.post(sources, payload, format="json")
         self.assertEqual(first.status_code, 201, first.data)
-        self.assertEqual(self.client.get(sources).data["capacity"], {"active": 1, "limit": 1})
-        self.assertEqual(self.client.post(sources, payload, format="json").status_code, 403)
+        self.assertEqual(self.client.get(sources).data["capacity"], {
+            "active": 1, "limit": None, "unlimited": True,
+        })
+        self.assertTrue(self.client.get(sources).data["connection_count_policy"]["unlimited"])
+        self.assertEqual(self.client.post(sources, payload, format="json").status_code, 201)
         stripe = self.client.post(
             sources, {**payload, "name": "Stripe", "provider": "stripe"}, format="json",
         )
@@ -432,8 +439,8 @@ class DashboardResourceContractTests(TestCase):
         secret_url = self.url(f"incoming/sources/{stripe.data['id']}/secret/")
         self.assertEqual(self.client.post(
             secret_url, {"signing_secret": "whsec_test"}, format="json",
-        ).status_code, 403)
-        self.assertFalse(IncomingSource.objects.get(pk=stripe.data["id"]).is_active)
+        ).status_code, 200)
+        self.assertTrue(IncomingSource.objects.get(pk=stripe.data["id"]).is_active)
         route = {
             "source": first.data["id"], "endpoint": str(self.endpoint.pk), "event_pattern": "*",
         }
@@ -448,12 +455,92 @@ class DashboardResourceContractTests(TestCase):
 
     @override_settings(HOOKSTRIDE_FREE_ACTIVE_SOURCE_LIMIT=2,
                        HOOKSTRIDE_FREE_ACTIVE_ROUTE_LIMIT=0)
-    def test_default_route_capacity_rejection_does_not_create_source(self):
-        result = self.client.post(self.url("incoming/sources/"), {
-            "name": "Atomic", "provider": "custom", "routing": "rules",
-            "default_destination": str(self.endpoint.pk),
-        }, format="json")
-        self.assertEqual(result.status_code, 403, result.data)
+    def test_source_default_forwarding_independent_of_custom_route_limit(self):
+        for index in range(105):
+            result = self.client.post(self.url("incoming/sources/"), {
+                "name": f"Connection {index}", "provider": "custom", "routing": "rules",
+                "default_destination": str(self.endpoint.pk),
+            }, format="json")
+            self.assertEqual(result.status_code, 201, result.data)
+            self.assertTrue(result.data["default_route"]["is_source_default"])
+        self.assertEqual(IncomingSource.objects.filter(project=self.production).count(), 105)
+        self.assertEqual(EventRoute.objects.filter(
+            source__project=self.production, is_source_default=True,
+            endpoint=self.endpoint, is_active=True
+        ).count(), 105)
+        self.assertEqual(self.client.get(self.url("incoming/routes/")).data["capacity"],
+                         {"active": 0, "limit": 0})
+        route = {"source": result.data["id"], "endpoint": str(self.endpoint.pk)}
+        self.assertEqual(self.client.post(self.url("incoming/routes/"), {
+            **route, "event_pattern": "order.created",
+        }, format="json").status_code, 403)
+        self.assertEqual(self.client.post(self.url("incoming/routes/"), {
+            **route, "event_pattern": "*", "source_default": True,
+        }, format="json").status_code, 400)
+        self.assertEqual(self.client.post(self.url("incoming/routes/"), {
+            **route, "event_pattern": "order.created", "source_default": True,
+        }, format="json").status_code, 400)
+
+    def test_legal_large_source_inventory_paginates_and_keeps_exact_scope(self):
+        sources = [
+            IncomingSource(project=self.production, name=f"Source {index:04}", provider="custom",
+                           routing="rules", signing_secret="synthetic-metadata-only")
+            for index in range(1025)
+        ]
+        IncomingSource.objects.bulk_create(sources)
+        routes = [
+            EventRoute(source=source, endpoint=self.endpoint, event_pattern="*",
+                       is_source_default=True)
+            for source in sources
+        ]
+        EventRoute.objects.bulk_create(routes)
+        foreign = IncomingSource.objects.create(
+            project=self.staging, name="Other", provider="custom", routing="rules",
+            signing_secret="synthetic-foreign",
+        )
+        source_url = self.url("incoming/sources/")
+        route_url = self.url("incoming/routes/")
+        lifecycle_url = f"/control/v2/projects/{self.production.pk}/incoming/route-lifecycle/"
+        for path in (source_url, route_url, lifecycle_url):
+            self.assertEqual(self.client.get(path).status_code, 400)
+            page = self.client.get(path + "?limit=100&offset=1000")
+            self.assertEqual(page.status_code, 200, page.data)
+            self.assertEqual(page.data["count"], 1025)
+            key = "sources" if path == source_url else "routes"
+            self.assertEqual(len(page.data[key]), 25)
+            exact = self.client.get(path + f"?source_id={sources[-1].pk}&limit=1")
+            self.assertEqual(exact.status_code, 200, exact.data)
+            self.assertEqual(exact.data["count"], 1)
+            self.assertEqual(len(exact.data[key]), 1)
+            denied = self.client.get(path + f"?source_id={foreign.pk}&limit=1")
+            self.assertEqual(denied.data["count"], 0)
+        page = self.client.get(source_url + "?limit=100&offset=1000")
+        self.assertEqual(page.data["provider_counts"]["custom"], 1025)
+        self.assertTrue(page.data["sources"][0]["has_source_default"])
+        volume = self.client.get(source_url + "?limit=100&offset=1000&sort=volume")
+        self.assertEqual(volume.status_code, 200, volume.data)
+        self.assertEqual(volume.data["sort_applied"], "name")
+        exact = self.client.get(lifecycle_url + f"?route_id={routes[-1].pk}&limit=1")
+        self.assertEqual(exact.data["routes"][0]["id"], str(routes[-1].pk))
+
+    def test_source_creation_rechecks_expiry_after_workspace_lock(self):
+        from apps.ingress.control_api import _lock_source_admission_project
+
+        def lock_and_expire(project):
+            result = _lock_source_admission_project(project)
+            ControlToken.objects.filter(user=self.owner).update(
+                expires_at=timezone.now() - timedelta(seconds=1),
+            )
+            return result
+
+        with patch(
+            "apps.ingress.control_api._lock_source_admission_project", side_effect=lock_and_expire,
+        ):
+            response = self.client.post(self.url("incoming/sources/"), {
+                "name": "Expired", "provider": "custom", "routing": "rules",
+                "default_destination": str(self.endpoint.pk),
+            }, format="json")
+        self.assertEqual(response.status_code, 401)
         self.assertFalse(IncomingSource.objects.filter(project=self.production).exists())
         self.assertFalse(EventRoute.objects.filter(source__project=self.production).exists())
 
@@ -463,6 +550,10 @@ class DashboardResourceContractTests(TestCase):
         response = self.client.get(team_url)
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(len(response.data["members"]), 2)
+        owner = next(row for row in response.data["members"] if row["role"] == "owner")
+        self.assertTrue(owner["totp_enabled"])
+        self.assertNotIn("encrypted_secret", owner)
+        self.assertNotIn("recovery_digests", owner)
         with patch("apps.security.passwordless._mail") as mail:
             created = self.client.post(
                 team_url,
@@ -744,6 +835,57 @@ class DashboardResourceContractTests(TestCase):
             self.client.get(self.url("incoming/bindings/", self.staging.pk)).data["capacity"],
             {"active": 0, "limit": 1},
         )
+
+    @override_settings(HOOKSTRIDE_FREE_REGISTRATION_KEY_LIMIT=1)
+    def test_reference_rotation_retires_old_key_without_using_another_slot(self):
+        from apps.ingress.models import ReferenceRegistrationKey
+
+        source = IncomingSource.objects.create(
+            project=self.production, name="Ref", provider="custom", routing="reference",
+            signing_secret="fixture-only",
+        )
+        keys = f"/control/v2/projects/{self.production.pk}/incoming/registration-keys/"
+        created = self.client.post(
+            keys, {"source": str(source.pk), "endpoint": str(self.endpoint.pk), "name": "App"},
+            format="json",
+        )
+        assert created.status_code == 201
+        rotate = f"{keys}{created.data['id']}/rotate/"
+        first = self.client.post(rotate, {"expires_days": 14}, format="json")
+        assert first.status_code == 201
+        assert first["Cache-Control"] == "private, no-store"
+        assert first.data["key"] != created.data["key"]
+        assert self.client.post(rotate, {}, format="json").status_code == 409
+        old = ReferenceRegistrationKey.objects.get(pk=created.data["id"])
+        new = ReferenceRegistrationKey.objects.get(pk=first.data["id"])
+        assert old.is_active is False
+        assert new.is_active
+        assert (new.source_id, new.endpoint_id) == (old.source_id, old.endpoint_id)
+        assert self.client.get(keys).data["capacity"] == {"active": 1, "limit": 1}
+        assert first.data["key"] not in str(self.client.get(keys).data)
+
+    def test_v2_reference_delete_waits_for_go_fence_and_checks_project_scope(self):
+        source = IncomingSource.objects.create(
+            project=self.production, name="Ref", provider="custom", routing="reference",
+            signing_secret="fixture-only", go_managed=True,
+        )
+        binding = ReferenceBinding.objects.create(
+            source=source, endpoint=self.endpoint, reference="retire-once",
+        )
+        base = "/control/v2/projects/"
+        local = f"{base}{self.production.pk}/incoming/bindings/{binding.pk}/"
+        foreign = f"{base}{self.foreign.pk}/incoming/bindings/{binding.pk}/"
+        with patch("apps.ingress.control_api.retire_reference_binding",
+                   side_effect=[False, True]) as retire:
+            assert self.client.delete(foreign).status_code == 404
+            retire.assert_not_called()
+            assert self.client.delete(local).status_code == 503
+            assert ReferenceBinding.objects.filter(pk=binding.pk).exists()
+            assert self.client.delete(local).status_code == 204
+            assert not ReferenceBinding.objects.filter(pk=binding.pk).exists()
+            assert self.client.delete(local).status_code == 404
+        assert retire.call_count == 2
+        assert retire.call_args.kwargs["binding"] == binding.pk
 
     def test_incoming_source_route_bindings_and_project_permissions(self):
         source = self.client.post(

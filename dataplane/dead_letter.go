@@ -66,7 +66,7 @@ func (a api) bulkReplay(w http.ResponseWriter, r *http.Request) {
 			item.RetryAfterSeconds = 1
 		} else {
 			accepted, duplicate, err := a.writes.accept(r.Context(), digest, acceptance{
-				Scope: scope, Key: key, Fingerprint: sha256.Sum256([]byte(scope)), ReplayedFrom: source,
+				Scope: scope, Key: key, Fingerprint: sha256.Sum256([]byte(scope)), ReplayedFrom: source, BulkReplay: true,
 			})
 			switch {
 			case err == nil && len(accepted) == 1:

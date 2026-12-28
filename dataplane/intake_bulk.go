@@ -13,6 +13,8 @@ import (
 
 // Each statement authenticates and locks one routing configuration, reserves
 // receipts, writes the events and outbox, and charges the project once.
+// The optimized grouped SQL path admits HTTP only. Polling destinations use
+// the separate transactional per-request path and stream publication lock.
 // A short result (e.g. quota, duplicate receipt, or inactive configuration)
 // rolls back the entire group before the existing per-request path adjudicates it.
 //

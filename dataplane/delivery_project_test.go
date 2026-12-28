@@ -5,12 +5,17 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
+
+	"github.com/quarj0/webhook-reliability-api/dataplane/sources"
 )
 
 func TestProjectResolverReadsDjangoCiphertext(t *testing.T) {
@@ -54,10 +59,18 @@ func TestProjectWorkerDeliversSignedFanoutAndPreservesDeferredJobs(t *testing.T)
 	}
 	var key [32]byte
 	key[0] = 1
+	standardSecret := "whsec_" + base64.StdEncoding.EncodeToString(key[:])
 	for _, item := range accepted {
-		payload, err := json.Marshal(map[string]string{
+		version := "v1"
+		config := map[string]string{
 			"url": "https://example.com/" + item.Endpoint, "secret": "fixture-key-" + item.Endpoint,
-		})
+		}
+		if item.Endpoint == accepted[1].Endpoint {
+			version = "v3"
+			config["secret"] = standardSecret
+			config["signing_protocol"] = "standard_webhooks"
+		}
+		payload, err := json.Marshal(config)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +82,7 @@ func TestProjectWorkerDeliversSignedFanoutAndPreservesDeferredJobs(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sealed := aead.Seal(nil, nil, payload, []byte("hookstride:go-destination:v1:"+tenant.project+":"+item.Endpoint))
+		sealed := aead.Seal(nil, nil, payload, []byte("hookstride:go-destination:"+version+":"+tenant.project+":"+item.Endpoint))
 		if _, err := pool.Exec(ctx, `
 			INSERT INTO hookstride_data.destination_delivery (project_id, destination_id, config, expires_at)
 			VALUES ($1::uuid, $2::uuid, $3, statement_timestamp() + interval '5 minutes')`, tenant.project, item.Endpoint, sealed); err != nil {
@@ -85,7 +98,15 @@ func TestProjectWorkerDeliversSignedFanoutAndPreservesDeferredJobs(t *testing.T)
 	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, item := range accepted {
 			if r.URL.Path == "/"+item.Endpoint {
-				verifyReceiverSignature(t, r, "fixture-key-"+item.Endpoint, item.ID, item.Endpoint)
+				if item.Endpoint == accepted[1].Endpoint {
+					body, err := io.ReadAll(io.LimitReader(r.Body, 8192))
+					if err != nil || r.Header.Get("Webhook-Id") != item.ID || r.Header.Get("X-Webhook-Signature") != "" ||
+						sources.DefaultRegistry().Verify("standard_webhooks", standardSecret, r.Header, body, time.Now()) != nil {
+						t.Error("worker failed Standard Webhooks receiver verification")
+					}
+				} else {
+					verifyReceiverSignature(t, r, "fixture-key-"+item.Endpoint, item.ID, item.Endpoint)
+				}
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}

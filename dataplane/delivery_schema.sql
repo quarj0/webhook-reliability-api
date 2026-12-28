@@ -44,7 +44,14 @@ CREATE TABLE IF NOT EXISTS hookstride_data.delivery_attempts (
 
 ALTER TABLE hookstride_data.delivery_attempts
     ADD COLUMN IF NOT EXISTS due_wait_ms bigint CHECK (due_wait_ms >= 0),
-    ADD COLUMN IF NOT EXISTS failure_type text;
+    ADD COLUMN IF NOT EXISTS failure_type text,
+    ADD COLUMN IF NOT EXISTS dispatch_duration_us bigint CHECK (dispatch_duration_us >= 0),
+    ADD COLUMN IF NOT EXISTS observed_dns_us bigint CHECK (observed_dns_us >= 0),
+    ADD COLUMN IF NOT EXISTS observed_connect_us bigint CHECK (observed_connect_us >= 0),
+    ADD COLUMN IF NOT EXISTS observed_tls_us bigint CHECK (observed_tls_us >= 0),
+    ADD COLUMN IF NOT EXISTS request_signing_protocol text CHECK (request_signing_protocol IN ('hookstride_hmac','standard_webhooks')),
+    ADD COLUMN IF NOT EXISTS request_header_evidence jsonb,
+    ADD COLUMN IF NOT EXISTS response_header_evidence jsonb;
 
 -- Optional transactional wake-up hint. The outbox remains the durable source
 -- of truth. One statement-level notification (not one per event) also covers
@@ -154,6 +161,49 @@ $migration$;
 CREATE UNIQUE INDEX IF NOT EXISTS recovery_notice_terminal_event_idx
     ON hookstride_data.recovery_notices(project_id,event_id) WHERE event_id IS NOT NULL;
 
+-- Capture the immutable terminal HTTP issue in the same transaction as the
+-- event result/notice. Delivery logins cannot read attempts or write this
+-- column, and need no new column privilege. Historical notices stay unknown.
+ALTER TABLE hookstride_data.recovery_notices
+    ADD COLUMN IF NOT EXISTS terminal_http_status smallint;
+DO $alert_issue$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+        WHERE conrelid='hookstride_data.recovery_notices'::regclass
+          AND conname='recovery_notice_http_issue_scope') THEN
+        ALTER TABLE hookstride_data.recovery_notices
+            ADD CONSTRAINT recovery_notice_http_issue_scope CHECK (
+                terminal_http_status IS NULL OR
+                (kind='terminal_failure' AND terminal_http_status BETWEEN 300 AND 599)
+            );
+    END IF;
+END;
+$alert_issue$;
+CREATE OR REPLACE FUNCTION hookstride_data.capture_recovery_notice_issue()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $alert_issue$
+BEGIN
+    NEW.terminal_http_status := NULL;
+    IF NEW.kind='terminal_failure' THEN
+        SELECT CASE WHEN a.outcome='failed' AND a.http_status BETWEEN 300 AND 599
+                    THEN a.http_status ELSE NULL END
+          INTO NEW.terminal_http_status
+          FROM hookstride_data.events e
+          JOIN hookstride_data.delivery_attempts a ON a.event_id=e.id
+         WHERE e.id=NEW.event_id AND e.project_id=NEW.project_id
+           AND e.destination_id=NEW.destination_id AND e.status='failed'
+         ORDER BY a.attempt_number DESC LIMIT 1;
+        IF NOT FOUND THEN
+            RAISE insufficient_privilege USING MESSAGE='Terminal notice scope unavailable';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$alert_issue$;
+REVOKE ALL ON FUNCTION hookstride_data.capture_recovery_notice_issue() FROM PUBLIC;
+CREATE OR REPLACE TRIGGER recovery_notices_terminal_status_capture
+BEFORE INSERT ON hookstride_data.recovery_notices
+FOR EACH ROW EXECUTE FUNCTION hookstride_data.capture_recovery_notice_issue();
+
 -- Keep replay state on the original metered event and retain it only as long
 -- as that event. No new billable event is created.
 ALTER TABLE hookstride_data.events
@@ -161,7 +211,27 @@ ALTER TABLE hookstride_data.events
     ADD COLUMN IF NOT EXISTS recovery_snapshot jsonb,
     ADD COLUMN IF NOT EXISTS recovery_failed_at timestamptz,
     ADD COLUMN IF NOT EXISTS recovery_due_at timestamptz,
-    ADD COLUMN IF NOT EXISTS recovery_replayed_at timestamptz;
+    ADD COLUMN IF NOT EXISTS recovery_replayed_at timestamptz,
+    ADD COLUMN IF NOT EXISTS recovery_replay_count smallint NOT NULL DEFAULT 0;
+-- Existing rows receive the known-safe default. Enforce bounds on all writes
+-- without forcing a full retained-events scan under the schema migration lock.
+DO $migration$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'hookstride_data.events'::regclass
+          AND conname = 'events_recovery_replay_count_bounds'
+    ) THEN
+        ALTER TABLE hookstride_data.events
+            ADD CONSTRAINT events_recovery_replay_count_bounds
+            CHECK (recovery_replay_count BETWEEN 0 AND 10) NOT VALID;
+    END IF;
+END;
+$migration$;
+-- Older workers recorded only recovery_replayed_at. Keep that marker as an
+-- independent exclusion for the current one-replay policy, and treat it as
+-- at least one consumed replay for any later configurable-cap calculation.
+-- Do not scan and rewrite retained event payload rows for this migration.
 ALTER TABLE hookstride_data.delivery_outbox
     ADD COLUMN IF NOT EXISTS auto_replay_policy bytea;
 -- Configuration sync atomically projects the same opaque policy identity it

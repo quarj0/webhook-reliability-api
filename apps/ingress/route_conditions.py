@@ -7,9 +7,11 @@ import re
 from django.conf import settings
 
 from apps.billing.plan_policy import FEATURE_PLANS
-from apps.billing.workspace_entitlements import effective_resource_plan, plan_feature_available
+from apps.billing.workspace_entitlements import feature_tier, plan_feature_available
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.events.go_history import uses_go_history
+from apps.ingress.native_setup import setup_providers_for_origin
+from apps.webhooks.models import Project
 
 _PATH = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*\Z")
 _MISSING = object()
@@ -17,7 +19,7 @@ _FORBIDDEN = {"__proto__", "constructor", "prototype"}
 
 
 def legacy_advanced_route_plan_available(account_id):
-    return effective_resource_plan(account_id) in FEATURE_PLANS["advanced_routing"]
+    return feature_tier(account_id) in FEATURE_PLANS["advanced_routing"]
 
 
 def advanced_route_available(source, *, fleet_preparation=False):
@@ -30,6 +32,14 @@ def advanced_route_available(source, *, fleet_preparation=False):
             and (
                 source.provider == "shopify"
                 or (source.go_managed and source.provider == "custom")
+                or (
+                    source.go_managed
+                    and source.project.environment == Project.Environment.PRODUCTION
+                    and source.project.django_admission_epoch is not None
+                    and source.provider in setup_providers_for_origin(
+                        settings.GO_INBOUND_ORIGIN,
+                    )
+                )
             )
             and not source.reference_path
             and source.routing == "rules"

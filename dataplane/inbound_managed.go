@@ -16,18 +16,35 @@ import (
 )
 
 type managedInboundSources struct {
-	db           *pgxpool.Pool
-	project      string
-	cipher       cipher.AEAD
-	commissioned bool
-	commitKey []byte
+	db                    *pgxpool.Pool
+	project               string
+	cipher                cipher.AEAD
+	commissioned          bool
+	trustedReferenceReady bool
+	commitKey             []byte
 }
 
-// Keep the rollout set narrower than the public verifier registry.
-var managedNativeSetupProviders = []string{"checkout", "sumsub"}
+// Advertise only registered, verified sources. Custom and Shopify have
+// separate setup flows and credentials.
+var managedNativeSetupProviders = func() []string {
+	var providers []string
+	for _, spec := range defaultSourceReg.Catalog() {
+		if spec.Verified && spec.Slug != "custom" && spec.Slug != "shopify" {
+			providers = append(providers, spec.Slug)
+		}
+	}
+	return providers
+}()
 
-func managedNativeSetupHeader() string {
+func (s *managedInboundSources) nativeSetupHeader() string {
+	if !s.commissioned {
+		return ""
+	}
 	return strings.Join(managedNativeSetupProviders, ",")
+}
+
+func (s *managedInboundSources) acceptsProvider(source inboundSource, project string) bool {
+	return source.Project == project && validManagedProvider(source, s.commissioned)
 }
 
 func validManagedProvider(source inboundSource, commissioned bool) bool {
@@ -97,23 +114,39 @@ func newManagedInbound(db *pgxpool.Pool, project, encodedKey string, commissione
 }
 
 func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSource, bool, error) {
+	return s.getForProject(ctx, id, "")
+}
+
+// Private readers must bind the source to their authorized canonical project.
+func (s *managedInboundSources) getForProject(ctx context.Context, id, expectedProject string) (inboundSource, bool, error) {
 	var source inboundSource
 	var snapshot []byte
 	project := s.project
 	var activation string
 	var err error
+	if expectedProject != "" && !s.commissioned && expectedProject != project {
+		return source, false, nil
+	}
 	if s.commissioned && (postgresStore{s.db}).productionAPI() {
 		err = s.db.QueryRow(ctx, `SELECT project,activation,config FROM hookstride_data.api_inbound_source($1::text::uuid)`, id).Scan(&project, &activation, &snapshot)
+		if err == nil && expectedProject != "" && expectedProject != project {
+			return source, false, nil
+		}
 	} else if s.commissioned {
+		var scopedProject any
+		if expectedProject != "" {
+			scopedProject = expectedProject
+		}
 		err = s.db.QueryRow(ctx, `
 			SELECT c.project_id::text, a.activation_id::text, c.config
 			FROM hookstride_data.inbound_source_configs c
 			JOIN hookstride_data.projects p ON p.id = c.project_id
 			JOIN hookstride_data.managed_inbound_authority a ON a.project_id = p.id
-			WHERE c.id = $1 AND p.active AND a.prepared_allocation_id IS NULL
+			WHERE c.id = $1 AND ($2::uuid IS NULL OR c.project_id = $2)
+			  AND p.active AND a.prepared_allocation_id IS NULL
 			  AND c.expires_at > statement_timestamp()
 			  AND p.config_expires_at > statement_timestamp()
-			  AND a.expires_at > statement_timestamp()`, id).Scan(&project, &activation, &snapshot)
+			  AND a.expires_at > statement_timestamp()`, id, scopedProject).Scan(&project, &activation, &snapshot)
 	} else {
 		err = s.db.QueryRow(ctx, `
 		SELECT c.config FROM hookstride_data.inbound_source_configs c
@@ -137,7 +170,8 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
 		source.ID != id || source.Project != project || len(source.Secret) < 16 ||
-		!validManagedProvider(source, s.commissioned) {
+		!source.validReferenceMode(s.commissioned && s.trustedReferenceReady) ||
+		!s.acceptsProvider(source, project) {
 		return inboundSource{}, false, invalid
 	}
 	for _, route := range source.Routes {

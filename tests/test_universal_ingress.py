@@ -267,6 +267,49 @@ class UniversalIngressAPITests(APITestCase):
             len(set(Event.objects.values_list("idempotency_key", flat=True))), 1
         )
 
+    @patch("apps.ingress.views.deliver_event.delay")
+    def test_source_default_signed_delivery_bills_distinct_sources_once(self, delay):
+        self.project.monthly_event_quota = 2
+        self.project.save(update_fields=["monthly_event_quota"])
+        sources = [self.make_source(secret=f"test-source-{i}") for i in range(105)]
+        EventRoute.objects.bulk_create([
+            EventRoute(source=source, endpoint=self.endpoint, event_pattern="*",
+                       is_source_default=True)
+            for source in sources
+        ])
+        payload = {"id": "shared-provider-local-id", "type": "booking.confirmed"}
+        with self.captureOnCommitCallbacks(execute=True):
+            first = self.ingest(sources[0], payload)
+            second = self.ingest(sources[-1], payload)
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(second.status_code, 200, second.data)
+        self.assertNotEqual(first.data["id"], second.data["id"])
+        duplicate = self.ingest(sources[-1], payload)
+        self.assertTrue(duplicate.data["duplicate"])
+        self.assertEqual(duplicate.data["id"], second.data["id"])
+        self.assertEqual(UsageMonthly.objects.get(project=self.project).events_ingested, 2)
+        self.assertEqual(IncomingMessage.objects.count(), 2)
+        self.assertEqual(Event.objects.count(), 2)
+        self.assertEqual(delay.call_count, 2)
+
+    @override_settings(HOOKSTRIDE_FREE_ACTIVE_ROUTE_LIMIT=0)
+    def test_legacy_default_route_conversion_requires_custom_capacity(self):
+        source = self.make_source()
+        route = EventRoute.objects.create(
+            source=source, endpoint=self.endpoint, event_pattern="*", is_source_default=True,
+        )
+        path = f"/api/v1/routes/{route.pk}/"
+        denied = self.client.patch(path, {"event_pattern": "booking.created"},
+                                   format="json", **self.auth)
+        self.assertEqual(denied.status_code, 403, denied.data)
+        route.refresh_from_db()
+        self.assertTrue(route.is_source_default)
+        self.assertEqual(route.event_pattern, "*")
+        paused = self.client.patch(path, {"is_active": False}, format="json", **self.auth)
+        self.assertEqual(paused.status_code, 200, paused.data)
+        resumed = self.client.patch(path, {"is_active": True}, format="json", **self.auth)
+        self.assertEqual(resumed.status_code, 200, resumed.data)
+
     def test_signature_required_and_payload_tampering_rejected(self):
         source = self.make_source()
         raw = b'{"id":"evt-1","type":"secure.action"}'
@@ -559,6 +602,140 @@ class UniversalIngressAPITests(APITestCase):
         self.assertFalse(
             ReferenceBinding.objects.filter(reference="PAYMENT-A-102").exists()
         )
+
+    def test_v2_registration_is_narrow_idempotent_and_returns_no_secret(self):
+        grant_test_team(self.account, self.project)
+        source = self.make_source(routing="reference")
+        expiry = timezone.now() + timedelta(days=5)
+        key, raw = ReferenceRegistrationKey.issue(
+            source=source, endpoint=self.endpoint, name="Application A", expires_at=expiry,
+        )
+        _, other = ReferenceRegistrationKey.issue(
+            source=source, endpoint=self.second_endpoint, name="Application B", expires_at=expiry,
+        )
+        path = "/control/v2/incoming/register-reference/"
+
+        def register(token, **values):
+            return self.client.post(
+                path, values, format="json", HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+
+        assert register(self.raw_key, reference="ORDER-A").status_code == 401
+        injected = register(raw, reference="ORDER-A", endpoint=str(self.other_endpoint.pk))
+        assert injected.status_code == 400
+        assert register(raw, reference=12345).status_code == 400
+        assert not ReferenceBinding.objects.exists()
+        created = register(raw, reference="ORDER-A")
+        assert created.status_code == 201
+        assert created["Cache-Control"] == "private, no-store"
+        assert raw not in created.content.decode()
+        duplicate = register(raw, reference="ORDER-A")
+        assert duplicate.status_code == 200
+        assert duplicate.data == created.data
+        assert register(other, reference="ORDER-A").status_code == 409
+        assert ReferenceBinding.objects.get().endpoint_id == self.endpoint.pk
+        ReferenceRegistrationKey.objects.filter(pk=key.pk).update(is_active=False)
+        assert register(raw, reference="AFTER-REVOCATION").status_code == 401
+        assert ReferenceBinding.objects.count() == 1
+
+    def test_v2_registration_preserves_legacy_provider_bindings_and_ingestion(self):
+        grant_test_team(self.account, self.project)
+        providers = {
+            "custom": {"type": "payment.confirmed", "data": {"reference": "KEEP"}},
+            "paystack": {"event": "charge.success", "data": {"reference": "KEEP"}},
+            "github": {"reference": "KEEP"},
+            "stripe": {
+                "type": "charge.succeeded", "id": "evt_keep",
+                "data": {"object": {"metadata": {"reference": "KEEP"}}},
+            },
+        }
+        for provider, payload in providers.items():
+            with self.subTest(provider=provider):
+                source = self.make_source(provider=provider, routing="reference")
+                _, raw = ReferenceRegistrationKey.issue(
+                    source=source, endpoint=self.endpoint, name=provider,
+                    expires_at=timezone.now() + timedelta(days=5),
+                )
+                auth = {"HTTP_AUTHORIZATION": f"Bearer {raw}"}
+                original = self.client.post(
+                    "/ingest/v1/register-reference/", {"reference": "KEEP"}, format="json", **auth,
+                )
+                assert original.status_code == 201
+                repeated = self.client.post(
+                    "/control/v2/incoming/register-reference/", {"reference": "KEEP"},
+                    format="json", **auth,
+                )
+                assert repeated.status_code == 200 and repeated.data == original.data
+                received = self.ingest(source, payload)
+                assert received.status_code == 200 and received.data["routed"] == 1
+        bindings = ReferenceBinding.objects.filter(reference="KEEP", endpoint=self.endpoint)
+        assert bindings.count() == 4
+
+    def test_v2_registration_does_not_report_success_without_active_intake(self):
+        grant_test_team(self.account, self.project)
+        source = self.make_source(routing="reference")
+        key, raw = ReferenceRegistrationKey.issue(
+            source=source, endpoint=self.endpoint, name="Application",
+            expires_at=timezone.now() + timedelta(days=5),
+        )
+
+        def register():
+            return self.client.post(
+                "/control/v2/incoming/register-reference/", {"reference": "NOT-WRITTEN"},
+                format="json", HTTP_AUTHORIZATION=f"Bearer {raw}",
+            )
+
+        with override_settings(LEGACY_WEBHOOK_API_ENABLED=False):
+            assert register().status_code == 503
+        IncomingSource.objects.filter(pk=source.pk).update(go_managed=True)
+        assert register().status_code == 503
+        IncomingSource.objects.filter(pk=source.pk).update(go_managed=False, routing="rules")
+        assert register().status_code == 401
+        IncomingSource.objects.filter(pk=source.pk).update(routing="reference")
+        ReferenceRegistrationKey.objects.filter(pk=key.pk).update(endpoint_id=self.other_endpoint.pk)
+        assert register().status_code == 401
+        assert not ReferenceBinding.objects.exists()
+
+    def test_v2_go_registration_requires_a_committed_projection_receipt(self):
+        grant_test_team(self.account, self.project)
+        source = self.make_source(routing="reference")
+        IncomingSource.objects.filter(pk=source.pk).update(go_managed=True)
+        _, raw = ReferenceRegistrationKey.issue(
+            source=source, endpoint=self.endpoint, name="Go application",
+            expires_at=timezone.now() + timedelta(days=5),
+        )
+
+        def register():
+            return self.client.post(
+                "/control/v2/incoming/register-reference/", {"reference": "RETRIED"},
+                format="json", HTTP_AUTHORIZATION=f"Bearer {raw}",
+            )
+
+        with (
+            override_settings(LEGACY_WEBHOOK_API_ENABLED=False),
+            patch(
+                "apps.ingress.registration.reference_target",
+                return_value=("test", self.project.pk),
+            ),
+            patch("apps.ingress.registration.publish_reference_binding", side_effect=[False, True])
+            as publish,
+        ):
+            pending = register()
+            binding = ReferenceBinding.objects.get()
+            assert pending.status_code == 503
+            assert str(binding.id) not in pending.content.decode()
+            retried = register()
+            assert retried.status_code == 200
+            assert retried.data == {"id": str(binding.id), "reference": "RETRIED"}
+
+        assert publish.call_count == 2
+        for call in publish.call_args_list:
+            assert call.kwargs == {
+                "workspace": self.account.id, "project": self.project.id,
+                "source": source.id, "destination": self.endpoint.id,
+                "binding": binding.id, "reference": "RETRIED",
+            }
+        assert ReferenceBinding.objects.count() == 1
 
     def test_registration_keys_respect_tenant_and_expiry(self):
         source = self.make_source(routing="reference")

@@ -304,6 +304,18 @@ _CANONICAL_UUID = re.compile(
 )
 
 
+def safe_payload_preview(value: object) -> str | None:
+    """A tiny, redacted display-only snippet; not a payload search oracle."""
+    try:
+        encoded = json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+        if len(encoded) > 4096:
+            return None
+        redacted = json.dumps(safe_value(value), ensure_ascii=True, separators=(",", ":"))
+        return redacted if len(redacted) <= 320 else redacted[:320] + "…"
+    except (ValueError, TypeError, RecursionError):
+        return None
+
+
 def _diagnostic_header_value(name, value):
     raw = str(value)
     if len(raw) > 1024:

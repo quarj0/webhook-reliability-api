@@ -45,6 +45,37 @@ class ProjectEnvironmentContractTests(TestCase):
                     [(str(self.project.pk), "production")],
                 )
 
+    def test_project_reports_are_opt_in_and_scoped(self):
+        from apps.ingress.models import IncomingSource
+        from apps.webhooks.models import APIKey, Endpoint, UsageMonthly
+        from apps.webhooks.usage import current_period_start
+
+        self.assertNotIn("report", self.client.get(self.url).data[0])
+        for project in (self.project, self.foreign):
+            Endpoint.objects.create(project=project, name="Receiver", url="https://example.org/")
+            with self.settings(
+                WEBHOOK_INGRESS_ENCRYPTION_KEY="YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+            ):
+                IncomingSource.objects.create(
+                    project=project, name="Source", provider="stripe",
+                    signing_secret="fixture-only",
+                )
+            UsageMonthly.objects.create(
+                project=project, period_start=current_period_start(),
+                events_ingested=3, go_events_ingested=7,
+            )
+        for i, expiry in enumerate((None, timezone.now() - timedelta(days=1))):
+            APIKey.objects.create(
+                project=self.project, prefix=f"fixture{i}", key_hash=f"fixture{i}",
+                expires_at=expiry,
+            )
+        result = self.client.get(self.url, HTTP_X_HOOKSTRIDE_PROJECT_REPORT="1")
+        self.assertEqual(len(result.data), 1)
+        self.assertEqual(result.data[0]["report"], {
+            "events": 10, "destinations": 1, "sources": 1, "active_keys": 1,
+            "synced_at": None,
+        })
+
     def test_testing_list_never_falls_back_to_production(self):
         response = self.client.get(self.url, {"environment": "testing"})
         self.assertEqual(response.status_code, 200, response.data)

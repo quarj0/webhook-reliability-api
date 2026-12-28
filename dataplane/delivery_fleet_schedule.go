@@ -145,6 +145,10 @@ func runCommissionedFleet(ctx context.Context, worker deliveryWorker, key []byte
 	var background sync.WaitGroup
 	background.Go(func() { scheduler.poll(pollCtx, worker, key) })
 	background.Go(func() { runFleetRetention(pollCtx, worker.store) })
+	if worker.commissionedReplay {
+		background.Go(func() { runFleetScheduledReplay(pollCtx, worker.store) })
+		background.Go(func() { runReplayWorkerReceipt(pollCtx, worker.store.db) })
+	}
 	worker.runClaims(ctx, parallelism, scheduler.runNext)
 	cancel()
 	background.Wait()
@@ -170,17 +174,9 @@ func runFleetRetention(ctx context.Context, store postgresStore) {
 				slog.Warn("commissioned retention discovery failed")
 				break
 			}
-			for _, project := range projects {
-				if ctx.Err() != nil {
-					return
-				}
-				sweepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				_, _, err := pruneCommissionedHistory(sweepCtx, store.db, project)
-				cancel()
-				if err != nil {
-					slog.Warn("commissioned retention failed", "project_id", project)
-				}
-			}
+			pruneHistoryPage(ctx, projects, func(sweepCtx context.Context, project string) (int64, int64, error) {
+				return pruneCommissionedHistory(sweepCtx, store.db, project)
+			})
 			if len(projects) < fleetPageSize {
 				break
 			}

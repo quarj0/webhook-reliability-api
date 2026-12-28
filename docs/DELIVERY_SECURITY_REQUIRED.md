@@ -19,9 +19,9 @@ fresh original-bearer authentication, membership/account and handoff checks
 after the private network read. A missing/malformed/stale or
 unavailable receipt is never represented as enforcement evidence. The
 controller does not expose any internal address, credentials, headers or
-claim details through this endpoint. This policy-only source stage is
-compatible with current production's missing private receipt endpoint:
-it accurately returns `not_attested` rather than claiming a fleet audit.
+claim details through this endpoint. Development's canonical private observation route may return the exact
+current scoped receipt; the current production runtime lacks that route
+and returns `not_attested` rather than claiming a fleet audit.
 
 The Django registration validator rejects all mixed/private/special-use
 DNS answers and literal/local/ambiguous addresses. The mandatory fixed

@@ -9,6 +9,7 @@ import argparse
 import hmac
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -19,6 +20,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from monitor import secure_origin
 
 EVENT_TYPE = "hookstride.synthetic.delivery"
+USER_AGENT = "Hookstride-Synthetic-Probe/1"
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -42,29 +44,56 @@ def probe_api_origin(value, require_go):
     return secure_origin(value)
 
 
-def go_response(response):
-    return response.headers.get("X-Hookstride-Data-Plane") == "go"
+def go_response(response, origin=""):
+    def values(name):
+        if hasattr(response.headers, "get_all"):
+            return response.headers.get_all(name) or []
+        if hasattr(response.headers, "get_list"):
+            return response.headers.get_list(name)
+        value = response.headers.get(name)
+        return [value] if value is not None else []
+
+    planes = values("X-Hookstride-Data-Plane")
+    if planes == ["go"]:
+        return True
+    releases = values("X-Hookstride-API-Release")
+    return (
+        not planes
+        and origin.removesuffix("/go").rstrip("/") == "https://api.hookstride.com"
+        and len(releases) == 1
+        and re.fullmatch(r"[0-9a-f]{7}", releases[0]) is not None
+    )
 
 
 def go_is_running(opener, origin):
     try:
-        request = Request(origin.removesuffix("/go") + "/api/v2/health/")
+        request = Request(
+            origin.removesuffix("/go") + "/api/v2/health/",
+            headers={"User-Agent": USER_AGENT},
+        )
         with opener.open(request, timeout=5) as response:
-            if response.status == 200 and go_response(response):
-                return json.loads(response.read(2048)).get("runtime") == "go"
+            if response.status == 200 and go_response(response, origin):
+                result = json.loads(response.read(2048))
+                return result.get("runtime") == "go" and (
+                    response.headers.get("X-Hookstride-Data-Plane") == "go"
+                    or (result.get("status") == "ok" and result.get("api_version") == "v2")
+                )
     except (URLError, OSError, ValueError, AttributeError):
         pass
     return False
 
 
 def reconcile_go_event(opener, origin, headers, event_id, destination, probe_id=None):
-    request = Request(origin.removesuffix("/go") + f"/api/v2/events/{event_id}/", headers=headers)
+    request = Request(
+        origin.removesuffix("/go") + f"/api/v2/events/{event_id}/",
+        headers={**headers, "User-Agent": USER_AGENT},
+    )
     try:
         with opener.open(request, timeout=5) as response:
             item = json.loads(response.read(4096))
             record_payload = item.get("payload") or {}
             if (
-                response.status != 200 or not go_response(response)
+                response.status != 200 or not go_response(response, origin)
                 or item.get("id") != event_id or item.get("endpoint") != destination
                 or item.get("event_type") != EVENT_TYPE
                 or (probe_id is not None and record_payload.get("probe_id") != probe_id)
@@ -82,6 +111,42 @@ def reconcile_go_event(opener, origin, headers, event_id, destination, probe_id=
     except (URLError, OSError, ValueError, AttributeError):
         pass
     return "pending"
+
+
+def acceptance_error_reason(body, headers):
+    """Return only fixed diagnostic categories; never emit arbitrary response text."""
+    body = body.lower()
+    for text, label in (
+        ("average request size too large", "proxy_average_request_limit"),
+        ("request size too large", "proxy_request_limit"),
+        ("upstream request timeout", "upstream_timeout"),
+        ("upstream connect error", "upstream_connection"),
+        ("upstream overflow", "upstream_overflow"),
+        ("error code: 1010", "cloudflare_client_rejected"),
+    ):
+        if text in body:
+            return label
+    if headers.get("X-Hookstride-Data-Plane") != "go":
+        return "non_go_http_error"
+    try:
+        item = json.loads(body)
+    except ValueError:
+        return "unclassified_go_http_error"
+    if not isinstance(item, dict) or not isinstance(item.get("detail"), str):
+        return "unclassified_go_http_error"
+    return {
+        "invalid request body": "invalid_request_body",
+        "expected a json object": "invalid_json_object",
+        "invalid signed event id": "invalid_signed_event_id",
+        "invalid event type": "invalid_event_type",
+        "destination is unavailable": "destination_unavailable",
+        "invalid payload transformation configuration": "invalid_transformation",
+        "too many matching destinations": "fanout_limit",
+        "payload cannot be stored as json": "payload_storage_rejected",
+        "webhook signature rejected": "signature_rejected",
+        "invalid api key": "invalid_api_key",
+        "request could not be confirmed": "request_unconfirmed",
+    }.get(item["detail"], "unclassified_go_http_error")
 
 
 def send_and_verify(
@@ -112,7 +177,7 @@ def send_and_verify(
     payload = {"probe_id": probe_id, "synthetic": True}
     headers = {
         "Content-Type": "application/json",
-        "User-Agent": "Hookstride-Synthetic-Probe/1",
+        "User-Agent": USER_AGENT,
     }
     if inbound_source is None:
         endpoint = "/api/v2/events/"
@@ -164,7 +229,7 @@ def send_and_verify(
             # even when the response was generated by an edge proxy.
             if response.status not in (200, 201):
                 return outcome("failed", "acceptance", http_status=response.status)
-            if require_go and not go_response(response):
+            if require_go and not go_response(response, api_origin):
                 return outcome("failed", "go_runtime")
             item = json.loads(response.read(4096))
             accepted_id = str(uuid.UUID(item["id"]))
@@ -179,20 +244,8 @@ def send_and_verify(
             acceptance_confirmed = True
             acceptance_ms = round((time.monotonic() - submitted) * 1000, 2)
     except HTTPError as exc:
-        error_body = exc.read(2048).decode("utf-8", errors="replace").lower()
-        reason = next(
-            (
-                label
-                for text, label in (
-                    ("average request size too large", "proxy_average_request_limit"),
-                    ("request size too large", "proxy_request_limit"),
-                    ("upstream request timeout", "upstream_timeout"),
-                    ("upstream connect error", "upstream_connection"),
-                    ("upstream overflow", "upstream_overflow"),
-                )
-                if text in error_body
-            ),
-            "unclassified_http_error",
+        reason = acceptance_error_reason(
+            exc.read(2048).decode("utf-8", errors="replace"), exc.headers or {}
         )
         return outcome("failed", "acceptance", http_status=exc.code, http_error_reason=reason)
     except URLError, OSError, ValueError, KeyError, TypeError:
@@ -206,7 +259,7 @@ def send_and_verify(
             receiver_origin + "/receipts/" + probe_id,
             headers={
                 "Authorization": "Bearer " + read_token,
-                "User-Agent": "Hookstride-Synthetic-Probe/1",
+                "User-Agent": USER_AGENT,
             },
         )
         try:

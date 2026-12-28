@@ -38,6 +38,13 @@ from apps.destinations.api_views import (
     DestinationRotateSecretView,
 )
 from apps.destinations.go_test import GoDestinationTestView
+from apps.destinations.inbound_mtls_api import (
+    InboundMTLSCredentialRevokeView,
+    InboundMTLSCredentialsView,
+    InboundMTLSReadinessView,
+)
+from apps.destinations.mtls_api import DestinationMTLSPreparationView
+from apps.destinations.observability import DestinationObservabilityView
 from apps.destinations.payload_preview import DeliveryPayloadPreviewView
 from apps.destinations.reachability import DestinationProbeView
 from apps.destinations.recovery_health import DestinationRecoveryHealthView
@@ -52,6 +59,8 @@ from apps.events.api_views import (
     ProjectEventsView,
 )
 from apps.events.bulk_replay import ProjectBulkReplayView
+from apps.events.history_revision import ProjectDeliveryHistoryRevisionView
+from apps.events.throughput import ProjectDeliveryThroughputView
 from apps.ingress.control_api import (
     IncomingBindingsView,
     IncomingConditionRoutesView,
@@ -69,8 +78,13 @@ from apps.ingress.forwarding_api import (
     LocalSessionPollView,
     LocalSessionRevokeView,
 )
+from apps.ingress.route_lifecycle import (
+    IncomingRouteLifecycleCollectionView,
+    IncomingRouteLifecycleDetailView,
+)
+from apps.ingress.routing_preview import IncomingRoutingPreviewView
+from apps.ingress.source_lifecycle import IncomingSourceLifecycleView
 from apps.security.account_erasure_api import (
-    AccountErasureConfirmView,
     AccountErasureStartView,
 )
 from apps.security.account_security_api import (
@@ -97,6 +111,20 @@ from apps.security.mfa_api import (
     MFASettingsDisableView,
     MFASettingsStartView,
 )
+from apps.security.passkey_recovery import (
+    RecoveryAssertionCompleteView,
+    RecoveryAssertionStartView,
+    RecoveryAvailabilityView,
+    RecoveryPasskeyRevokeView,
+    RecoveryPasskeysView,
+    RecoveryReenrollCompleteView,
+    RecoveryRegistrationCompleteView,
+    RecoveryRegistrationStartView,
+)
+from apps.security.saml_configuration import WorkspaceSAMLConfigurationView
+from apps.security.saml_domains import SAMLDomainDiscoveryView, WorkspaceSAMLDomainView
+from apps.security.saml_identity import WorkspaceSAMLBindingView
+from apps.security.saml_login import SAMLACSView, SAMLCompleteView, SAMLMetadataView, SAMLStartView
 from apps.security.support_api import SupportContactView
 from apps.support.announcements import CustomerAnnouncementsView
 from apps.support.api import (
@@ -159,6 +187,21 @@ urlpatterns = [
     ),
     path("workspaces/", WorkspaceCreateView.as_view(), name="control-workspace-create"),
     path(
+        "workspaces/<uuid:account_id>/saml/members/<uuid:member_id>/",
+        WorkspaceSAMLBindingView.as_view(),
+        name="control-workspace-saml-binding",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/saml/domain/",
+        WorkspaceSAMLDomainView.as_view(),
+        name="control-workspace-saml-domain",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/saml/",
+        WorkspaceSAMLConfigurationView.as_view(),
+        name="control-workspace-saml-configuration",
+    ),
+    path(
         "account/email-change/",
         AccountEmailChangeStartView.as_view(),
         name="account-email-change-start",
@@ -174,22 +217,24 @@ urlpatterns = [
         name="account-erasure-start",
     ),
     path(
-        "account/deletion/confirm/",
-        AccountErasureConfirmView.as_view(),
-        name="account-erasure-confirm",
+        "projects/<uuid:project_id>/local-sessions/",
+        LocalSessionListView.as_view(),
+        name="control-cli-local-sessions",
     ),
-    path("projects/<uuid:project_id>/local-sessions/", LocalSessionListView.as_view()),
     path(
         "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/poll/",
         LocalSessionPollView.as_view(),
+        name="control-cli-local-poll",
     ),
     path(
         "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/revoke/",
         LocalSessionRevokeView.as_view(),
+        name="control-cli-local-revoke",
     ),
     path(
         "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/events/<uuid:message_id>/ack/",
         LocalSessionAckView.as_view(),
+        name="control-cli-local-ack",
     ),
     path(
         "projects/<uuid:project_id>/recovery-alerts/",
@@ -249,18 +294,37 @@ urlpatterns = [
     path("auth/register/", EmailCodeStartView.as_view(), name="control-register"),
     path("auth/login/", EmailCodeStartView.as_view(), name="control-login"),
     path("auth/email/start/", EmailCodeStartView.as_view(), name="control-email-start"),
-    path(
-        "auth/email/verify/", EmailCodeVerifyView.as_view(), name="control-email-verify"
-    ),
-    path(
-        "auth/google/verify/", GoogleTokenView.as_view(), name="control-google-verify"
-    ),
+    path("auth/email/verify/", EmailCodeVerifyView.as_view(), name="control-email-verify"),
+    path("auth/google/verify/", GoogleTokenView.as_view(), name="control-google-verify"),
     path("auth/logout/", LogoutView.as_view(), name="control-logout"),
-    path(
-        "auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"
-    ),
+    path("auth/saml/discover/", SAMLDomainDiscoveryView.as_view(), name="saml-discover"),
+    path("auth/saml/<uuid:account_id>/start/", SAMLStartView.as_view(), name="saml-start"),
+    path("auth/saml/<uuid:account_id>/metadata/", SAMLMetadataView.as_view(), name="saml-metadata"),
+    path("auth/saml/<uuid:account_id>/acs/", SAMLACSView.as_view(), name="saml-acs"),
+    path("auth/saml/complete/", SAMLCompleteView.as_view(), name="saml-complete"),
+    path("auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"),
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
     path("auth/mfa/defer/", MFAEnrollmentDeferView.as_view(), name="control-mfa-defer"),
+    path(
+        "auth/mfa/recovery/passkey/status/",
+        RecoveryAvailabilityView.as_view(),
+        name="control-mfa-recovery-passkey-status",
+    ),
+    path(
+        "auth/mfa/recovery/passkey/start/",
+        RecoveryAssertionStartView.as_view(),
+        name="control-mfa-recovery-passkey-start",
+    ),
+    path(
+        "auth/mfa/recovery/passkey/verify/",
+        RecoveryAssertionCompleteView.as_view(),
+        name="control-mfa-recovery-passkey-verify",
+    ),
+    path(
+        "auth/mfa/recovery/reenroll/",
+        RecoveryReenrollCompleteView.as_view(),
+        name="control-mfa-recovery-reenroll",
+    ),
     path("me/", MeView.as_view(), name="control-me"),
     path(
         "security/sessions/",
@@ -277,9 +341,7 @@ urlpatterns = [
         LoginSessionRevokeView.as_view(),
         name="control-login-session-revoke",
     ),
-    path(
-        "support/contact/", SupportContactView.as_view(), name="control-support-contact"
-    ),
+    path("support/contact/", SupportContactView.as_view(), name="control-support-contact"),
     path("support/ai/", SupportChatView.as_view(), name="support-chat"),
     path(
         "support/workspaces/",
@@ -350,11 +412,36 @@ urlpatterns = [
         name="control-management-token-revoke",
     ),
     path(
+        "security/authenticator/backup-passkeys/",
+        RecoveryPasskeysView.as_view(),
+        name="control-backup-passkeys",
+    ),
+    path(
+        "security/authenticator/backup-passkeys/start/",
+        RecoveryRegistrationStartView.as_view(),
+        name="control-backup-passkey-start",
+    ),
+    path(
+        "security/authenticator/backup-passkeys/complete/",
+        RecoveryRegistrationCompleteView.as_view(),
+        name="control-backup-passkey-complete",
+    ),
+    path(
+        "security/authenticator/backup-passkeys/<uuid:passkey_id>/revoke/",
+        RecoveryPasskeyRevokeView.as_view(),
+        name="control-backup-passkey-revoke",
+    ),
+    path(
         "security/authenticator/recovery-codes/rotate/",
         RecoveryCodeRotationView.as_view(),
         name="control-recovery-codes-rotate",
     ),
     path("projects/", ProjectListCreateView.as_view(), name="control-projects"),
+    path(
+        "projects/<uuid:project_id>/delivery-security/",
+        ProjectDeliverySecurityPostureView.as_view(),
+        name="control-delivery-security",
+    ),
     path(
         "projects/<uuid:project_id>/api-keys/scopes/",
         ProjectAPIKeyScopeCatalogView.as_view(),
@@ -371,9 +458,29 @@ urlpatterns = [
         name="control-incoming-source-detail",
     ),
     path(
+        "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/lifecycle/",
+        IncomingSourceLifecycleView.as_view(),
+        name="control-incoming-source-lifecycle",
+    ),
+    path(
         "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",
         IncomingSourceSecretView.as_view(),
         name="control-incoming-source-secret",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/routing-preview/",
+        IncomingRoutingPreviewView.as_view(),
+        name="control-incoming-routing-preview",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/route-lifecycle/",
+        IncomingRouteLifecycleCollectionView.as_view(),
+        name="control-incoming-route-lifecycle",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/route-lifecycle/<uuid:route_id>/",
+        IncomingRouteLifecycleDetailView.as_view(),
+        name="control-incoming-route-lifecycle-detail",
     ),
     path(
         "projects/<uuid:project_id>/incoming/condition-routes/",
@@ -486,6 +593,11 @@ urlpatterns = [
         name="control-destination-reachability",
     ),
     path(
+        "projects/<uuid:project_id>/destinations/observability/",
+        DestinationObservabilityView.as_view(),
+        name="control-destination-observability",
+    ),
+    path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/",
         DestinationDetailView.as_view(),
         name="control-destination-detail",
@@ -499,6 +611,31 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/go-test/",
         GoDestinationTestView.as_view(),
         name="control-destination-go-test",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/<uuid:destination_id>/go-test/studio/",
+        GoDestinationTestView.as_view(studio=True),
+        name="control-destination-go-test-studio",
+    ),
+    path(
+        "projects/<uuid:project_id>/mtls/inbound/",
+        InboundMTLSCredentialsView.as_view(),
+        name="control-inbound-mtls-credentials",
+    ),
+    path(
+        "projects/<uuid:project_id>/mtls/inbound/readiness/",
+        InboundMTLSReadinessView.as_view(),
+        name="control-inbound-mtls-readiness",
+    ),
+    path(
+        "projects/<uuid:project_id>/mtls/inbound/credentials/<uuid:credential_id>/",
+        InboundMTLSCredentialRevokeView.as_view(),
+        name="control-inbound-mtls-credential-revoke",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/<uuid:destination_id>/mtls/",
+        DestinationMTLSPreparationView.as_view(),
+        name="control-destination-mtls-preparation",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/health/",
@@ -519,6 +656,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/delivery/",
         DestinationDeliveryContractView.as_view(),
         name="control-destination-delivery",
+    ),
+    path(
+        "projects/<uuid:project_id>/events/revision/",
+        ProjectDeliveryHistoryRevisionView.as_view(),
+        name="control-project-delivery-history-revision",
     ),
     path(
         "projects/<uuid:project_id>/events/export/",
@@ -549,6 +691,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/delivery-stats/",
         ProjectDeliveryStatsView.as_view(),
         name="control-project-delivery-stats",
+    ),
+    path(
+        "projects/<uuid:project_id>/delivery-throughput/",
+        ProjectDeliveryThroughputView.as_view(),
+        name="control-project-delivery-throughput",
     ),
     path(
         "projects/<uuid:project_id>/delivery-metrics/",

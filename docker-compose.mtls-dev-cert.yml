@@ -1,0 +1,27 @@
+# Standalone Coolify resource. No proxy access or application database.
+services:
+  mtls-dev-cert:
+    build:
+      context: ./deploy/mtls-cert
+    restart: unless-stopped
+    labels:
+      traefik.enable: "false"
+    environment:
+      CF_DNS_API_TOKEN: ${CF_DNS_API_TOKEN:?Cloudflare DNS token required}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME contact required}
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    tmpfs:
+      - /run/dns:mode=0700
+    volumes:
+      - mtls_dev_acme:/etc/letsencrypt
+      - /var/lib/hookstride/mtls-dev/server:/export
+    healthcheck:
+      test: ["CMD", "python", "/renew.py", "check"]
+      start_period: 5m
+      interval: 1m
+      timeout: 10s
+      retries: 3
+volumes:
+  mtls_dev_acme:

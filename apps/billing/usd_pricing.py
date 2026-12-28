@@ -4,11 +4,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 
-from .purchase_terms import FLEX_MAX_BUNDLES_PER_CHECKOUT
+from .continuity_pricing import FLEX_PACKAGES, TEAM_BASE_CENTS, TEAM_INCLUDED_UNITS
 
-FLEX_FIRST_BUNDLE_USD_CENTS = 299
-FLEX_ADDITIONAL_BUNDLE_USD_CENTS = 300
-TEAM_PERIOD_USD_CENTS = 1699
+# Preserve the wire unit (one 25k bundle) and allow only catalog pack sizes.
+FLEX_UNIT = FLEX_PACKAGES[0][0]
+FLEX_PRICES = {units // FLEX_UNIT: cents for units, cents in FLEX_PACKAGES}
+MAX_USD_BUNDLES = max(FLEX_PRICES)
 
 # Keep the same signed integer ceiling as the payment and grant ledgers.
 MAX_GATEWAY_AMOUNT_MINOR = 2_147_483_647
@@ -24,12 +25,12 @@ class SettlementQuote:
 
 
 def _list_price(plan_code: str, bundles: int) -> int:
-    if type(bundles) is not int or not 1 <= bundles <= FLEX_MAX_BUNDLES_PER_CHECKOUT:
+    if type(bundles) is not int or not 1 <= bundles <= MAX_USD_BUNDLES:
         raise ValueError("Invalid bundle quantity.")
-    if plan_code == "flex":
-        return FLEX_FIRST_BUNDLE_USD_CENTS + FLEX_ADDITIONAL_BUNDLE_USD_CENTS * (bundles - 1)
+    if plan_code == "flex" and bundles in FLEX_PRICES:
+        return FLEX_PRICES[bundles]
     if plan_code == "team" and bundles == 1:
-        return TEAM_PERIOD_USD_CENTS
+        return TEAM_BASE_CENTS
     raise ValueError("Unsupported USD-priced checkout.")
 
 
@@ -70,16 +71,15 @@ def usd_offers(flex_plan: dict, team_plan: dict) -> tuple[UsdOffer, ...]:
         flex_plan.get("billing_kind") != "credits"
         or flex_plan.get("monthly_event_quota") is not None
         or type(credits) is not int
-        or not 1 <= credits <= MAX_GATEWAY_AMOUNT_MINOR
+        or credits != FLEX_UNIT
         or team_plan.get("billing_kind") != "period"
         or type(quota) is not int
-        or quota < 1
+        or quota != TEAM_INCLUDED_UNITS
     ):
         raise ValueError("Invalid Flex or Team entitlements.")
-    max_bundles = min(FLEX_MAX_BUNDLES_PER_CHECKOUT, MAX_GATEWAY_AMOUNT_MINOR // credits)
     return (
         *(UsdOffer("flex", count, _list_price("flex", count), credits * count, None)
-          for count in range(1, max_bundles + 1)),
+          for count in FLEX_PRICES),
         UsdOffer("team", 1, _list_price("team", 1), 0, quota),
     )
 

@@ -8,7 +8,49 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const historyPruneInterval = time.Hour
+const (
+	historyPruneInterval                 = 5 * time.Minute
+	historyPruneBatchThreshold     int64 = 250
+	historyPruneMaxRounds                = 8
+	historyPruneTransactionTimeout       = 5 * time.Second
+)
+
+type historyPrune func(context.Context, string) (int64, int64, error)
+
+// Keep each transaction's existing SQL scope and age/lease/receipt guards.
+// Give every project in this bounded page a transaction before returning to
+// a busy one. A full result signals possible remaining work, not permission
+// to expand the original eligibility window or to retry failed transactions.
+func pruneHistoryPage(ctx context.Context, projects []string, prune historyPrune) {
+	pending := append([]string(nil), projects...)
+	for range historyPruneMaxRounds {
+		next := make([]string, 0, len(pending))
+		for _, project := range pending {
+			if ctx.Err() != nil {
+				return
+			}
+			sweepCtx, cancel := context.WithTimeout(ctx, historyPruneTransactionTimeout)
+			events, receipts, err := prune(sweepCtx, project)
+			cancel()
+			if err != nil {
+				if ctx.Err() == nil {
+					slog.Warn("delivery retention failed", "project_id", project)
+				}
+				continue
+			}
+			if events != 0 || receipts != 0 {
+				slog.Info("delivery history expired", "events", events, "receipts", receipts, "project_id", project)
+			}
+			if events >= historyPruneBatchThreshold || receipts >= historyPruneBatchThreshold {
+				next = append(next, project)
+			}
+		}
+		if len(next) == 0 {
+			return
+		}
+		pending = next
+	}
+}
 
 func runDeliveryRetention(ctx context.Context, pool *pgxpool.Pool, projects []string, commissioned bool) {
 	prune := pruneDeliveryHistory
@@ -23,19 +65,9 @@ func runDeliveryRetention(ctx context.Context, pool *pgxpool.Pool, projects []st
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			for _, project := range projects {
-				if ctx.Err() != nil {
-					return
-				}
-				sweepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				events, receipts, err := prune(sweepCtx, pool, project)
-				cancel()
-				if err != nil && ctx.Err() == nil {
-					slog.Warn("delivery retention failed", "project_id", project)
-				} else if events != 0 || receipts != 0 {
-					slog.Info("delivery history expired", "events", events, "receipts", receipts, "project_id", project)
-				}
-			}
+			pruneHistoryPage(ctx, projects, func(sweepCtx context.Context, project string) (int64, int64, error) {
+				return prune(sweepCtx, pool, project)
+			})
 			timer.Reset(historyPruneInterval)
 		}
 	}
@@ -52,6 +84,8 @@ func pruneDeliveryHistory(ctx context.Context, pool *pgxpool.Pool, project strin
 WITH expired AS MATERIALIZED (
     SELECT e.id
     FROM hookstride_data.events e JOIN hookstride_data.projects p ON p.id = e.project_id
+    JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
+        AND d.transport='http'
     LEFT JOIN LATERAL (
         SELECT finished_at FROM hookstride_data.delivery_attempts a
         WHERE a.event_id = e.id ORDER BY attempt_number DESC LIMIT 1
@@ -106,7 +140,7 @@ WHERE (r.project_id, r.scope, r.idempotency_key) =
 	}
 	// Compact operational notices obey the project's history retention.
 	// Sequence high-water marks are never reused when old rows expire.
-	if _,err:=tx.Exec(ctx,`
+	if _, err := tx.Exec(ctx, `
 		DELETE FROM hookstride_data.recovery_notices n USING (
 		 SELECT candidate.project_id,candidate.sequence
 		 FROM hookstride_data.recovery_notices candidate
@@ -114,10 +148,11 @@ WHERE (r.project_id, r.scope, r.idempotency_key) =
 		 WHERE candidate.project_id=$1::uuid AND candidate.observed_at<
 		 statement_timestamp()-make_interval(days=>p.log_retention_days)
 		 ORDER BY candidate.observed_at,candidate.sequence LIMIT 250 FOR UPDATE OF candidate SKIP LOCKED
-		) expired WHERE (n.project_id,n.sequence)=(expired.project_id,expired.sequence)`,project);err!=nil{return 0,0,err}
+		) expired WHERE (n.project_id,n.sequence)=(expired.project_id,expired.sequence)`, project); err != nil {
+		return 0, 0, err
+	}
 	return events.RowsAffected(), receipts.RowsAffected(), tx.Commit(ctx)
 }
-
 
 func pruneCommissionedHistory(ctx context.Context, pool *pgxpool.Pool, project string) (int64, int64, error) {
 	var events, receipts int64

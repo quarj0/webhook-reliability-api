@@ -52,8 +52,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # An active paired deployment must not be cancelled by a later source push.
+  # Exact stale candidates are skipped before the first provider trigger; the
+  # separate coolify-staging job concurrency serializes completed pairs.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/backend-dev' && github.run_id || 'candidate' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/backend-dev' }}
 
 jobs:
   api:
@@ -183,6 +186,13 @@ jobs:
         run: uv run python scripts/hookstride_app_pilot.py
       - name: Lint backend
         run: uv run ruff check .
+      - name: Install XMLSec for SAML verification
+        run: |
+          # The runner also has unrelated third-party apt repositories; only
+          # use its signed Ubuntu distribution sources for this dependency.
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --no-install-recommends -y xmlsec1
+
       - name: Unit tests
         run: uv run pytest -q
       - name: Offline static compilation
@@ -387,6 +397,7 @@ jobs:
     concurrency:
       group: coolify-staging
       cancel-in-progress: false
+      queue: max
     timeout-minutes: 105
     permissions:
       contents: read
@@ -435,6 +446,7 @@ jobs:
           exit 1
 
       - name: Deploy the verified Django staging revision
+        id: django
         if: steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true'
         env:
           COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
@@ -442,8 +454,10 @@ jobs:
         run: bash scripts/ci/deploy-coolify-staging.sh django
 
       - name: Deploy the verified Go staging revision after Django
-        if: steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true' && env.STAGING_GO_AUTO_DEPLOY == 'true'
+        if: steps.verify.outputs.deploy == 'true' && env.STAGING_DJANGO_AUTO_DEPLOY == 'true' && env.STAGING_GO_AUTO_DEPLOY == 'true' && steps.django.outputs.revision == github.sha && steps.django.outputs.deployment != ''
         env:
+          STAGING_PAIR_DJANGO_REVISION: ${{ steps.django.outputs.revision }}
+          STAGING_PAIR_DJANGO_DEPLOYMENT: ${{ steps.django.outputs.deployment }}
           COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
           COOLIFY_GO_STAGING_READ_TOKEN: ${{ secrets.COOLIFY_GO_STAGING_READ_TOKEN }}
           GH_TOKEN: ${{ github.token }}
@@ -469,6 +483,6 @@ jobs:
         run: bash scripts/ci/rootless-docker.sh backend-dev
 
   organization-candidate:
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation')
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation' || github.ref == 'refs/heads/fix/verified-source-provider-migration-lint-20261227')
     needs: api
     uses: ./.github/workflows/organization-postgres-acceptance.yml

@@ -54,6 +54,9 @@ fi
 printf 'Isolated worker %s; external networks:%s\n' "$worker" "${external:- none}"
 if [ "$mode" = --inspect ]; then
     [ -z "$external" ]
+    if [ "$profile" = go ]; then
+        sh "$(dirname "$0")/enforce_go_probe_isolation.sh" "$project" "$mode"
+    fi
     exit
 fi
 if [ "$profile" = --production ]; then
@@ -98,6 +101,7 @@ elif [ "$profile" = go ]; then
     case " $* " in *" ${project}_worker-db "*) ;; *) exit 1;; esac
     case " $* " in *" ${project}_delivery-egress "*) ;; *) exit 1;; esac
     docker exec "$worker" /hookstride-data-plane check-worker-network
+    sh "$(dirname "$0")/enforce_go_probe_isolation.sh" "$project" "$mode"
 else
     docker exec "$worker" python deploy/egress/smoke_check.py
 fi

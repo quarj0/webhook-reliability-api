@@ -20,23 +20,62 @@ def refresh(tmp_path):
         '  if printenv "$name" >/dev/null 2>&1; then exit 90; fi\n'
         'done\n'
         'if [ "$2" = commission_go_fleet ] && [ "$3" = --check ]; then\n'
+        '  if [ "${FAIL_SECOND_CHECK:-0}" = 1 ] && '
+        '[ "$(grep -c "commission_go_fleet --check" "$CALLS")" -gt 1 ]; then exit 1; fi\n'
         '  exit "${CHECK_EXIT:-0}"\n'
         'fi\n'
         'if [ "$2" = prepare_go_fleet ]; then exit "${PREPARE_EXIT:-0}"; fi\n'
+        'if [ "$2" = commission_go_fleet ] && [ "$3" = --apply ]; then '
+        'exit "${APPLY_EXIT:-0}"; fi\n'
+        'if [ "$2" = sweep_go_credit_holds ]; then\n'
+        '  if [ -f "$MARKER" ]; then echo ready; else echo absent; fi >> "$SWEEP_MARKERS"\n'
+        '  exit "${SWEEP_EXIT:-0}"\n'
+        'fi\n'
         'if [ "$2" = sync_go_project ]; then\n'
         '  test -z "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN:-}" || exit 1\n'
         '  test -z "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS:-}" || exit 1\n'
         'fi\n'
     )
     python.chmod(0o700)
+    # Exercise the actual recurring entrypoint, without changing the real /tmp
+    # marker or sleeping 60 seconds. A fake toolchain checks the exact marker
+    # pathname and exposes its state from inside the independent sweep.
+    touch = tmp_path / "touch"
+    touch.write_text(
+        '#!/bin/sh\ntest "$#" = 1 && test "$1" = /tmp/hookstride-go-project-synced || exit 91\n'
+        'test "${TOUCH_EXIT:-0}" = 0 || exit 1\n'
+        ': > "$MARKER"\n'
+    )
+    rm = tmp_path / "rm"
+    rm.write_text(
+        '#!/bin/sh\ntest "$#" = 2 && test "$1" = -f && '
+        'test "$2" = /tmp/hookstride-go-project-synced || exit 92\n'
+        '/bin/rm -f "$MARKER"\n'
+    )
+    sleep = tmp_path / "sleep"
+    sleep.write_text(
+        '#!/bin/sh\nif [ "${FAIL_SECOND_CHECK:-0}" = 1 ] && [ ! -f "$FIRST_SLEEP" ]; then\n'
+        '  : > "$FIRST_SLEEP"; exit 0\n'
+        'fi\nexit 1\n'
+    )
+    for tool in (touch, rm, sleep):
+        tool.chmod(0o700)
     calls = tmp_path / "calls"
+    marker = tmp_path / "marker"
+    sweep_markers = tmp_path / "sweep-markers"
 
-    def run(**settings):
-        env = {"PATH": f"{tmp_path}:{os.defpath}", "CALLS": str(calls), **settings}
+    def run(*, recurring=False, **settings):
+        env = {
+            "PATH": f"{tmp_path}:{os.defpath}", "CALLS": str(calls),
+            "MARKER": str(marker), "SWEEP_MARKERS": str(sweep_markers),
+            "FIRST_SLEEP": str(tmp_path / "first-sleep"), **settings,
+        }
         result = subprocess.run(
-            ["sh", str(SCRIPT), "--once"], env=env, capture_output=True,
+            ["sh", str(SCRIPT), *([] if recurring else ["--once"])], env=env, capture_output=True,
             text=True, timeout=5, check=False,
         )
+        if recurring:
+            return result, sweep_markers.read_text().splitlines(), marker.exists()
         return result, calls.read_text().splitlines() if calls.exists() else []
 
     return run
@@ -51,6 +90,7 @@ def test_fleet_refresh_discovers_all_projects_without_a_pilot(refresh):
         f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
         f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
         f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
 
@@ -67,6 +107,7 @@ def test_fleet_refresh_discards_retired_injected_settings(refresh, settings):
         f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
         f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
         f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
 
@@ -79,6 +120,7 @@ def test_failed_target_preparation_does_not_run_legacy_sync(refresh):
     assert calls == [
         f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
         f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
 
@@ -106,4 +148,100 @@ def test_unbound_refresh_does_not_publish_history_credentials(refresh):
 def test_failed_preflight_prevents_preparation_and_commissioning(refresh):
     result, calls = refresh(HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, CHECK_EXIT="1")
     assert result.returncode != 0
-    assert calls == [f"manage.py commission_go_fleet --check --expected-target-id {TARGET}"]
+    assert calls == [
+        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
+        f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
+    ]
+
+
+
+def test_hold_sweep_failure_never_makes_funded_runtime_unhealthy(refresh):
+    result, calls = refresh(HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, SWEEP_EXIT="1")
+    assert result.returncode == 0, result.stderr
+    assert "existing funded delivery is unaffected" in result.stderr
+    assert calls == [
+        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
+        f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
+    ]
+
+
+
+@pytest.mark.parametrize("settings", [
+    {},
+    {"SWEEP_EXIT": "1"},
+])
+def test_recurring_core_readiness_is_visible_before_sweep(refresh, settings):
+    _, markers, ready = refresh(
+        recurring=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, **settings,
+    )
+    assert markers == ["ready"]
+    assert ready
+
+
+@pytest.mark.parametrize("failure", ["CHECK_EXIT", "PREPARE_EXIT", "APPLY_EXIT", "TOUCH_EXIT"])
+def test_recurring_failed_core_never_exposes_marker_during_sweep(refresh, failure):
+    _, markers, ready = refresh(
+        recurring=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, **{failure: "1"},
+    )
+    assert markers == ["absent"]
+    assert not ready
+
+
+def test_recurring_failed_core_removes_prior_success_marker_before_sweep(refresh):
+    _, markers, ready = refresh(
+        recurring=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, FAIL_SECOND_CHECK="1",
+    )
+    assert markers == ["ready", "absent"]
+    assert not ready
+
+
+def test_sync_image_files_support_django_startup(tmp_path):
+    """Run the URL checks that precede every sync command outside the checkout."""
+    import shutil
+    import sys
+
+    root = SCRIPT.parents[2]
+    dockerfile = SCRIPT.with_name("Dockerfile.sync")
+    for line in dockerfile.read_text().splitlines():
+        if not line.startswith("COPY --chown=10001:10001 "):
+            continue
+        _, _, source, destination = line.split()
+        if (root / source).is_dir():
+            shutil.copytree(
+                root / source, tmp_path / destination, ignore=shutil.ignore_patterns("__pycache__")
+            )
+        else:
+            (tmp_path / destination).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / source, tmp_path / destination)
+
+    subprocess.run(
+        [sys.executable, "manage.py", "check"],
+        cwd=tmp_path,
+        env={"DJANGO_DEBUG": "1", "PATH": os.environ["PATH"]},
+        check=True,
+        timeout=45,
+    )
+
+
+def test_config_sync_startup_grace_retains_real_readiness_and_steady_checks():
+    import yaml
+
+    root = SCRIPT.parents[2]
+    for name in ("docker-compose.go-staging.yml", "docker-compose.go-staging.registry.yml"):
+        services = yaml.safe_load((root / name).read_text())["services"]
+        sync = services["config-sync"]
+        assert sync["healthcheck"] == {
+            "test": [
+                "CMD", "python", "-c",
+                (
+                    "import os, time; p = '/tmp/hookstride-go-project-synced'; "
+                    "raise SystemExit(not os.path.isfile(p) or "
+                    "time.time() - os.path.getmtime(p) > 120)"
+                ),
+            ],
+            "interval": "5s", "timeout": "3s", "retries": 6, "start_period": "150s",
+        }
+        assert sync["depends_on"]["init-schema"]["condition"] == "service_completed_successfully"
+        assert services["go-worker"]["depends_on"]["config-sync"]["condition"] == "service_healthy"

@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 
 from .billing_catalog import catalog_defaults, verify_revised_staging_catalog
 from .db_url import parse_postgres_url
+from .testing_workspace_settings import workspace_configuration
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
@@ -115,6 +116,11 @@ if not DEBUG and "*" in ALLOWED_HOSTS:
         "DJANGO_ALLOWED_HOSTS must not contain '*' in production."
     )
 
+# Testing, including its scheduled cleanup, is standard on the verified
+# deployment. These are derived runtime facts, not independently set flags.
+TESTING_WORKSPACE_STAGING = workspace_configuration(hosts=ALLOWED_HOSTS)
+TESTING_WORKSPACE_SIMULATION_ENABLED = TESTING_WORKSPACE_STAGING
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -164,9 +170,9 @@ MIDDLEWARE = [
 
 # Temporary compatibility for existing clients during the control v2 rollout.
 # Disable at deployment startup after the dashboard and CLI have migrated.
-CONTROL_V1_COMPAT_ENABLED = env_bool("HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED", True)
+CONTROL_V1_COMPAT_ENABLED = True
 # Retire legacy public execution only after the Go cutover and drain are verified.
-LEGACY_WEBHOOK_API_ENABLED = env_bool("HOOKSTRIDE_LEGACY_WEBHOOK_API_ENABLED", True)
+LEGACY_WEBHOOK_API_ENABLED = True
 
 ROOT_URLCONF = (
     "config.api_urls" if env_bool("HOOKSTRIDE_API_DEV", False) else "config.urls"
@@ -336,6 +342,7 @@ REST_FRAMEWORK = {
         "mfa_rotation": "5/hour",
         "account_erasure": "20/hour",
         "account_email_change": "10/hour",
+        "account_email_change_read": "120/min",
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
@@ -356,14 +363,20 @@ SPECTACULAR_SETTINGS = {
     "PREPROCESSING_HOOKS": ["config.control_urls.exclude_legacy_control_schema"],
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
+        # The same plan/feature sets appear at several points in quote receipts.
+        "BillingResourcePlanEnum": ["free", "flex", "team"],
+        "PaidSecurityPlanEnum": ["flex", "team"],
+        "CommercialEnterpriseFeatureEnum": ["mtls", "saml_sso"],
+        # Isolated Testing metadata protocols have a distinct local API enum.
+        "SigningProtocolEnum": [
+            ("hookstride_hmac", "Hookstride HMAC SHA-256"),
+            ("standard_webhooks", "Standard Webhooks"),
+        ],
+        "TestingSigningProtocolEnum": [("legacy", "legacy"), ("standard", "standard")],
         # Explicit enum names avoid collisions between unrelated "provider" fields.
         # Keep these labels aligned with the corresponding model TextChoices.
         "IncomingSourceProviderEnum": _legacy_ingress_provider_choices,
-        "ManagedIncomingSourceProviderEnum": [
-            *_legacy_ingress_provider_choices,
-            ("checkout", "Checkout.com"),
-            ("sumsub", "Sumsub"),
-        ],
+        "ManagedIncomingSourceProviderEnum": "apps.ingress.models.MANAGED_PROVIDER_CHOICES",
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
             ("rapidapi", "RapidAPI"),
@@ -426,6 +439,9 @@ WEBHOOK_RECOVERY_POLL_SECONDS = env_optional_int("WEBHOOK_RECOVERY_POLL_SECONDS"
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
+HOOKSTRIDE_BACKUP_PASSKEY_RECOVERY_ENABLED = True
+# Pinned HTTPS origin (never derive an ACS from an untrusted Host header).
+HOOKSTRIDE_SAML_SP_ORIGIN = os.getenv("HOOKSTRIDE_SAML_SP_ORIGIN", "").rstrip("/")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
 HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG = env_optional_bool(
     "HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG", False,
@@ -549,7 +565,7 @@ WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
 )
 WEBHOOK_INGRESS_ENCRYPTION_KEY = os.getenv("WEBHOOK_INGRESS_ENCRYPTION_KEY", "")
 WEBHOOK_EGRESS_PROXY = os.getenv("WEBHOOK_EGRESS_PROXY", "").strip()
-WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
+WEBHOOK_INGRESS_ENABLED = bool(WEBHOOK_INGRESS_ENCRYPTION_KEY)
 # Explicit opt-in for existing public HTTP and nonstandard-port destinations.
 # The production proxy still blocks non-public IPs and metadata addresses.
 WEBHOOK_EGRESS_LEGACY_DESTINATIONS = env_optional_bool(
@@ -602,6 +618,9 @@ if WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS not in {1800, 3600, 7200, 21600, 4320
 _database_maintenance_schedule = crontab(minute="*/30")
 
 CELERY_BEAT_SCHEDULE = {
+    "deliver-credit-hold-expiry-notices": {
+        "task": "apps.billing.tasks.deliver_credit_hold_expiry_notices", "schedule": 60.0,
+    },
     "reconcile-webhook-delivery-queue": {
         "task": "apps.webhooks.tasks.reconcile_delivery_queue",
         "schedule": (
@@ -629,6 +648,18 @@ CELERY_BEAT_SCHEDULE = {
     "prune-login-metadata": {
         "task": "apps.security.tasks.prune_login_metadata",
         "schedule": 900.0,
+    },
+    "prune-account-email-changes": {
+        "task": "apps.security.tasks.prune_account_email_changes",
+        "schedule": 900.0,
+    },
+    "prune-saml-proof-state": {
+        "task": "apps.security.tasks.prune_saml_proof_state",
+        "schedule": 900.0,
+    },
+    "prune-backup-passkey-proofs": {
+        "task": "apps.security.tasks.prune_backup_passkey_proofs",
+        "schedule": 60.0,
     },
     "prune-support-conversations": {
         "task": "apps.support.tasks.prune_support_conversations",
@@ -670,10 +701,19 @@ LOG_LEVEL = env_optional_text("LOG_LEVEL", "INFO")
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "handlers": {
+        "console": {"class": "logging.StreamHandler"},
+        "null": {"class": "logging.NullHandler"},
+    },
     "root": {"handlers": ["console"], "level": LOG_LEVEL},
     # Webhook URLs may carry credentials in path segments.
-    "loggers": {"httpx": {"level": "WARNING"}, "httpcore": {"level": "WARNING"}},
+    "loggers": {
+        "httpx": {"level": "WARNING"},
+        "httpcore": {"level": "WARNING"},
+        # PySAML2 diagnostics may contain full untrusted assertions and NameIDs.
+        "saml2": {"handlers": ["null"], "propagate": False},
+        "xmlschema": {"handlers": ["null"], "propagate": False},
+    },
 }
 
 # Exact externally configured origin used for Paystack's Next.js callback.
@@ -687,10 +727,25 @@ GO_DESTINATION_PROBE_SERVICE_TOKEN = env_optional_text(
 )
 GO_EVENT_API_ORIGIN = env_optional_text("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "")
 GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
+# Global readiness fences must not be tied to a single workspace or project.
+GO_TRUSTED_REFERENCE_ROLLOUT = True
+GO_TRUSTED_REFERENCE_DATABASE_URL = env_optional_text(
+    "HOOKSTRIDE_GO_TRUSTED_REFERENCE_DATABASE_URL", "",
+)
+GO_TRUSTED_REFERENCE_TARGET_ID = env_optional_text(
+    "HOOKSTRIDE_GO_TRUSTED_REFERENCE_TARGET_ID", "",
+)
+GO_SCOPED_EVENT_KEYS_ENABLED = True
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
+GO_STUDIO_PRIVATE_ORIGIN = "http://hookstride-go-dashboard:8092"
+# Dedicated execute-only polling control credential; dormant until commissioned.
+GO_POLLING_CONTROL_DATABASE_URL = env_optional_text(
+    "HOOKSTRIDE_GO_POLLING_CONTROL_DATABASE_URL", "",
+)
+GO_POLLING_TARGET_ID = env_optional_text("HOOKSTRIDE_GO_FLEET_TARGET_ID", "")
 # Alert availability is further gated by project ownership, plan and preference.
-GO_RECOVERY_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", True)
-GO_TERMINAL_ALERTS_ENABLED = env_optional_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", True)
+GO_RECOVERY_ALERTS_ENABLED = True
+GO_TERMINAL_ALERTS_ENABLED = True
 if GO_RECOVERY_ALERTS_ENABLED or GO_TERMINAL_ALERTS_ENABLED:
     CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.alerts.recovery_tasks")
 if GO_RECOVERY_ALERTS_ENABLED:
@@ -706,8 +761,8 @@ if GO_TERMINAL_ALERTS_ENABLED:
     }
 DASHBOARD_OPTIONAL_MFA = env_bool("HOOKSTRIDE_DASHBOARD_OPTIONAL_MFA", default=False)
 
-# Unreleased opt-in local preview; independent of destination delivery.
-WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", False)
+# Local forwarding sessions are independent of destination delivery.
+WEBHOOK_LOCAL_FORWARDING_ENABLED = True
 
 # Schedule bounded preview cleanup only in deployments with both features enabled.
 if WEBHOOK_INGRESS_ENABLED and WEBHOOK_LOCAL_FORWARDING_ENABLED:
@@ -737,11 +792,10 @@ ACCOUNT_ERASURE_GO_DATABASE_URL = env_optional_text(
 ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS = env_optional_int(
     "HOOKSTRIDE_ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS", 0,
 )
-ACCOUNT_ERASURE_ENABLED = env_bool(
-    "HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED",
-    bool(ACCOUNT_ERASURE_JOURNAL_DSN and ACCOUNT_ERASURE_JOURNAL_KEY
-         and ACCOUNT_ERASURE_JOURNAL_ID and ACCOUNT_ERASURE_GO_DATABASE_URL
-         and ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS > 0),
+ACCOUNT_ERASURE_ENABLED = bool(
+    ACCOUNT_ERASURE_JOURNAL_DSN and ACCOUNT_ERASURE_JOURNAL_KEY
+    and ACCOUNT_ERASURE_JOURNAL_ID and ACCOUNT_ERASURE_GO_DATABASE_URL
+    and ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS > 0
 )
 if ACCOUNT_ERASURE_ENABLED and (
     not HOOKSTRIDE_FRONTEND_ORIGIN.startswith("https://")
@@ -766,4 +820,11 @@ if ACCOUNT_ERASURE_ENABLED:
     CELERY_BEAT_SCHEDULE["process-account-erasure"] = {
         "task": "apps.controlplane.account_erasure_tasks.process_confirmed_account_erasure",
         "schedule": 60.0,
+    }
+
+# Prune Testing metadata on the verified dev deployment only.
+if TESTING_WORKSPACE_STAGING:
+    CELERY_BEAT_SCHEDULE["prune-testing-simulations"] = {
+        "task": "apps.ingress.tasks.prune_testing_simulations",
+        "schedule": crontab(minute="*/5"),
     }

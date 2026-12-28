@@ -9,10 +9,79 @@ def control_urlpatterns():
     routes = []
     if settings.CONTROL_V1_COMPAT_ENABLED:
         # A separate reverse namespace prevents generating new v1 links.
-        routes.append(path(
-            "control/v1/",
-            include(("apps.controlplane.urls", "legacy_control"), namespace="legacy_control"),
-        ))
+        routes.append(
+            path(
+                "control/v1/",
+                include(("apps.controlplane.urls", "legacy_control"), namespace="legacy_control"),
+            )
+        )
+    from apps.events.advanced_analytics import ProjectAdvancedAnalyticsView
+    from apps.ingress.control_api import IncomingBindingDetailView, IncomingRegistrationRotateView
+    from apps.ingress.registration import V2RegisterReferenceView
+    from apps.security.cli_device_api import (
+        CLIDeviceDecideView,
+        CLIDeviceInspectView,
+        CLIDevicePollView,
+        CLIDeviceStartView,
+    )
+
+    routes.extend(
+        [
+            path(
+                "control/v2/auth/cli/device/start/",
+                CLIDeviceStartView.as_view(),
+                name="control-cli-device-start",
+            ),
+            path(
+                "control/v2/auth/cli/device/poll/",
+                CLIDevicePollView.as_view(),
+                name="control-cli-device-poll",
+            ),
+            path(
+                "control/v2/auth/cli/device/inspect/",
+                CLIDeviceInspectView.as_view(),
+                name="control-cli-device-inspect",
+            ),
+            path(
+                "control/v2/auth/cli/device/decide/",
+                CLIDeviceDecideView.as_view(),
+                name="control-cli-device-decide",
+            ),
+        ]
+    )
+    routes.append(
+        path(
+            "control/v2/projects/<uuid:project_id>/advanced-analytics/",
+            ProjectAdvancedAnalyticsView.as_view(),
+            name="control-v2-project-advanced-analytics",
+        )
+    )
+    routes.append(
+        path(
+            "control/v2/incoming/register-reference/",
+            V2RegisterReferenceView.as_view(),
+            name="control-v2-register-reference",
+        )
+    )
+    routes.append(
+        path(
+            "control/v2/projects/<uuid:project_id>/incoming/registration-keys/<uuid:key_id>/rotate/",
+            IncomingRegistrationRotateView.as_view(),
+            name="control-v2-incoming-registration-rotate",
+        )
+    )
+    routes.append(
+        path(
+            "control/v2/projects/<uuid:project_id>/incoming/bindings/<uuid:binding_id>/",
+            IncomingBindingDetailView.as_view(),
+            name="control-v2-incoming-binding-detail",
+        )
+    )
+    routes.append(path("control/v2/", include("apps.billing.capacity_quote_urls")))
+    routes.append(path("control/v2/project-api/", include("apps.api_keys.project_urls")))
+    routes.append(path("control/v2/", include("apps.destinations.polling_urls")))
+    routes.append(path("control/v2/", include("apps.destinations.studio_urls")))
+    routes.append(path("control/v2/", include("apps.destinations.portal_urls")))
     routes.append(path("control/v2/", include("apps.controlplane.urls")))
     return routes
 

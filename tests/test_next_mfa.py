@@ -69,6 +69,9 @@ class NextMFATests(TestCase):
             secure=True,
         )
         self.assertEqual(completed.status_code, 200, completed.data)
+        new_token = completed.json()["token"]
+        profile = self.client.get("/control/v2/me/", HTTP_AUTHORIZATION=f"Bearer {new_token}")
+        self.assertEqual(profile.json()["user"]["authentication_method"], "email_code")
         self.assertEqual(len(completed.data["recovery_codes"]), 10)
         raw = completed.data["token"]
         token = ControlToken.objects.get(user=self.user)

@@ -70,7 +70,7 @@ def update_endpoint(request):
         endpoint = get_object_or_404(
             Endpoint,
             pk=_incoming_uuid(request.POST.get("endpoint_id")),
-            project=project,
+            project=project, transport=Endpoint.Transport.HTTP,
         )
         serializer = EndpointSerializer(
             endpoint,
@@ -112,7 +112,7 @@ def set_endpoint_status(request):
         endpoint = get_object_or_404(
             Endpoint,
             pk=_incoming_uuid(request.POST.get("endpoint_id")),
-            project=project,
+            project=project, transport=Endpoint.Transport.HTTP,
         )
         serializer = EndpointSerializer(
             endpoint, data={"is_active": state == "active"}, partial=True,
@@ -143,7 +143,7 @@ def delete_endpoint(request):
             endpoint = get_object_or_404(
                 Endpoint.objects.select_for_update(),
                 pk=_incoming_uuid(request.POST.get("endpoint_id")),
-                project=project,
+                project=project, transport=Endpoint.Transport.HTTP,
             )
             try:
                 endpoint.delete()
@@ -170,7 +170,9 @@ def configure_destination_delivery(request):
 
     def action(project, membership, projects):
         endpoint_id = _incoming_uuid(request.POST.get("endpoint_id"))
-        endpoint = get_object_or_404(Endpoint, pk=endpoint_id, project=project)
+        endpoint = get_object_or_404(
+            Endpoint, pk=endpoint_id, project=project, transport=Endpoint.Transport.HTTP,
+        )
         raw_mapping = request.POST.get("field_map", "{}").strip() or "{}"
         if len(raw_mapping) > 4096:
             return _render_console(

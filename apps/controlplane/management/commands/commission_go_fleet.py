@@ -82,6 +82,7 @@ class Command(BaseCommand):
     help = "Commission and refresh eligible Go workspaces using the prepared authority contract."
 
     def add_arguments(self, parser):
+        parser.add_argument("--staging", action="store_true")
         mode = parser.add_mutually_exclusive_group(required=True)
         mode.add_argument("--apply", action="store_true")
         mode.add_argument(
@@ -98,6 +99,12 @@ class Command(BaseCommand):
         parser.add_argument("--expected-target-id", required=True, type=UUID)
 
     def handle(self, *args, **options):
+        if options.get("staging"):
+            if options.get("production_refresh") or options.get("refresh_only") or os.environ.get("HOOKSTRIDE_WORKER_ISOLATION") == "production":
+                raise CommandError("Staging cannot be combined with production or refresh modes.")
+            from apps.controlplane.staging_commission import Command as StagingCommand
+            return StagingCommand(stdout=self.stdout, stderr=self.stderr).handle(*args, **options)
+
         production_refresh = options.get("production_refresh", False)
         # Production has a dedicated least-privilege connection. Never fall
         # back to the operator/pilot DSN when the publisher secret is absent.

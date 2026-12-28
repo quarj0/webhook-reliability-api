@@ -65,6 +65,9 @@ func TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.delivery_attempts SET finished_at=$2 WHERE event_id=$1::uuid AND outcome='delivered'`, delivered, oneHourAgo.Add(230*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewServer(api{writes: store, reads: store, metrics: newCachedDeliveryMetrics(store)}.routes())
 	defer server.Close()
 	const path = "/api/v1/delivery-metrics/"
@@ -91,6 +94,7 @@ func TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort(t *testing.T) {
 		e.RecoveredAfterRetry != 1 || e.TerminalSuccessRate == nil || *e.TerminalSuccessRate != 50 {
 		t.Fatalf("unexpected event cohort: %+v", e)
 	}
+	requireMetricValue(t, e.EndToEndP95MS, 230)
 	if snapshot.Trend.Interval != "day" || len(snapshot.Trend.Buckets) != 8 {
 		t.Fatalf("expected 8 rolling UTC buckets, got %+v", snapshot.Trend)
 	}
@@ -119,7 +123,7 @@ func TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort(t *testing.T) {
 
 	q := snapshot.Queue
 	if q.Pending != 2 || q.DuePending != 1 || q.ScheduledPending != 1 || q.Delivering != 3 ||
-		q.ActiveLeases != 1 || q.ExpiredLeases != 2 ||
+		q.ActiveLeases != 1 || q.ExpiredLeases != 2 || q.Retrying != 0 || q.Failed != 1 ||
 		q.OldestDueWaitSeconds == nil || *q.OldestDueWaitSeconds < (40*24*time.Hour).Seconds() ||
 		q.OldestExpiredLeaseSeconds == nil || *q.OldestExpiredLeaseSeconds < (time.Hour).Seconds() {
 		t.Fatalf("unexpected queue snapshot: %+v", q)

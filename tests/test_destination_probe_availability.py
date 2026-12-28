@@ -49,7 +49,10 @@ class DestinationProbeAvailabilityTests(SimpleTestCase):
         url = "https://example.com/receiver"
         with patch("apps.destinations.reachability._client.post") as post:
             post.return_value = httpx.Response(
-                200, headers={"X-Hookstride-Data-Plane": "go"},
+                200, headers={
+                    "X-Hookstride-Data-Plane": "go",
+                    "X-Hookstride-Private-Destination-Tools-V2": "1",
+                },
                 json={"reachable": False, "status": 307},
                 request=httpx.Request("POST", "http://probe.internal"),
             )
@@ -61,7 +64,7 @@ class DestinationProbeAvailabilityTests(SimpleTestCase):
                 {"reachable": False, "status": 307},
             )
             post.assert_called_once_with(
-                "http://probe.internal/api/v1/destination-probes/delegated/",
+                "http://probe.internal/internal/v2/destination-tools/reachability/delegated/",
                 headers={
                     "Authorization": "Bearer whprobe_" + "2" * 64,
                     "X-Hookstride-Project": str(HISTORY_PROJECT),

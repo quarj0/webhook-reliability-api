@@ -8,6 +8,7 @@ from django.core.management.base import CommandError
 
 from apps.controlplane.go_fleet_preparation import active_project_batches
 from apps.controlplane.models import ProjectSubscription
+from apps.ingress.models import TestingWorkspaceProject as IsolatedTestingProject
 from apps.webhooks.models import APIKey
 from tests.test_go_project_sync import go_intake, staging_project  # noqa: F401
 
@@ -20,6 +21,9 @@ def test_fleet_discovery_is_not_limited_to_a_pilot(staging_project):  # noqa: F8
     disabled.save(update_fields=["is_active"])
     inactive_account.account.is_active = False
     inactive_account.account.save(update_fields=["is_active"])
+    IsolatedTestingProject.objects.create(
+        account=free.account, name="Isolated Testing",
+    )
 
     assert list(active_project_batches(1)) == [
         [pk] for pk in sorted((free.pk, paid.pk))

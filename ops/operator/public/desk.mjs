@@ -195,8 +195,15 @@ function renderTicket(t) {
   if (["account","security"].includes(t.category)) {
     heading(detail,"Account recovery triage");
     empty(detail,"Never request passwords, OTPs or recovery codes. Verify independent ownership evidence through established contacts; email alone is insufficient. This workflow cannot reset MFA.");
-    rows(detail,[["Recovery stage",label(t.recovery_state || "not started")]]);
-    if (t.assigned_to_me || t.can_review_recovery) form.append(select("recovery_state",["keep","awaiting_evidence",...(t.can_review_recovery ? ["review_required","declined"] : [])],"keep"));
+    rows(detail,[["Recovery stage",label(t.recovery_state || "not started")],
+      ["Independent identity proof","Not verified"],["Reset authority","Unavailable"],
+      ...(t.recovery_hold_until ? [["Unverified hold until",time(t.recovery_hold_until)]] : [])]);
+    empty(detail,"An unverified hold is not approval. Expiry of a hold or a second staff note cannot reset MFA.");
+    if ((t.assigned_to_me || t.can_review_recovery) && !["declined","cancelled"].includes(t.recovery_state))
+      form.append(select("recovery_state",["keep",...(t.recovery_state==="unverified_hold"?[]:["awaiting_evidence"]),
+        ...(t.can_review_recovery && t.recovery_state!=="unverified_hold" ? ["review_required"] : []),
+        ...(t.recovery_hold_eligible===true ? ["unverified_hold"] : []),
+        ...(t.can_review_recovery ? ["declined"] : []),"cancelled"],"keep"));
   }
   const channel = t.in_app ? select("channel",["in_app","email_required"],t.email_required ? "email_required" : "in_app") : null;
   if (channel) form.append(channel);

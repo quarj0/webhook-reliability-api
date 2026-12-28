@@ -29,7 +29,7 @@ RUN python manage.py collectstatic \
     --settings=config.static_build_settings \
     --noinput --traceback --verbosity 2
 
-# Runtime contains only application artifacts and libffi runtime, not gcc or headers.
+# Runtime contains application artifacts and required libffi and XMLSec runtimes, not gcc or headers.
 FROM python:3.14.6-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -37,7 +37,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/app/.venv/bin:$PATH"
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libffi8 \
+    && apt-get install -y --no-install-recommends libffi8 xmlsec1 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 appuser
 

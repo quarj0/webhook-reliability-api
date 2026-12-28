@@ -97,3 +97,28 @@ def test_unvalidated_or_unenforced_postgres_18_not_null_fails_closed():
     connection.execute.return_value.fetchone.return_value = (True,)
     with pytest.raises(check.CheckFailed, match="NOT NULL constraint state"):
         check.integrity_definitions(connection)
+
+
+def test_migration_key_verification_handles_both_signing_protocols():
+    from uuid import uuid4
+
+    from apps.webhooks.signing_secrets import encrypt_signing_secret
+
+    project, legacy_id, standard_id = uuid4(), uuid4(), uuid4()
+    legacy_key = "fixture-legacy-secret"
+    standard_key = "whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="
+    legacy_ciphertext = encrypt_signing_secret(legacy_key, legacy_id, project)
+    standard_ciphertext = encrypt_signing_secret(standard_key, standard_id, project)
+    connection = MagicMock()
+    connection.execute.return_value = [
+        (legacy_id, project, "", legacy_ciphertext, "hookstride_hmac", ""),
+        (standard_id, project, "", "", "standard_webhooks", standard_ciphertext),
+    ]
+    assert set(check.signing_keys(connection)) == {
+        (str(legacy_id), str(project)), (str(standard_id), str(project)),
+    }
+    connection.execute.return_value = [
+        (standard_id, project, "", legacy_ciphertext, "standard_webhooks", standard_ciphertext),
+    ]
+    with pytest.raises(check.CheckFailed):
+        check.signing_keys(connection)

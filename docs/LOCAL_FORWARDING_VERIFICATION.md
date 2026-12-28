@@ -1,8 +1,10 @@
 # Issue #163: local forwarding development verification
 
-Status: implemented on `feat/163-local-forwarding`, **unreleased and disabled by
-default**. No deployment, branch promotion, CLI publication, pricing/billing,
-Cloudflare configuration, dashboard or authentication-flow changes are included.
+Historical verification of `feat/163-local-forwarding`. Current runtime exposes
+bounded authenticated preview sessions automatically when encrypted ingress is
+available. Go-managed and Shopify sources are not supported by this Django
+preview path; no fallback or deployment flag can grant them access. The historical
+tests below are synthetic, not evidence of availability on every live receiver.
 
 ## Architecture and security review notes
 
@@ -56,12 +58,13 @@ expiry. Session operations are throttled at 120/minute/user. Overload stops a
 preview explicitly instead of silently evicting events; normal incoming event
 accounting/destination scheduling remain unchanged. Preview writes share the
 existing acceptance transaction and database, so this is not a separately
-isolated infrastructure service. Deploy/load-test with the feature disabled
-initially; enable only for the reviewed development environment.
+isolated infrastructure service. The runtime must retain encrypted ingress and egress requirements, exact source,
+project, token and membership scope. A source that moves to Go stops preview
+reads; the creator may revoke its existing preview session.
 
 `prune_local_sessions` removes at most 500 expired/revoked/idle sessions per run.
-An operator must arrange regular execution before enabling the feature. The
-feature is not a durable historical replay service. At-least-once semantics apply
+Runtime schedules this bounded cleanup automatically when ingress is ready.
+The feature is not a durable historical replay service. At-least-once semantics apply
 only within the session lifetime and documented resource limits. Receivers must
 atomically deduplicate the stable incoming message UUID before side effects.
 
@@ -106,16 +109,17 @@ No production/customer source or destination received synthetic traffic.
 
 ## Automatic cleanup and production configuration
 
-Celery Beat schedules local-forwarding cleanup once a minute when both
-`WEBHOOK_INGRESS_ENABLED` and `WEBHOOK_LOCAL_FORWARDING_ENABLED` are set.
-The worker rechecks both flags before cleanup. Each run removes up to 500
+Celery Beat schedules local-forwarding cleanup once a minute when ingress is
+configured, with the production egress proxy requirement preserved. Runtime
+cleanup rechecks the ingress/preview capability. Each run removes up to 500
 stopped or expired sessions and their preview entries, skipping rows held by
 other transactions on PostgreSQL. The management command remains available
-for manual cleanup, including after forwarding is turned off.
+for manual cleanup, including when ingress configuration is unavailable.
 
-Production Compose passes the forwarding flag to the API, worker and
-scheduler. It defaults to off. Keep it off until the release gates below
-have been met.
+Both Compose stacks use the application readiness contract rather than a
+manual local-forwarding deployment flag. The authenticated Django preview remains
+restricted to supported Django-managed sources; Go-managed sources need a
+separate verified runtime implementation.
 
 ## Remaining manual release gates
 
@@ -202,5 +206,5 @@ migration/feature, a development-only environment token and cleanup scheduling
 are available, retrieve or create those dedicated QA resources via existing
 supported APIs, then verify the full signed-event/listener/reconnect/ACK/expiry/
 revocation/cleanup flow. Do not reuse production identifiers or send synthetic
-events to customer sources/destinations. Keep the PR draft and the production
-flag disabled until all required checks and reviews pass.
+events to customer sources/destinations. Historical development verification
+is not evidence of current live Go preview support.

@@ -1,11 +1,16 @@
 """Bound receiver I/O by a wall-clock deadline in both worker pool modes."""
 import asyncio
+from datetime import timedelta
+from uuid import UUID
 
 import httpx
 from gevent import Timeout, monkey
 
 REQUEST_DEADLINE_SECONDS = 20
 SOCKET_TIMEOUT_SECONDS = 5
+# Resend keys deduplicate for 24h. Bound retries conservatively by the
+# reservation creation time, which cannot be later than the first send.
+EMAIL_RETRY_MAX_AGE = timedelta(hours=23)
 
 
 async def _async_post(url, *, body, headers, proxy, deadline):
@@ -42,3 +47,15 @@ def post_notification(url, *, body, headers, proxy, deadline=REQUEST_DEADLINE_SE
         ))
     except (TimeoutError, httpx.HTTPError):
         raise RuntimeError("notification_transport_failed") from None
+
+def require_email_acceptance(response):
+    """Resend 2xx without a trackable email receipt is not acceptance evidence."""
+    response.raise_for_status()
+    try:
+        if len(response.content) > 4096:
+            raise ValueError
+        value = response.json()
+        if not isinstance(value, dict) or UUID(value.get("id", "")).int == 0:
+            raise ValueError
+    except (AttributeError, TypeError, ValueError):
+        raise RuntimeError("notification_receipt_unconfirmed") from None

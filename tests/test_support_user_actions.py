@@ -334,6 +334,39 @@ class SupportUserActionTests(TestCase):
         model.assert_not_called()
         self.assertFalse(UsageMonthly.objects.exists())
 
+    def test_testing_balance_never_reads_production_allowance(self):
+        from apps.support.billing_context import verified_read_reply
+        from apps.webhooks.models import Project
+
+        self.project.environment = Project.Environment.TESTING
+        with patch("apps.support.billing_context.usage_snapshot") as snapshot:
+            answer, action = verified_read_reply(
+                "How many event units remain?", self.project, self.user,
+            )
+            snapshot.assert_not_called()
+        self.assertIn("Testing uses separate accounting", answer)
+        self.assertIsNone(action)
+
+    def test_verified_balance_distinguishes_paid_period_from_calendar_count(self):
+        from apps.support.billing_context import verified_read_reply
+
+        with patch("apps.support.billing_context.usage_snapshot", return_value={
+            "effective_plan": "team",
+            "allowance_type": "monthly",
+            "allowance_window": "prepaid_period",
+            "events_remaining": 950,
+            "event_quota": 1000,
+            "events_accepted": 42,
+        }):
+            answer, action = verified_read_reply(
+                "How many event units remain?", self.project, self.user,
+            )
+        self.assertIn("950", answer)
+        self.assertIn("applicable prepaid period", answer)
+        self.assertIn("42", answer)
+        self.assertIn("not delivered-event totals or credit balances", answer)
+        self.assertEqual(action, "project_actions")
+
     def test_event_metering_question_is_not_answered_as_personal_balance(self):
         from apps.support.billing_context import verified_read_reply
 

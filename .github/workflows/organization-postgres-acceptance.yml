@@ -4,15 +4,16 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: hookstride-organization-acceptance-${{ github.ref }}
-  cancel-in-progress: true
+  # A late older backend candidate must not cancel the newest required proof.
+  group: hookstride-organization-acceptance-${{ github.ref }}-${{ github.ref == 'refs/heads/backend-dev' && github.run_id || 'candidate' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/backend-dev' }}
 jobs:
   organization-postgres:
     if: >-
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/backend-dev' ||
-       (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation'))
+       (github.ref == 'refs/heads/release/backend-dashboard-parity' || github.ref == 'refs/heads/release/backend-dev-reconciliation' || github.ref == 'refs/heads/fix/verified-source-provider-migration-lint-20261227'))
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

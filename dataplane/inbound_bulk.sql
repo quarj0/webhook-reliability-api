@@ -4,7 +4,7 @@ WITH route AS MATERIALIZED (
     JOIN hookstride_data.inbound_source_configs c ON c.project_id = p.id AND c.id = $2
     JOIN hookstride_data.destinations d ON d.project_id = p.id AND d.id = $4
     WHERE p.id = $1 AND p.active AND p.config_expires_at > transaction_timestamp()
-      AND c.config = $3 AND c.expires_at > transaction_timestamp() AND d.active
+      AND c.config = $3 AND c.expires_at > transaction_timestamp() AND d.active AND d.transport = 'http'
     FOR SHARE OF p, c, d
 ), input AS MATERIALIZED (
     SELECT i.*, gen_random_uuid() AS event_id, gen_random_uuid() AS receipt_id

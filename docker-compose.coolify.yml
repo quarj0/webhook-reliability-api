@@ -13,7 +13,6 @@
 # and HOOKSTRIDE_DB_CA_PATH to its public CA.
 # Other Linux deployments keep the defaults (host public CA bundle).
 x-app-env: &app-env
-  HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED: "${HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED:-1}"
   DATABASE_URL: ${DATABASE_URL:?}
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
@@ -52,10 +51,8 @@ x-app-env: &app-env
   WEBHOOK_SIGNING_WRITE_MODE: "${WEBHOOK_SIGNING_WRITE_MODE:-encrypted}"
   WEBHOOK_SIGNING_ALLOW_PLAINTEXT: "${WEBHOOK_SIGNING_ALLOW_PLAINTEXT:-1}"
   # Inbound remains opt-in after independent review and network/WAF validation.
-  WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"
   WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"
   # CLI forwarding requires a separate release decision.
-  WEBHOOK_LOCAL_FORWARDING_ENABLED: "${WEBHOOK_LOCAL_FORWARDING_ENABLED:-0}"
   # Production Squid listens only on this private egress-network address.
   # Use its fixed IP to avoid ambiguous service-name resolution across networks.
   # This must be available to Django at startup, including the migrate service.

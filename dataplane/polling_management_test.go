@@ -60,7 +60,7 @@ func TestValidatePollingConsumerName(t *testing.T) {
 	if err := validatePollingConsumerName("billing-worker"); err != nil {
 		t.Fatalf("unexpected error for valid name: %v", err)
 	}
-	invalid := []string{"", "  leading", "trailing  ", strings.Repeat("x", 121)}
+	invalid := []string{"", "  leading", "trailing  ", "bad\nname", strings.Repeat("x", 121)}
 	for _, name := range invalid {
 		if err := validatePollingConsumerName(name); !errors.Is(err, errInvalidPollingConsumerName) {
 			t.Errorf("expected errInvalidPollingConsumerName for %q, got %v", name, err)

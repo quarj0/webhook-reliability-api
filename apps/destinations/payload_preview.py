@@ -18,8 +18,12 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.destinations.capabilities import go_destination_payload_available
+from apps.destinations.private_tools_v2 import (
+    canonical_destination_tool_response,
+    private_destination_tools_url,
+)
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
-from apps.events.go_history import go_api_url, project_history_token, uses_go_history
+from apps.events.go_history import project_history_token, uses_go_history
 from apps.ingress.delivery_contracts import render_body, validate_field_map
 from apps.webhooks.payloads import encode_json_payload, validate_event_type
 
@@ -71,7 +75,7 @@ def _go_preview(project, method, sample=None, *, raw_request=None):
     try:
         token = project_history_token(project)
         with _GO_PREVIEW_CLIENT.stream(
-            method, go_api_url("delivery-preview/"),
+            method, private_destination_tools_url("delivery-preview/"),
             content=_go_preview_request(sample, raw_request) if raw_request is not None else None,
             headers={
                 "Authorization": f"Bearer {token}",
@@ -79,7 +83,7 @@ def _go_preview(project, method, sample=None, *, raw_request=None):
                 **({"Content-Type": "application/json"} if raw_request is not None else {}),
             },
         ) as response:
-            if response.headers.get("X-Hookstride-Data-Plane") != "go":
+            if not canonical_destination_tool_response(response):
                 raise GoPreviewUnavailable
             if response.status_code in (400, 413) and method == "POST":
                 raise ValidationError({"detail": "Invalid or oversized preview input."})

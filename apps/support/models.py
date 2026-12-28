@@ -84,6 +84,7 @@ class SupportTicket(models.Model):
         related_name="assigned_support_tickets",
     )
     in_app = models.BooleanField(default=False)
+    transcript_shared = models.BooleanField(default=True)
     email_required = models.BooleanField(default=False)
     # Keep tenant authorization provenance if the attached chat is deleted.
     attached_project_ids = models.JSONField(default=list, null=True, blank=True)
@@ -91,6 +92,14 @@ class SupportTicket(models.Model):
     satisfaction = models.PositiveSmallIntegerField(null=True, blank=True)
     resolution_at = models.DateTimeField(null=True, blank=True)
     recovery_state = models.CharField(max_length=20, blank=True, default="")
+    # Triage-only metadata. Neither a hold nor an operator note proves identity.
+    recovery_evidence_requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    recovery_hold_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    recovery_hold_until = models.DateTimeField(null=True)
     notification_sent_at = models.DateTimeField(null=True, blank=True)
     confirmation_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -102,6 +111,22 @@ class SupportTicket(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class SupportHandoffReceipt(models.Model):
+    """Committed request identity survives voluntary AI transcript deletion."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    requested_conversation_id = models.UUIDField(null=True)
+    ticket = models.ForeignKey(SupportTicket, null=True, on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "request_id"], name="support_handoff_request_per_user",
+            )
+        ]
 
 
 class SupportGuestAccess(models.Model):

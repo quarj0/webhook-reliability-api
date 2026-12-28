@@ -37,9 +37,10 @@ func TestDestinationTransportFoundation(t *testing.T) {
 			`, tenant.project, tenant.endpoints[0], value)
 			pgErr = nil
 			if !errors.As(err, &pgErr) || pgErr.Code != "23514" ||
-				pgErr.ConstraintName != "go_destination_http_transport_only" {
+				pgErr.ConstraintName != "destination_transport_identity_guard" {
 				t.Fatalf("unaccepted transport update: %v", err)
 			}
 		})
 	}
+	t.Run("mixed_transport_admission_and_retention", verifyPollingMixedTransportAdmissionAndRetention)
 }

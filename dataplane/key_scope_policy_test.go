@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
 	"testing"
 
@@ -18,6 +19,11 @@ func TestDatabaseKeyScopePolicy(t *testing.T) {
 		{"legacy", nil, "events:read", true},
 		{"read", []string{"events:read"}, "events:read", true},
 		{"write denied", []string{"events:read"}, "events:write", false},
+		{"legacy bulk replay", nil, admissionBulkReplayScope, true},
+		{"single replay does not imply bulk", []string{"events:replay"}, admissionBulkReplayScope, false},
+		{"standalone bulk grant", []string{admissionBulkReplayScope}, admissionBulkReplayScope, true},
+		{"bulk does not imply single", []string{admissionBulkReplayScope}, admissionReplayScope, false},
+		{"legacy unknown operation denied", nil, "unknown", false},
 		{"replay denied", []string{"events:write"}, "events:replay", false},
 		{"empty", []string{}, "events:read", false},
 		{"duplicate", []string{"events:read", "events:read"}, "events:read", false},
@@ -77,6 +83,34 @@ func TestDatabaseKeyScopePolicy(t *testing.T) {
 	`, tenant.project).Scan(&legacy, &scoped); err != nil || legacy != 1 || scoped != 1 {
 		t.Fatalf("history credential parity: legacy=%d scoped=%d err=%v", legacy, scoped, err)
 	}
+	// Dashboard credentials use a distinct audience and explicit read grants.
+	dashboard := sha256.Sum256([]byte("dashboard-scope-fixture:" + tenant.project))
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO hookstride_data.dashboard_read_keys(project_id, digest) VALUES($1::uuid, $2)
+	`, tenant.project, dashboard[:]); err != nil {
+		t.Fatal(err)
+	}
+	var events, metrics, writes, replay bool
+	if err := pool.QueryRow(ctx, `
+		SELECT hookstride_data.key_scope_allowed(scopes, 'events:read'),
+		       hookstride_data.key_scope_allowed(scopes, 'metrics:read'),
+		       hookstride_data.key_scope_allowed(scopes, 'events:write'),
+		       hookstride_data.key_scope_allowed(scopes, 'events:replay')
+		FROM hookstride_data.scoped_history_keys WHERE digest = $1 AND project_id = $2::uuid
+	`, dashboard[:], tenant.project).Scan(&events, &metrics, &writes, &replay); err != nil ||
+		!events || !metrics || writes || replay {
+		t.Fatalf("unexpected dashboard grant policy: events=%v metrics=%v writes=%v replay=%v err=%v", events, metrics, writes, replay, err)
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE hookstride_data.projects SET config_expires_at = clock_timestamp() + interval '1 minute'
+		WHERE id = $1::uuid
+	`, tenant.project); err != nil {
+		t.Fatal(err)
+	}
+	store := postgresStore{db: pool}
+	if err := store.authorizeDeliveryPreview(ctx, dashboard, tenant.project); err != nil {
+		t.Fatalf("same-project dashboard preview must remain available: %v", err)
+	}
 	if err := initializeSchema(ctx, pool); err != nil {
 		t.Fatalf("new initializer must work after previous view initializer: %v", err)
 	}
@@ -86,7 +120,7 @@ func TestDatabaseKeyScopePolicy(t *testing.T) {
 	`, tenant.project)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23514" ||
-		pgErr.ConstraintName != "go_api_key_legacy_scope_only" {
-		t.Fatalf("restricted grants must stay fenced during rollout: %v", err)
+		pgErr.ConstraintName != "immutable_project_key_grants" {
+		t.Fatalf("legacy key grants must remain immutable: %v", err)
 	}
 }

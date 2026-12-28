@@ -4,6 +4,23 @@ import re
 
 from apps.controlplane.models import AccountMembership
 from apps.webhooks.allowances import usage_snapshot
+from apps.webhooks.models import Project
+
+
+def is_current_billing_query(question):
+    """Distinguish a workspace balance read from a general metering question."""
+    text = question.casefold()
+    if re.search(
+        r"\b(?:remain(?:ing|s)?|left|balance|current\s+(?:plan|allowance|usage|credits?))\b",
+        text,
+    ):
+        return True
+    return bool(
+        re.search(r"\b(?:my|our|selected|this (?:project|workspace|account))\b", text)
+        and re.search(r"\b(?:usage|used|allowance|payment history|plan|subscription)\b", text)
+        and not re.search(r"\b(?:how does|how much does|what does|costs?|charged|metering)\b", text)
+    )
+
 
 
 def verified_read_reply(question, project, user):
@@ -40,22 +57,41 @@ def verified_read_reply(question, project, user):
             "Choose a project you can access, then I can check its current allowance and usage.",
             "select_project",
         )
+    if project.environment != Project.Environment.PRODUCTION:
+        return (
+            "Testing uses separate accounting. I cannot read a Production allowance "
+            "as the balance for a Testing project. Check the selected environment "
+            "before reviewing billing.",
+            None,
+        )
     facts = usage_snapshot(project)
     label = facts["effective_plan"]
+    window = {
+        "calendar_month": "the current calendar month",
+        "prepaid_period": "the applicable prepaid period",
+        "credits": "the active prepaid credit balance",
+    }.get(facts.get("allowance_window"), "the applicable allowance window")
     if facts["allowance_type"] == "credits":
-        summary = (f"Your selected project has **{facts['flex_credits_remaining']:,} "
-                   "Flex event credits remaining**.")
+        credits = facts["flex_credits_remaining"]
+        summary = (
+            f"The selected project's effective workspace has **{credits:,} "
+            "Flex event credits remaining**."
+            if credits is not None else
+            "The effective prepaid credit balance is unavailable."
+        )
     elif facts["events_remaining"] is None:
-        summary = "Your selected project has no configured monthly event cap."
+        summary = "No configured event cap is reported for this allowance window."
     else:
         summary = (
-            f"Your selected project has **{facts['events_remaining']:,} event units remaining** "
-            f"out of **{facts['event_quota']:,}** for the current calendar month."
+            f"The effective allowance for the selected project has "
+            f"**{facts['events_remaining']:,} event units remaining** "
+            f"out of **{facts['event_quota']:,}** for {window}."
         )
     summary += (
-        f" **{facts['events_accepted']:,} events accepted** this month. "
-        f"The effective allowance plan is **{label}**; these are accepted-event "
-        "units, not delivered-event totals."
+        f" **{facts['events_accepted']:,} events accepted** in this project this "
+        f"calendar month. The effective allowance plan is **{label}**. "
+        "Accepted-event totals are not delivered-event totals or credit balances; "
+        "use the recorded billing terms for the applicable metering unit."
     )
     membership = AccountMembership.objects.filter(
         user=user, account=project.account, is_active=True

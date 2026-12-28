@@ -22,6 +22,12 @@ compose = json.load(sys.stdin)
 networks = compose["networks"]
 services = compose["services"]
 
+assert networks["polling-db"]["external"]
+assert networks["polling-db"]["name"] == "hookstride-staging-polling-db"
+polling_members = {k for k, v in services.items() if "polling-db" in v.get("networks", {})}
+assert polling_members == (
+    {"postgres"} if "postgres" in services else {"api"}
+)
 assert networks["dashboard"]["name"] == args.dashboard_network
 dashboard_members = {
     name for name, service in services.items() if "dashboard" in service.get("networks", {})
@@ -37,7 +43,10 @@ if args.django:
     assert networks["dashboard"]["internal"]
     assert not networks["dashboard"].get("external", False)
     assert dashboard_members == {"api"}
-    assert set(services["api"]["networks"]) == {"default", "dashboard"}
+    assert set(services["api"]["networks"]) == {"default", "dashboard", "polling-db"}
+    for service in services.values():
+        assert not any(key.startswith("HOOKSTRIDE_GO_STUDIO_")
+                       for key in service.get("environment", {}))
     sys.exit(0)
 
 worker = services["go-worker"]
@@ -53,7 +62,7 @@ assert services["init-schema"].get("restart") == "no", (
 assert set(worker["networks"]) == {"worker-db", "delivery-egress"}
 assert networks["worker-db"]["internal"] and networks["delivery-egress"]["internal"]
 assert networks["control-db"]["internal"]
-assert set(postgres["networks"]) == {"control-db", "worker-db", "erasure-db"}
+assert set(postgres["networks"]) == {"control-db", "worker-db", "erasure-db", "polling-db"}
 assert erasure_members == {"postgres"}
 assert postgres["networks"]["erasure-db"]["aliases"] == ["hookstride-go-erasure-postgres"]
 assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress"}
@@ -116,7 +125,15 @@ assert public_api_rule.startswith("Host(`api-dev.hookstride.com`) &&")
 assert "Method(`GET`)" in public_api_rule and "Method(`POST`)" in public_api_rule
 assert "/go/health/" in public_api_rule and "/go/api/v1/events/" in public_api_rule
 assert "PathPrefix" not in public_api_rule and "export" not in public_api_rule
-assert api["environment"]["HOOKSTRIDE_GO_PUBLIC_API_ENABLED"] == "1"
+assert "HOOKSTRIDE_GO_PUBLIC_API_ENABLED" not in api["environment"]
+assert not any(key.startswith("HOOKSTRIDE_GO_STUDIO_") for key in api["environment"])
+assert all("8092" not in value and "/internal/v2/dashboard/studio" not in value
+           for value in labels.values())
+for name, service in services.items():
+    if name != "go-api":
+        assert not any(
+            key.startswith("HOOKSTRIDE_GO_STUDIO_") for key in service.get("environment", {})
+        ), name
 assert networks["delivery-egress"]["ipam"]["config"][0]["subnet"] == "10.240.245.0/29"
 assert {
     name for name, service in services.items() if "delivery-egress" in service.get("networks", {})

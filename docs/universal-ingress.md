@@ -105,7 +105,7 @@ B's **backend**, not in the browser. It can register only Website B's
 references and cannot view secrets or edit routes.
 
 ```http
-POST /ingest/v1/register-reference/
+POST /control/v2/incoming/register-reference/
 Authorization: Bearer YOUR_WEBSITE_B_REGISTRATION_KEY
 Content-Type: application/json
 
@@ -120,15 +120,21 @@ Registering the same reference again returns 200; trying to assign that
 reference to another destination returns 409. Registration keys expire in
 90 days and can be revoked independently.
 
+Confirm the API returned 201 or 200 before creating the provider transaction.
+A 503 means to retry this same reference. The source must advertise support
+for trusted-reference intake; this callback does not activate a source.
 A later signed inbound event with that reference is sent **only** to Website B.
 Unknown references are stored as unmatched and are not broadcast. A field
 such as `metadata.app_id` is not enough to establish ownership, even when the
 provider signed the event, because callers may control that metadata. The
 registration must come from your trusted backend with an API key.
 
-You can call `POST /api/v1/reference-bindings/` from any language or HTTP
-client. `examples/python/register_reference.py` is a ready-to-use example.
-The binding's source and destination must belong to the same project.
+Project developers can configure bindings through
+`POST /control/v2/projects/{project_id}/incoming/bindings/`. The binding’s
+source and destination must belong to the same project. The write-only
+example in `examples/python/register_reference.py` uses the narrower registration
+credential. Existing v1 callback consumers can migrate after confirming v2
+is available on their deployment.
 
 ## Different apps, different frameworks, one delivery contract
 

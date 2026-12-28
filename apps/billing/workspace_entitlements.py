@@ -135,20 +135,55 @@ def effective_resource_plan(account_id):
     return "free"
 
 
+def commercial_plan(account_id):
+    from apps.billing.enterprise_contracts import active_enterprise_contract
+
+    if active_enterprise_contract(account_id):
+        return "custom"
+    return effective_resource_plan(account_id)
+
+
+def feature_tier(account_id):
+    """Custom includes Team features. Funding, slots and payment records stay separate."""
+    tier = commercial_plan(account_id)
+    return "team" if tier == "custom" else tier
+
+
 def plan_feature_available(account_id, feature):
     return not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED or (
-        effective_resource_plan(account_id) in FEATURE_PLANS[feature]
+        feature_tier(account_id) in FEATURE_PLANS[feature]
     )
+
+
+def history_days(account_id, plan=None):
+    from apps.billing.enterprise_contracts import active_enterprise_contract
+
+    contract = active_enterprise_contract(account_id)
+    if contract and contract.retention_days:
+        return contract.retention_days
+    if plan is None or plan == "custom":
+        plan = effective_resource_plan(account_id)
+    return standard_history_days()[plan]
+
+
+def standard_history_days():
+    return {
+        "free": settings.WEBHOOK_FREE_LOG_RETENTION_DAYS,
+        "flex": settings.WEBHOOK_EVENT_RETENTION_DAYS,
+        "team": settings.WEBHOOK_TEAM_LOG_RETENTION_DAYS,
+    }
 
 
 def workspace_plan_features(account_id):
     if not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
         return None
-    plan = effective_resource_plan(account_id)
+    plan = commercial_plan(account_id)
+    tier = "team" if plan == "custom" else plan
     return {
         "version": POLICY_VERSION,
         "plan": plan,
-        "included": {feature: plan in plans for feature, plans in FEATURE_PLANS.items()},
+        "retention_days": history_days(account_id, plan),
+        "included": {feature: tier in plans for feature, plans in FEATURE_PLANS.items()},
     }
 
 

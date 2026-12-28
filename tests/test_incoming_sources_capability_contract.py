@@ -4,11 +4,15 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import httpx
+from django.http import QueryDict
+
 from apps.ingress.control_api import IncomingSourcesView
 
 
 def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
-    project = SimpleNamespace(id=uuid4())
+    project_id = uuid4()
+    project = SimpleNamespace(id=project_id, pk=project_id)
     source = SimpleNamespace(
         pk=uuid4(),
         name="Stripe",
@@ -18,9 +22,18 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
         is_active=True,
         created_at="2026-12-16T00:00:00Z",
         uses_go=True,
+        connected_destinations=2,
+        has_source_default=False,
     )
     sources = MagicMock()
-    sources.select_related.return_value = [source]
+    sources.count.return_value = 1
+    sources.annotate.return_value = sources
+    sources.select_related.return_value = sources
+    sources.defer.return_value = sources
+    sources.order_by.return_value = [source]
+    sources.values.return_value.annotate.return_value.order_by.return_value = [
+        {"provider": "stripe", "total": 1},
+    ]
 
     with (
         patch("apps.ingress.control_api._project", return_value=project),
@@ -32,15 +45,92 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
         patch("apps.ingress.control_api.IncomingSource.objects.filter", return_value=sources),
         patch("apps.ingress.control_api.ingress_capacity", return_value={"limit": 5}),
         patch("apps.ingress.control_api.advanced_route_available", return_value=False),
+        patch(
+            "apps.ingress.control_api.source_volume_24h",
+            return_value={str(source.pk): 7},
+        ) as volume,
     ):
         response = IncomingSourcesView().get(
-            SimpleNamespace(), project_id=str(project.id)
+            SimpleNamespace(query_params=QueryDict()), project_id=str(project.id)
         )
 
+    volume.assert_called_once_with(project, [source])
     assert response.status_code == 200
     assert response.data["go_custom_enabled"] is True
     assert response.data["native_setup_providers"] == []
     assert response.data["shopify_ingest_origin"] == "https://go-dev.example.test"
     assert response.data["ingest_path"] == "/ingest/v2/<source_id>/"
+    assert response.data["count"] == 1
+    assert response.data["project_id"] == str(project_id)
+    assert response.data["provider_counts"] == {"stripe": 1}
+    assert response.data["sources"][0]["connected_destinations"] == 2
     assert response.data["sources"][0]["runtime"] == "go"
+    assert response.data["sources"][0]["accepted_24h"] == 7
     assert response.data["sources"][0]["ingest_origin"] == "https://go-dev.example.test"
+
+
+def test_native_setup_never_uses_production_capability_for_testing():
+    """An execution-environment fence must precede cache and edge authority."""
+    from apps.ingress import control_api
+    from apps.webhooks.models import Project
+
+    testing = SimpleNamespace(
+        environment=Project.Environment.TESTING,
+        django_admission_epoch=uuid4(),
+    )
+    # Deliberately present Production-looking commissioning details. Neither a
+    # workspace grant nor the edge's provider advertisement is Testing authority.
+    with (
+        patch.object(control_api.cache, "get") as cache_lookup,
+        patch.object(control_api._ingress_edge, "stream") as edge_probe,
+    ):
+        assert control_api._native_setup(testing, "https://edge.example.test") == ("", ())
+
+    cache_lookup.assert_not_called()
+    edge_probe.assert_not_called()
+
+def test_verified_providers_are_deployment_wide():
+    import json
+    from pathlib import Path
+
+    from apps.ingress.native_setup import setup_providers_for_origin
+
+    catalog = Path("apps/support/native_source_catalog.json")
+    verified = {entry["slug"] for entry in json.loads(catalog.read_text()) if entry["verified"]}
+    for origin in ("https://api-dev.hookstride.com", "https://api.hookstride.com"):
+        assert set(setup_providers_for_origin(origin)) == verified - {"custom", "shopify"}
+
+
+def test_native_setup_probe_cache_shares_provider_readiness_not_project_authority(settings):
+    from django.core.cache.backends.locmem import LocMemCache
+
+    from apps.ingress.control_api import _native_setup
+    from apps.webhooks.models import Project
+
+    origin = "https://api-dev.hookstride.com"
+    settings.GO_INBOUND_ORIGIN = origin
+    settings.GO_NATIVE_SOURCE_PREVIEW_PROVIDER = "gitbucket"
+
+    def make_project(*, environment=Project.Environment.PRODUCTION, commissioned=True):
+        return SimpleNamespace(
+            pk=uuid4(), environment=environment,
+            django_admission_epoch=uuid4() if commissioned else None,
+        )
+
+    response = httpx.Response(404, headers={
+        "X-Hookstride-Data-Plane": "go", "X-Hookstride-Managed-Ingress": "1",
+        "X-Hookstride-Native-Setup": "checkout,sumsub,gitbucket,medusa_cloud",
+    })
+    with (
+        patch("apps.ingress.control_api.cache", LocMemCache(f"native-preview-{uuid4()}", {})),
+        patch("apps.ingress.control_api._ingress_edge.stream") as stream,
+    ):
+        stream.return_value.__enter__.return_value = response
+        for _ in range(2):
+            assert set(_native_setup(make_project(), origin)[1]) == {
+                "checkout", "sumsub", "gitbucket", "medusa_cloud",
+            }
+        assert _native_setup(make_project(commissioned=False), origin) == ("", ())
+        testing = make_project(environment=Project.Environment.TESTING)
+        assert _native_setup(testing, origin) == ("", ())
+        assert stream.call_count == 1

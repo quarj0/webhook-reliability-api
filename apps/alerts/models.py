@@ -49,6 +49,8 @@ class FailureAlertOutbox(models.Model):
         Event, on_delete=models.CASCADE, related_name="failure_alert", null=True
     )
     go_event_id = models.UUIDField(null=True)
+    go_destination_id = models.UUIDField(null=True, editable=False)
+    go_issue_http_status = models.PositiveSmallIntegerField(null=True, editable=False)
     issue_http_status = models.PositiveSmallIntegerField(null=True, blank=True)
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
@@ -65,6 +67,16 @@ class FailureAlertOutbox(models.Model):
     sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+    @property
+    def http_issue_status(self):
+        return self.issue_http_status if self.event_id is not None else self.go_issue_http_status
+
+    @property
+    def issue_destination_id(self):
+        if self.event_id is not None:
+            return self.event.endpoint_id
+        return self.go_destination_id
+
     class Meta:
         constraints = [
             models.CheckConstraint(
@@ -75,6 +87,17 @@ class FailureAlertOutbox(models.Model):
                     )
                 ),
                 name="alert_failure_issue_valid_status",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(go_issue_http_status__isnull=True) | models.Q(
+                    go_issue_http_status__gte=300, go_issue_http_status__lte=599,
+                    go_event_id__isnull=False, go_destination_id__isnull=False,
+                )), name="alert_go_issue_status_scope",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(go_destination_id__isnull=True) | models.Q(
+                    go_event_id__isnull=False,
+                )), name="alert_go_destination_scope",
             ),
             models.CheckConstraint(
                 condition=(
@@ -113,6 +136,7 @@ class RecoveryAlertOutbox(models.Model):
     channel_kind = models.CharField(max_length=16, default="email", db_default="email")
     channel_revision = models.UUIDField(null=True, blank=True)
     sequence = models.PositiveBigIntegerField(null=True)
+    go_generation = models.PositiveBigIntegerField(null=True, editable=False)
     django_notice = models.OneToOneField(
         "DjangoDestinationRecoveryNotice", on_delete=models.CASCADE, null=True,
     )
@@ -134,6 +158,17 @@ class RecoveryAlertOutbox(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["project", "sequence"], name="alert_unique_recovery_sequence",
+            ),
+            models.UniqueConstraint(
+                fields=["project", "destination_id", "go_generation"],
+                condition=models.Q(go_generation__isnull=False),
+                name="alert_unique_recovery_generation",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(go_generation__isnull=True) | models.Q(
+                    go_generation__gt=0, sequence__isnull=False,
+                )),
+                name="alert_recovery_generation_scope",
             ),
             models.CheckConstraint(
                 condition=models.Q(kind__in=["circuit_opened", "delivery_recovered"]),

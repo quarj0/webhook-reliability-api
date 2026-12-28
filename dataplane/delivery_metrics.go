@@ -56,6 +56,7 @@ type deliveryMetricsEvents struct {
 	Pending             int64    `json:"pending"`
 	RecoveredAfterRetry int64    `json:"recovered_after_retry"`
 	TerminalSuccessRate *float64 `json:"terminal_success_rate"`
+	EndToEndP95MS       *float64 `json:"end_to_end_p95_ms"`
 }
 
 type deliveryAttemptMetrics struct {
@@ -72,6 +73,8 @@ type deliveryAttemptMetrics struct {
 }
 
 type deliveryQueueMetrics struct {
+	Retrying                  int64    `json:"retrying"`
+	Failed                    int64    `json:"failed"`
 	Pending                   int64    `json:"pending"`
 	DuePending                int64    `json:"due_pending"`
 	ScheduledPending          int64    `json:"scheduled_pending"`
@@ -102,9 +105,14 @@ func (a api) deliveryMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	days, _ := strconv.Atoi(rawDays)
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), deliveryMetricsLoadTimeout)
 	defer cancel()
 	snapshot, err := a.metrics.deliveryMetrics(ctx, digest, days)
+	if errors.Is(err, errMetricsBusy) {
+		w.Header().Set("Retry-After", "1")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "SERVICE_BUSY", "detail": "delivery metrics are temporarily busy"})
+		return
+	}
 	if err != nil {
 		writeStoreError(w, err)
 		return
@@ -156,10 +164,10 @@ func (s postgresStore) readDeliveryMetrics(ctx context.Context, days int, query 
 	err := s.db.QueryRow(ctx, query, args...).Scan(
 		&snapshot.Project, &snapshot.Window.Start, &snapshot.Window.End,
 		&events.Total, &events.Delivered, &events.Failed, &events.Pending, &events.RecoveredAfterRetry,
-		&attempts.Total, &attempts.Succeeded, &attempts.WithReceiverResponse, &attempts.WithDueWait,
-		&attempts.MeanInternalPreDispatchMS, &attempts.MeanReceiverResponseMS, &attempts.MeanDueWaitMS,
+		&attempts.Total, &attempts.Succeeded, &attempts.WithReceiverResponse, &attempts.WithDueWait, &attempts.WithDuration, &attempts.MeanDurationMS,
+		&attempts.MeanInternalPreDispatchMS, &attempts.MeanReceiverResponseMS, &attempts.MeanDueWaitMS, &events.EndToEndP95MS,
 		&queue.Pending, &queue.DuePending, &queue.Delivering, &queue.ExpiredLeases,
-		&oldestPending, &oldestDue, &oldestExpired, &snapshot.Trend.Buckets,
+		&oldestPending, &oldestDue, &oldestExpired, &queue.Retrying, &queue.Failed, &snapshot.Trend.Buckets,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return deliveryMetricsSnapshot{}, errAuthorization
@@ -185,11 +193,11 @@ func (s postgresStore) readDeliveryMetrics(ctx context.Context, days int, query 
 	queue.OldestDueWaitSeconds = queueAge(snapshot.Window.End, oldestDue)
 	queue.OldestExpiredLeaseSeconds = queueAge(snapshot.Window.End, oldestExpired)
 	snapshot.Notes = map[string]string{
-		"event_cohort":          "Events accepted during the rolling UTC window.",
+		"event_cohort":          "HTTP push events accepted during the rolling UTC window; polling progress is separate.",
 		"attempt_scope":         "Persisted attempts for the selected event cohort, including retries.",
 		"terminal_success_rate": "Delivered / (delivered + terminally failed).",
 		"billing":               "Read-only measurements. Billing uses accepted-event counters.",
-		"queue_scope":           "Current pending and delivering events, including work older than the window.",
+		"queue_scope":           "Current HTTP pending and delivering events, including work older than the window.",
 		"duration":              "The Go worker records pre-dispatch, receiver response and due wait separately.",
 	}
 	return snapshot, nil

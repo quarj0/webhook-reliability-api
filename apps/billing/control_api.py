@@ -19,7 +19,12 @@ from apps.alerts.credits import PLAN_CODE, credit_offer, credit_snapshot
 from apps.alerts.entitlements import paid_alert_plan
 from apps.alerts.models import NotificationCreditPack
 from apps.billing.go_escrow_balances import outstanding_flex_credits
-from apps.billing.plan_policy import FEATURE_PLANS, active_project_limits
+from apps.billing.plan_policy import (
+    UNLIMITED_CONNECTION_RESOURCES,
+    active_project_limits,
+    commercial_features,
+    polling_consumer_group_limit,
+)
 from apps.billing.purchase_terms import (
     FLEX_MAX_BUNDLES_PER_CHECKOUT,
     flex_bundle_limit,
@@ -35,11 +40,18 @@ from apps.billing.renewal import (
     reserve_checkout,
     workspace_team_change,
 )
-from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
+from apps.billing.views import (
+    _paystack,
+    _plan_catalog,
+    _reconcile_verified_payment,
+    usd_checkout_scope,
+)
 from apps.billing.workspace_entitlements import (
+    commercial_plan,
     flex_credits,
     lock_workspace,
     require_plan_feature,
+    standard_history_days,
     workspace_plan_features,
 )
 from apps.controlplane.base import ControlPlaneAuthenticatedView
@@ -49,7 +61,6 @@ from apps.controlplane.models import (
     BillingRefund,
     ProjectSubscription,
 )
-from apps.destinations.auto_replay import AUTO_REPLAY_PLANS
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.ingress.route_conditions import legacy_advanced_route_plan_available
 from apps.webhooks.allowances import usage_snapshot
@@ -122,19 +133,22 @@ def _workspace_plan_access(project, notification_credits):
         require_django_delivery(project.pk)
         django_delivery = True
     except DjangoDeliveryDisabled:
-        # The current Go pilot does not synchronize paid workspaces.
         django_delivery = False
-    ingress = django_delivery and settings.WEBHOOK_INGRESS_ENABLED
+    fleet = (
+        bool(project.django_admission_epoch)
+        and project.environment == Project.Environment.PRODUCTION
+    )
+    delivery = django_delivery or fleet
+    ingress = delivery and settings.WEBHOOK_INGRESS_ENABLED
     available = {
         "advanced_routing": ingress and legacy_advanced_route_plan_available(project.account_id),
         "payload_transformations": ingress,
         "slack_alerts": "slack" in channels,
         "paid_notification_credits": notification_credits["offer"] is not None,
         "custom_webhook_alerts": "webhook" in channels,
-        # Circuit recovery and Go bulk replay still need the paid Go rollout.
-        "bulk_replay": django_delivery,
-        "advanced_recovery": False,
-        "advanced_analytics": django_delivery,
+        "bulk_replay": delivery,
+        "advanced_recovery": fleet,
+        "advanced_analytics": delivery,
     }
     features["available"] = {
         name: included and available[name] for name, included in features["included"].items()
@@ -203,17 +217,19 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                 **({"staging_catalog_preview": preview} if preview is not None else {}),
                 "flex_max_bundles_per_checkout": flex_bundle_limit(plans.get("flex")),
                 "resource_limits": _resource_limits_catalog(),
-                "plan_feature_catalog": {
-                    plan: {
-                        **{
-                            feature: plan in included
-                            for feature, included in FEATURE_PLANS.items()
-                        },
-                        "automatic_replay": plan in AUTO_REPLAY_PLANS,
-                    }
-                    for plan in ("free", "flex", "team")
-                },
+                "resource_limits_unlimited": sorted(UNLIMITED_CONNECTION_RESOURCES),
                 "plan_quote_verification": True,
+                "commercial_plan": commercial_plan(project.account_id),
+                "plan_limits": {
+                    plan: {
+                        "retention_days": days,
+                        "polling_groups": polling_consumer_group_limit(plan),
+                    }
+                    for plan, days in standard_history_days().items()
+                },
+                "plan_feature_catalog": {
+                    plan: commercial_features(plan) for plan in ("free", "flex", "team", "custom")
+                },
                 "records": [
                     {
                         "reference": record.external_id,
@@ -265,6 +281,8 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             or "expected_amount_minor" in serializer.validated_data
         ):
             raise ValidationError({"detail": "Unexpected notification pack quote."})
+        if code in ("flex", "team") and usd_checkout_scope():
+            return Response({"detail": "Request a current USD checkout quote."}, status=409)
         plan = _plan_catalog().get(code)
         if not plan:
             raise ValidationError({"plan_code": "Unknown plan."})

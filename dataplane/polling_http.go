@@ -114,6 +114,9 @@ func writePollingError(w http.ResponseWriter, err error) {
 		case "HSP01":
 			writeJSON(w, http.StatusConflict, map[string]string{"code": "POLLING_RETENTION_GAP", "detail": "consumer fell behind retained events"})
 			return
+		case "HSP06":
+			writeJSON(w, http.StatusConflict, map[string]string{"code": "POLLING_LEASE_EXPIRED", "detail": "polling lease is stale or unavailable"})
+			return
 		case "HSP02":
 			writeJSON(w, http.StatusConflict, map[string]string{"code": "POLLING_ACK_OUT_OF_RANGE", "detail": "position exceeds delivered window"})
 			return

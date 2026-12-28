@@ -166,6 +166,23 @@ Use a same-origin authenticated streaming gateway or fetch-based SSE with existi
 
 Checkpoint 2B: #911 merged at 8a3387c. Internal management SQL adds consumer creation at the oldest retained position, capacity-enforced admission, digest-only grant issuance with expiry and independent read/ack permissions, and monotonic scoped revocation. Test coverage extends the mandatory polling fixture. No public management API, trusted publisher integration, rotation transaction, role grant, or transport activation in this slice. The HTTP-only fence remains in force.
 
+Subsequent polling lifecycle preparation: opaque credential handles and masked
+metadata are separate from authentication digests. Management supports
+consumer inventory (retained backlog, acknowledgement/delivery positions,
+retention gap and last fetch/ack), scoped credential inventory and handle
+rotation/revocation, explicit group deletion without deleting accepted items,
+and bounded active credentials (10 per group, operational limit independent of
+the commercially approved group allocations). Trusted stream allocation
+accepts only canonical 0/1/3/10 values, retains offsets on downgrade, and
+requires commissioned matching Production-mode destination authority. Never
+allow a caller to choose its own plan or promote fixture limits. Lock order
+across authorization, poll/ack, rotation and deletion is project, destination,
+stream, consumer, credential, with the credential rechecked after waiting.
+These are owner-only dormant primitives; no public management or polling
+routes are enabled and the HTTP-only constraints remain until mixed transport,
+retention, entitlement projection, role grants and staged consumer acceptance
+are complete.
+
 
 ## Testing execution contract — owner clarification
 

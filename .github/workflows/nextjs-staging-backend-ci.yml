@@ -39,5 +39,12 @@ jobs:
         run: uv run python manage.py spectacular --file "$RUNNER_TEMP/hookstride-staging-schema-${GITHUB_RUN_ID}.yml" --validate --fail-on-warn
       - name: Ruff
         run: uv run ruff check .
+      - name: Install XMLSec for SAML verification
+        run: |
+          # The runner also has unrelated third-party apt repositories; only
+          # use its signed Ubuntu distribution sources for this dependency.
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- install --no-install-recommends -y xmlsec1
+
       - name: Django tests
         run: uv run pytest -q

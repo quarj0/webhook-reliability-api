@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import hmac
 import secrets
@@ -9,14 +10,19 @@ from django.db import models, transaction
 from django.utils import timezone
 
 
-def generate_signing_secret() -> str:
+def generate_signing_secret(protocol="hookstride_hmac") -> str:
+    if protocol == "standard_webhooks":
+        return "whsec_" + base64.b64encode(secrets.token_bytes(32)).decode("ascii")
+    if protocol != "hookstride_hmac":
+        raise ValueError("Unknown destination signing protocol.")
     return secrets.token_urlsafe(48)
 
 
-def generate_api_key_material() -> tuple[str, str, str]:
+def generate_api_key_material(*, scoped=False) -> tuple[str, str, str]:
     prefix = secrets.token_hex(8)
     secret = secrets.token_urlsafe(32)
-    raw_key = f"whrk_{prefix}_{secret}"
+    family = "whrks" if scoped else "whrk"
+    raw_key = f"{family}_{prefix}_{secret}"
     digest = hashlib.sha256(raw_key.encode()).hexdigest()
     return raw_key, prefix, digest
 
@@ -59,6 +65,8 @@ class Project(models.Model):
     monthly_event_quota = models.PositiveBigIntegerField(null=True, blank=True)
     # A persisted prerequisite for a future per-project delivery handoff.
     django_admission_epoch = models.UUIDField(null=True, editable=False)
+    # Observation only. Never use this timestamp to authorize delivery.
+    data_plane_synced_at = models.DateTimeField(null=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -89,7 +97,7 @@ class APIKey(models.Model):
     key_hash = models.CharField(max_length=64, unique=True, editable=False)
     last_four = models.CharField(max_length=4, editable=False)
     # NULL means the existing legacy credential, not an unrestricted new grant.
-    # Explicit grants stay fenced until every Go authorization path is upgraded.
+    # Explicit grants are immutable; unsupported grants remain fenced.
     scopes = models.JSONField(null=True, editable=False)
     is_active = models.BooleanField(default=True)
     expires_at = models.DateTimeField(null=True, blank=True)
@@ -109,12 +117,19 @@ class APIKey(models.Model):
 
         from apps.billing.resource_limits import lock_api_key_capacity, require_api_key_slot
 
-        if scopes is not None:
-            raise PermissionDenied({
-                "detail": "Scoped API key issuance requires cross-stack authorization.",
-                "code": "SCOPED_API_KEYS_UNAVAILABLE",
-            })
         lock_api_key_capacity(project)
+        if scopes is not None:
+            from apps.api_keys.capabilities import require_scoped_event_keys
+
+            # Re-read the exact project while holding account capacity lock;
+            # capability must match its commissioned environment, not a peer.
+            current = Project.objects.select_related("account").get(pk=project.pk)
+            scopes = require_scoped_event_keys(current, scopes)
+            if expires_at is None or expires_at <= timezone.now():
+                raise PermissionDenied({
+                    "detail": "Scoped event credentials require a future expiration.",
+                    "code": "SCOPED_API_KEY_EXPIRY_REQUIRED",
+                })
         if replacing is None:
             require_api_key_slot(project)
         else:
@@ -127,13 +142,13 @@ class APIKey(models.Model):
                     "detail": "Cannot replace an expired, revoked or foreign API key.",
                     "code": "API_KEY_REPLACEMENT_INVALID",
                 })
-            if old.scopes is not None:
+            if old.scopes != scopes:
                 raise PermissionDenied({
-                    "detail": "Cannot replace a scoped credential with an unrestricted key.",
+                    "detail": "Rotation cannot change the API key's exact grants.",
                     "code": "API_KEY_SCOPE_REPLACEMENT_INVALID",
                 })
             old.revoke()
-        raw_key, prefix, digest = generate_api_key_material()
+        raw_key, prefix, digest = generate_api_key_material(scoped=scopes is not None)
         api_key = cls.objects.create(
             project=project,
             name=name,
@@ -141,6 +156,7 @@ class APIKey(models.Model):
             key_hash=digest,
             last_four=raw_key[-4:],
             expires_at=expires_at,
+            scopes=scopes,
         )
         return api_key, raw_key
 
@@ -153,11 +169,17 @@ class APIKey(models.Model):
             return False
         if self.expires_at is not None and self.expires_at <= timezone.now():
             return False
+        if self.scopes is not None and (
+            self.project.environment != Project.Environment.PRODUCTION
+            or not self.project.django_admission_epoch
+        ):
+            return False
         return self.project.is_active and self.project.account.is_active
 
     @property
     def masked_key(self) -> str:
-        return f"whrk_{self.prefix}_...{self.last_four}"
+        family = "whrks" if self.scopes is not None else "whrk"
+        return f"{family}_{self.prefix}_...{self.last_four}"
 
     def revoke(self) -> None:
         self.is_active = False
@@ -179,7 +201,12 @@ class EndpointQuerySet(models.QuerySet):
         return result
 
     def update(self, **kwargs):
-        if {"signing_secret", "signing_secret_legacy", "signing_secret_ciphertext"} & kwargs.keys():
+        if {"signing_protocol", "transport"} & kwargs.keys():
+            raise ValueError("Destination signing protocol and transport are immutable.")
+        if {
+            "signing_secret", "signing_secret_legacy", "signing_secret_ciphertext",
+            "standard_signing_secret_ciphertext",
+        } & kwargs.keys():
             raise ValueError("Rotate destination secrets through save(), not a bulk update.")
         return super().update(**kwargs)
 
@@ -243,6 +270,8 @@ class Endpoint(models.Model):
 
     @property
     def auto_replay_enabled(self) -> bool:
+        if self.transport == self.Transport.POLLING:
+            return False
         return self.auto_replay_preference is not False and self.auto_replay_epoch is not None
 
     @auto_replay_enabled.setter
@@ -266,14 +295,26 @@ class Endpoint(models.Model):
     def signing_secret(self) -> str:
         from .signing_secrets import decrypt_signing_secret
 
+        if self.transport == self.Transport.POLLING:
+            raise ValueError("Polling destinations do not use HTTP signing keys.")
         if hasattr(self, "_pending_signing_secret"):
             return self._pending_signing_secret
-        if self.signing_secret_ciphertext:
+        if self.signing_protocol == self.SigningProtocol.STANDARD_WEBHOOKS:
+            if self.standard_signing_secret_ciphertext:
+                return decrypt_signing_secret(
+                    self.standard_signing_secret_ciphertext, self.pk, self.project_id,
+                )
+            if not self._state.adding:
+                raise ValueError("Standard Webhooks signing key is unavailable.")
+        elif self.signing_secret_ciphertext:
             return decrypt_signing_secret(self.signing_secret_ciphertext, self.pk, self.project_id)
-        if self.signing_secret_legacy and settings.WEBHOOK_SIGNING_ALLOW_PLAINTEXT:
+        if (
+            self.signing_protocol != self.SigningProtocol.STANDARD_WEBHOOKS
+            and self.signing_secret_legacy and settings.WEBHOOK_SIGNING_ALLOW_PLAINTEXT
+        ):
             return self.signing_secret_legacy
         if self._state.adding:
-            self._pending_signing_secret = generate_signing_secret()
+            self._pending_signing_secret = generate_signing_secret(self.signing_protocol)
             return self._pending_signing_secret
         raise ValueError(
             "Destination signing key is unavailable; complete the encryption backfill."
@@ -287,16 +328,31 @@ class Endpoint(models.Model):
         from .signing_secrets import encrypt_signing_secret
 
         pending = getattr(self, "_pending_signing_secret", None)
+        if self.transport == self.Transport.POLLING:
+            if (
+                pending is not None or self.signing_secret_legacy or self.signing_secret_ciphertext
+                or self.standard_signing_secret_ciphertext
+                or self.signing_protocol != self.SigningProtocol.HOOKSTRIDE_HMAC
+            ):
+                raise ValueError("Polling destinations do not use HTTP signing keys.")
+            return False
         if self._state.adding and pending is None:
-            pending = generate_signing_secret()
+            pending = generate_signing_secret(self.signing_protocol)
         if pending is None:
             return False
         if not isinstance(pending, str) or not pending:
             raise ValueError("A destination signing secret is required.")
+        if self.signing_protocol == self.SigningProtocol.STANDARD_WEBHOOKS:
+            from .standard_webhooks import decode_secret
+
+            decode_secret(pending)
+            if settings.WEBHOOK_SIGNING_WRITE_MODE != "encrypted":
+                raise ImproperlyConfigured("Standard Webhooks requires encrypted signing keys.")
         if settings.WEBHOOK_SIGNING_WRITE_MODE == "encrypted":
-            self.signing_secret_ciphertext = encrypt_signing_secret(
-                pending, self.pk, self.project_id
-            )
+            ciphertext = encrypt_signing_secret(pending, self.pk, self.project_id)
+            standard = self.signing_protocol == self.SigningProtocol.STANDARD_WEBHOOKS
+            self.standard_signing_secret_ciphertext = ciphertext if standard else ""
+            self.signing_secret_ciphertext = "" if standard else ciphertext
             self.signing_secret_legacy = ""
         elif (
             settings.WEBHOOK_SIGNING_WRITE_MODE == "legacy"
@@ -321,6 +377,7 @@ class Endpoint(models.Model):
             kwargs["update_fields"] = (set(fields) - {"signing_secret"}) | {
                 "signing_secret_legacy",
                 "signing_secret_ciphertext",
+                "standard_signing_secret_ciphertext",
             }
         super().save(*args, **kwargs)
         if prepared:

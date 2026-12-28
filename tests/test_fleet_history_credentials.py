@@ -41,7 +41,9 @@ def test_preview_uses_the_same_derived_credential_as_history(settings, monkeypat
         assert request.headers["Authorization"] != f"Bearer {SECRET}"
         assert request.headers["X-Hookstride-Project"] == str(PROJECT_A)
         return httpx.Response(
-            200, json={"available": True}, headers={"X-Hookstride-Data-Plane": "go"},
+            200, json={"available": True}, headers={
+                "X-Hookstride-Data-Plane": "go", "X-Hookstride-Private-Destination-Tools-V2": "1",
+            },
         )
 
     with httpx.Client(transport=httpx.MockTransport(renderer)) as client:

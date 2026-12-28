@@ -26,6 +26,14 @@ func authorizeIntake(w http.ResponseWriter, r *http.Request, requireKey bool) ([
 	return key, idempotency, true
 }
 
+// Old installed SDKs accept only HTTP 200/201. Never give such a
+// producer an ambiguous success or a hidden hold. New clients opt into the
+// explicit 202 receipt contract on each outbound send.
+func understandsCreditHold(r *http.Request) bool {
+	values := r.Header.Values("X-Hookstride-Accept-Held-Events")
+	return len(values) == 1 && values[0] == "1"
+}
+
 func decodeIntake(w http.ResponseWriter, r *http.Request, limit int64, dst any) bool {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	decoder.DisallowUnknownFields()
@@ -63,6 +71,7 @@ func (a api) commitIntake(w http.ResponseWriter, r *http.Request, digest [32]byt
 		return nil, 0
 	}
 	input.Deliveries = items
+	input.AllowCreditHold = understandsCreditHold(r)
 	if input.Key != "" {
 		raw, err := json.Marshal(items)
 		if err != nil {
@@ -78,6 +87,9 @@ func (a api) commitIntake(w http.ResponseWriter, r *http.Request, digest [32]byt
 	}
 	if duplicate {
 		return accepted, http.StatusOK
+	}
+	if hasCreditHold(accepted) {
+		return accepted, http.StatusAccepted
 	}
 	return accepted, http.StatusCreated
 }
