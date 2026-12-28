@@ -1745,7 +1745,8 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                         (binding.pk,self.project.pk,source.pk),
                     )
                     cursor.execute(
-                        "DELETE FROM hookstride_data.inbound_reference_bindings WHERE binding_id=%s",
+                        "DELETE FROM hookstride_data.inbound_reference_bindings "
+                        "WHERE binding_id=%s",
                         (binding.pk,),
                     )
                 invoke("reference-retired")

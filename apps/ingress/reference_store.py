@@ -9,6 +9,24 @@ from psycopg.conninfo import conninfo_to_dict
 
 
 def _versioned_history(workspace):
+    if connection.vendor != "postgresql":
+        # Preserve the existing legacy source path in the isolated SQLite
+        # control fixtures; a versioned source history still cannot fall back.
+        from apps.billing.models import (
+            CustomWorkspacePeriod,
+            EventPlanFreePeriod,
+            EventPlanPurchase,
+        )
+
+        return (
+            EventPlanPurchase.objects.filter(
+                workspace_id=workspace, activated_at__isnull=False,
+            ).exists()
+            or CustomWorkspacePeriod.objects.filter(
+                workspace_id=workspace, starts_at__isnull=False,
+            ).exists()
+            or EventPlanFreePeriod.objects.filter(workspace_id=workspace).exists()
+        )
     from apps.controlplane.go_versioned_project_commission import has_versioned_workspace_history
 
     return has_versioned_workspace_history(connection, workspace)

@@ -366,6 +366,13 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 go_managed=True,signing_secret="synthetic-versioned-custom-source-secret",
                 routing="reference",reference_path="data.reference",
             )
+            expanded_provider=IncomingSource.objects.create(
+                project=project,name="Actual expanded provider source",provider="github",
+                go_managed=True,signing_secret="synthetic-versioned-custom-source-secret",
+            )
+            EventRoute.objects.create(
+                source=expanded_provider,endpoint=endpoint,event_pattern="github.event",
+            )
             with connect(dsn(cfg["USER"],cfg["PASSWORD"]),autocommit=True) as target:
                 self.assertIn(commission_workspace(target,**{**args,"inbound_key":key}),
                               {"refreshed","draining"})
@@ -432,6 +439,14 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                 return (f"postgresql://{login}:synthetic-new-project@{cfg['HOST']}:{cfg['PORT']}/"
                         f"{quote(cfg['NAME'],safe='')}?{query}")
             with connect(tls("versioned_inbound_scope_fixture"),autocommit=True) as publisher:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT trusted_reference_mode, "
+                        "trusted_reference_published_epoch IS NOT NULL "
+                        "FROM hookstride_data.inbound_source_configs WHERE id=%s",
+                        (reference_source.pk,),
+                    )
+                    self.assertEqual(cursor.fetchone(),(True,True))
                 self.assertTrue(publish_versioned_workspace_inbound(
                     publisher,project.account_id,self.target,"b"*64,
                 ))
