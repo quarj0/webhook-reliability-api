@@ -1,6 +1,6 @@
 """projects API controllers for the Hookstride Control API."""
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -10,6 +10,7 @@ from rest_framework import status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.billing.go_allowance_observation import observe_current_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
@@ -246,3 +247,33 @@ class ProjectUsageView(ControlPlaneAuthenticatedView):
                 ),
             }
         )
+
+
+class ProjectAllowanceView(ControlPlaneAuthenticatedView):
+    """Fresh, scoped allowance only: no usage-row creation or history query."""
+
+    @extend_schema(responses={200: dict})
+    def get(self, request, project_id):
+        # Atomic read snapshot prevents a concurrent usage publication from
+        # producing a newer timestamp paired with older counters (or vice versa).
+        with transaction.atomic():
+            # A normal hosted request is a standalone transaction. TestCase or
+            # an enclosing transaction must never attempt to reset isolation.
+            if connection.vendor == "postgresql" and len(connection.atomic_blocks) == 1:
+                with connection.cursor() as cursor:
+                    cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                    cursor.execute("SET LOCAL statement_timeout = '3s'")
+            project, _ = get_project_membership(request.user, project_id)
+            if project.environment != Project.Environment.PRODUCTION:
+                raise PermissionDenied("This allowance is only available for Production projects.")
+            period = current_period_start()
+            observation, complete, basis = observe_current_workspace(project, period)
+            return Response({
+                "project": str(project.pk),
+                "workspace": str(project.account_id),
+                "environment": project.environment,
+                "allowance": usage_snapshot(
+                    project, observation=observation, observation_complete=complete,
+                    observation_basis=basis, observation_period=period,
+                ),
+            }, headers={"Cache-Control": "private, no-store"})
