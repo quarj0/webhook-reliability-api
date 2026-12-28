@@ -5,12 +5,23 @@ from dataclasses import dataclass
 from django.conf import settings
 from django.db.models import Min, Q
 from django.utils import timezone
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import APIException, PermissionDenied
 
 from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import Account, Project
 
 from .plan_policy import FEATURE_PLANS, POLICY_VERSION, active_project_limits
+
+
+class WorkspacePlanUnavailable(APIException):
+    status_code=503
+    default_code="WORKSPACE_PLAN_UNAVAILABLE"
+    default_detail="The verified workspace plan is temporarily unavailable."
+
+    def __init__(self):
+        super().__init__({
+            "detail":self.default_detail,"code":self.default_code,
+        })
 
 
 @dataclass(frozen=True)
@@ -99,6 +110,11 @@ def require_team_invitations(account_id):
         })
 
 def can_invite(account_id):
+    versioned=verified_versioned_resource_plan(account_id)
+    if versioned is not None:
+        if versioned[0]=="unavailable":
+            raise WorkspacePlanUnavailable()
+        return versioned[0] in {"flex","team","custom"}
     return active_paid_subscriptions(account_id).exists()
 
 
@@ -107,16 +123,25 @@ class WorkspaceProjectAllowance:
     plan: str
     active: int
     limit: int | None
+    available: bool = True
 
     @property
     def remaining(self):
-        return None if self.limit is None else max(0, self.limit - self.active)
+        if not self.available or self.limit is None:
+            return None
+        return max(0,self.limit-self.active)
 
     @property
     def can_create(self):
-        return self.limit is None or self.active < self.limit
+        return self.available and (self.limit is None or self.active < self.limit)
 
     def as_dict(self):
+        if not self.available:
+            return {
+                "plan":None,"active_projects":self.active,"active_project_limit":None,
+                "remaining_project_slots":None,"available":False,
+                "code":"WORKSPACE_PLAN_UNAVAILABLE",
+            }
         return {
             "plan": self.plan,
             "active_projects": self.active,
@@ -125,8 +150,42 @@ class WorkspaceProjectAllowance:
         }
 
 
+def verified_versioned_resource_plan(account_id):
+    """Resolve commissioned purchase identity, never reopen legacy quota."""
+    from .custom_runtime import custom_workspace_resource_plan
+    from .event_plan_runtime import versioned_workspace_resource_plan
+
+    custom=custom_workspace_resource_plan(account_id)
+    versioned=versioned_workspace_resource_plan(account_id)
+    if custom is not None:
+        if custom[0]=="unavailable":
+            return ("unavailable",None)
+        if custom[0]!="custom" or type(custom[1]) is not int or not 10<=custom[1]<=50:
+            return ("unavailable",None)
+        # The exact Custom verifier checks reciprocal sealed old authority.
+        # A concurrently active EventPlan is never overridden.
+        if versioned is not None and versioned[0]!="unavailable":
+            return ("unavailable",None)
+        return custom
+    if versioned is None:
+        from .models import CustomWorkspacePeriod
+
+        # Exact settled Custom history permits a NEW verified Free or paid
+        # authority, not automatic revival of the schema-1 Free allowance.
+        if CustomWorkspacePeriod.objects.filter(
+            workspace_id=account_id,starts_at__isnull=False,
+        ).exists():
+            return ("unavailable",None)
+    return versioned
+
+
 def effective_resource_plan(account_id):
     """Resolve workspace capacity plan without multiplying slots by purchases."""
+    versioned=verified_versioned_resource_plan(account_id)
+    if versioned is not None:
+        if versioned[0]=="unavailable":
+            raise WorkspacePlanUnavailable()
+        return versioned[0]
     plans = set(active_paid_subscriptions(account_id).values_list("plan_code", flat=True))
     if "team" in plans:
         return "team"
@@ -136,30 +195,68 @@ def effective_resource_plan(account_id):
 
 
 def commercial_plan(account_id):
+    """Exact activated paid plan; written agreements remain distinct."""
     from apps.billing.enterprise_contracts import active_enterprise_contract
 
-    if active_enterprise_contract(account_id):
+    versioned = verified_versioned_resource_plan(account_id)
+    if versioned is not None:
+        if versioned[0] == "unavailable":
+            raise WorkspacePlanUnavailable()
+        return versioned[0]
+    contract = active_enterprise_contract(account_id)
+    if contract:
+        from .models import CustomWorkspacePeriod
+
+        if contract.reference.startswith("self-service-custom:") or (
+            CustomWorkspacePeriod.objects.filter(
+                workspace_id=account_id,contract_id=contract.pk,
+            ).exists()
+        ):
+            raise WorkspacePlanUnavailable()
         return "custom"
     return effective_resource_plan(account_id)
 
 
 def feature_tier(account_id):
-    """Custom includes Team features. Funding, slots and payment records stay separate."""
-    tier = commercial_plan(account_id)
-    return "team" if tier == "custom" else tier
+    """Custom includes Team features. Funding and resource slots remain separate."""
+    plan = commercial_plan(account_id)
+    return "team" if plan == "custom" else plan
 
 
 def plan_feature_available(account_id, feature):
-    return not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED or (
-        feature_tier(account_id) in FEATURE_PLANS[feature]
-    )
+    versioned=verified_versioned_resource_plan(account_id)
+    if versioned is not None:
+        if versioned[0]=="unavailable":
+            raise WorkspacePlanUnavailable()
+        # A commissioned purchased plan needs no workspace/deployment enable
+        # switch to receive its product features.
+        return versioned[0] in FEATURE_PLANS[feature]
+    plan=feature_tier(account_id)
+    return not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED or plan in FEATURE_PLANS[feature]
 
 
 def history_days(account_id, plan=None):
     from apps.billing.enterprise_contracts import active_enterprise_contract
 
+    versioned = verified_versioned_resource_plan(account_id)
+    if versioned is not None:
+        if versioned[0] == "unavailable":
+            raise WorkspacePlanUnavailable()
+        if versioned[0] == "custom":
+            from .custom_runtime import custom_workspace_active_terms
+
+            terms = custom_workspace_active_terms(account_id)
+            if terms is None or type(terms.get("retention_days")) is not int:
+                raise WorkspacePlanUnavailable()
+            days = terms["retention_days"]
+            if not 7 <= days <= 360:
+                raise WorkspacePlanUnavailable()
+            return days
+        return {"free": 7, "flex": 30, "team": 90}[versioned[0]]
     contract = active_enterprise_contract(account_id)
     if contract and contract.retention_days:
+        if contract.reference.startswith("self-service-custom:"):
+            raise WorkspacePlanUnavailable()
         return contract.retention_days
     if plan is None or plan == "custom":
         plan = effective_resource_plan(account_id)
@@ -175,15 +272,21 @@ def standard_history_days():
 
 
 def workspace_plan_features(account_id):
-    if not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
-        return None
-    plan = commercial_plan(account_id)
-    tier = "team" if plan == "custom" else plan
+    versioned=verified_versioned_resource_plan(account_id)
+    if versioned is not None:
+        if versioned[0]=="unavailable":
+            return {"version":POLICY_VERSION,"plan":None,"included":None,
+                    "available":False,"retention_days":None,"code":"WORKSPACE_PLAN_UNAVAILABLE"}
+        plan=versioned[0]
+    else:
+        plan=commercial_plan(account_id)
+        if not settings.HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED:
+            return None
     return {
         "version": POLICY_VERSION,
         "plan": plan,
         "retention_days": history_days(account_id, plan),
-        "included": {feature: tier in plans for feature, plans in FEATURE_PLANS.items()},
+        "included": {feature: plan in plans for feature, plans in FEATURE_PLANS.items()},
     }
 
 
@@ -202,6 +305,16 @@ def workspace_project_allowance(account_id, *, environment=Project.Environment.P
     Team takes precedence over Flex, as in the event entitlement. Multiple
     purchases do not multiply infrastructure resource slots.
     """
+    versioned=verified_versioned_resource_plan(account_id)
+    if versioned is not None:
+        if environment not in Project.Environment.values:
+            raise ValueError("Unknown project environment.")
+        active=Project.objects.filter(
+            account_id=account_id,is_active=True,environment=environment,
+        ).count()
+        return WorkspaceProjectAllowance(
+            versioned[0],active,versioned[1],available=versioned[0]!="unavailable",
+        )
     subscriptions = tuple(active_paid_subscriptions(account_id))
     plans = {row.plan_code for row in subscriptions}
     limits = active_project_limits()

@@ -373,11 +373,17 @@ def _go_reference_setup_available(project, origin):
     if (
         not origin or not settings.GO_TRUSTED_REFERENCE_ROLLOUT
         or getattr(project, "environment", None) != Project.Environment.PRODUCTION
-        or not project.django_admission_epoch or reference_target() is None
+        or not project.django_admission_epoch
     ):
         return False
+    target = reference_target(project=project)
+    if target is None:
+        return False
+    versioned = target[0] is None
     base = urlsplit(origin)._replace(path="").geturl()
-    key = "go-trusted-reference:" + sha256(base.encode()).hexdigest()
+    key = "go-trusted-reference:" + sha256(
+        (base + (":versioned" if versioned else ":legacy")).encode(),
+    ).hexdigest()
     ready = cache.get(key)
     if ready is not None:
         return ready
@@ -388,7 +394,7 @@ def _go_reference_setup_available(project, origin):
                 response.status_code == 404
                 and response.headers.get("X-Hookstride-Data-Plane") == "go"
                 and response.headers.get("X-Hookstride-Managed-Ingress") == "1"
-                and response.headers.get("X-Hookstride-Trusted-Reference") == "v1"
+                and (versioned or response.headers.get("X-Hookstride-Trusted-Reference") == "v1")
             )
     except (httpx.HTTPError, httpx.InvalidURL):
         ready = False

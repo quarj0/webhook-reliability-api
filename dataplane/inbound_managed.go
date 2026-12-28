@@ -19,6 +19,8 @@ type managedInboundSources struct {
 	cipher                cipher.AEAD
 	commissioned          bool
 	trustedReferenceReady bool
+	versionedSnapshot func(context.Context, string, string) (string, string, []byte, error)
+	billingRoute func(context.Context, string, string) (string, error)
 }
 
 // Advertise only registered, verified sources. Custom and Shopify have
@@ -124,7 +126,25 @@ func (s *managedInboundSources) getForProject(ctx context.Context, id, expectedP
 	if expectedProject != "" && !s.commissioned && expectedProject != project {
 		return source, false, nil
 	}
-	if s.commissioned {
+	mode := ""
+	if s.billingRoute != nil {
+		mode, err = s.billingRoute(ctx, id, expectedProject)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return source, false, nil
+		}
+		if err != nil {
+			return source, false, err
+		}
+		if mode != billingModeLegacy && mode != billingModeVersioned {
+			return source, false, errors.New("billing source route unavailable")
+		}
+		if mode == billingModeVersioned && s.versionedSnapshot == nil {
+			return source, false, errors.New("billing source authority unavailable")
+		}
+	}
+	if s.versionedSnapshot != nil && mode != billingModeLegacy {
+		project, activation, snapshot, err = s.versionedSnapshot(ctx, id, expectedProject)
+	} else if s.commissioned {
 		var scopedProject any
 		if expectedProject != "" {
 			scopedProject = expectedProject
@@ -162,7 +182,8 @@ func (s *managedInboundSources) getForProject(ctx context.Context, id, expectedP
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
 		source.ID != id || source.Project != project || len(source.Secret) < 16 ||
-		!source.validReferenceMode(s.commissioned && s.trustedReferenceReady) ||
+		!source.validReferenceMode(s.commissioned && (s.trustedReferenceReady ||
+			(s.versionedSnapshot != nil && mode != billingModeLegacy))) ||
 		!s.acceptsProvider(source, project) {
 		return inboundSource{}, false, invalid
 	}
@@ -176,5 +197,6 @@ func (s *managedInboundSources) getForProject(ctx context.Context, id, expectedP
 	}
 	source.snapshot = snapshot
 	source.activation = activation
+	source.billingRouteMode = mode
 	return source, true, nil
 }

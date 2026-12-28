@@ -36,6 +36,7 @@ type deliveryWorker struct {
 	commissioned            bool
 	networkIsolationChecked bool
 	commissionedReplay      bool
+	customRate              bool
 	extendedRecovery        bool
 	terminalNotices         bool
 	observe                 func(deliveryObservation)
@@ -227,17 +228,16 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		return result, err
 	}
 
-	sentAt := time.Now()
-	result.internalPreDispatchUS = sentAt.Sub(started).Microseconds()
-	req, trace := startDeliveryHTTPTrace(req, sentAt)
-	var response *http.Response
+	// Resolve the exact transport before reserving the workspace start.
+	// A slow mTLS credential check must not consume an earlier rolling slot.
+	var send func(*http.Request) (*http.Response, error)
 	if target.mtls != nil {
 		material := target.mtls
 		digest := sha256.Sum256(job.config)
 		verify := func(check context.Context) error {
 			gate, cancel := context.WithTimeout(check, deliveryDBTimeout)
 			defer cancel()
-			if material.ExpiresAt <= time.Now().Unix() || !w.store.verifyMTLSDeliveryClaim(gate, job, target.scope, digest) {
+			if material.ExpiresAt <= time.Now().Unix() || !w.store.verifyMTLSDeliveryClaim(gate, job, target.scope, digest, material.CertificateFingerprint) {
 				return errMTLSScope
 			}
 			return nil
@@ -251,11 +251,31 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 			}
 			if err == nil {
 				defer client.closeIdleConnections()
-				response, err = client.do(target.scope, req)
+				send = func(request *http.Request) (*http.Response, error) { return client.do(target.scope, request) }
 			}
 		}
 	} else {
-		response, err = w.client.Do(req)
+		send = w.client.Do
+	}
+	if err == nil && send != nil && w.customRate {
+		gateCtx, cancelGate := context.WithTimeout(ctx, deliveryDBTimeout)
+		allowed, gateErr := w.store.authorizeCustomDispatch(gateCtx, w.target.scope.project, job)
+		cancelGate()
+		if gateErr != nil {
+			return result, gateErr
+		}
+		if !allowed {
+			return deliveryResult{outcome: "deferred", failureType: "workspace_delivery_rate", retryDelay: deliveryPollInterval}, nil
+		}
+	}
+	sentAt := time.Now()
+	result.internalPreDispatchUS = sentAt.Sub(started).Microseconds()
+	req, trace := startDeliveryHTTPTrace(req, sentAt)
+	var response *http.Response
+	if err == nil && send != nil {
+		response, err = send(req)
+	}
+	if target.mtls == nil {
 		// Advisory observation only after the actual ordinary HTTP dispatch.
 		// Neither a deferred job nor a failed preparation is evidence, and
 		// mTLS readiness is never inferred from this transport observation.
@@ -310,11 +330,33 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 	return result, nil
 }
 
-func (s postgresStore) verifyMTLSDeliveryClaim(ctx context.Context, job deliveryJob, scope destinationScope, digest [32]byte) bool {
+func (s postgresStore) verifyMTLSDeliveryClaim(ctx context.Context, job deliveryJob, scope destinationScope, digest [32]byte, leafFingerprint string) bool {
 	if !job.mtlsRequired || scope.destination != job.destination || !uuidPattern.MatchString(job.mtlsWorkspace) || !uuidPattern.MatchString(job.mtlsGeneration) {
 		return false
 	}
+	// Older projects retain the exact existing verifier. Permanent
+	// versioned lineage requires a current source leaf and the new verifier;
+	// missing function/privilege can never fall back to legacy authority.
+	var versioned, proofAvailable bool
+	if err := s.db.QueryRow(ctx, `
+		SELECT coalesce(to_jsonb(p)->>'versioned_billing_target_id','')<>''
+		    OR coalesce(to_jsonb(p)->>'versioned_delivery_target_id','')<>'',
+		       to_regprocedure('hookstride_data.verify_versioned_mtls_delivery_claim(uuid,uuid,uuid,uuid,uuid,uuid,bytea,text)') IS NOT NULL
+		FROM hookstride_data.projects p WHERE p.id=$1::uuid
+	`, scope.project).Scan(&versioned, &proofAvailable); err != nil {
+		return false
+	}
 	var valid bool
+	if versioned {
+		if !proofAvailable {
+			return false
+		}
+		err := s.db.QueryRow(ctx,
+			"SELECT hookstride_data.verify_versioned_mtls_delivery_claim($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7,$8)",
+			scope.project, job.mtlsWorkspace, scope.destination, job.mtlsGeneration, job.id, job.lease, digest[:], leafFingerprint,
+		).Scan(&valid)
+		return err == nil && valid
+	}
 	err := s.db.QueryRow(ctx,
 		"SELECT hookstride_data.verify_mtls_delivery_claim($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7)",
 		scope.project, job.mtlsWorkspace, scope.destination, job.mtlsGeneration, job.id, job.lease, digest[:],

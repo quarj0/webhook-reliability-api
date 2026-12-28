@@ -11,9 +11,13 @@ import hashlib
 import hmac
 import json
 import os
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from django.db import DatabaseError, connection, transaction
 from django.views.decorators.debug import sensitive_variables
 
 from apps.destinations.mtls_credentials import (
@@ -23,7 +27,11 @@ from apps.destinations.mtls_credentials import (
     require_https_receiver,
     validate_client_identity,
 )
-from apps.destinations.mtls_entitlement import PaidMTLSAuthority, mtls_contract
+from apps.destinations.mtls_entitlement import (
+    PaidMTLSAuthority,
+    VersionedPaidMTLSAuthority,
+    mtls_contract,
+)
 from apps.webhooks.models import Endpoint, Project
 
 MAX_INNER_BYTES = 64 * 1024
@@ -42,6 +50,75 @@ def _bound_replay_policy(key, project, destination, generation, policy):
     return hmac.digest(key, identity.encode("ascii"), hashlib.sha256)
 
 
+@dataclass(frozen=True)
+class FundedMTLSAuthority:
+    workspace_id: UUID
+    authority_kind: str
+    authority_id: UUID
+    authority_binding: str
+    generation: UUID
+    source_digest: bytes
+    leaf_fingerprint: str
+    valid_until: datetime
+
+
+def historical_funded_mtls_authority(endpoint, credential):
+    """Owner-side projection proof only, never commercial credential issuance."""
+    if connection.vendor != "postgresql":
+        return None
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT h.authority_kind,h.authority_id,h.authority_binding,h.source_generation,
+                          h.source_digest,h.leaf_fingerprint,h.authority_until
+                   FROM hookstride_data.versioned_billing_connection_pin pin
+                   JOIN hookstride_data.projects p ON p.id=%(project)s
+                     AND p.versioned_billing_target_id=pin.target_id
+                   CROSS JOIN LATERAL hookstride_data.versioned_mtls_historical_terms(
+                     p.id,%(destination)s,%(workspace)s,pin.target_id,
+                     pin.runtime_manifest_digest,NULL) h
+                   WHERE pin.singleton AND pin.commissioning_until>clock_timestamp()
+                     AND h.source_generation=%(generation)s
+                     AND h.leaf_fingerprint=%(fingerprint)s""",
+                {
+                    "project": endpoint.project_id,
+                    "destination": endpoint.pk,
+                    "workspace": endpoint.project.account_id,
+                    "generation": credential.generation,
+                    "fingerprint": credential.certificate_fingerprint,
+                },
+            )
+            rows = cursor.fetchall()
+            return (
+                FundedMTLSAuthority(endpoint.project.account_id, *rows[0])
+                if len(rows) == 1 else None
+            )
+    except DatabaseError:
+        return None
+
+
+@sensitive_variables("inner_config", "key")
+def seal_historical_funded_mtls_projection(
+    endpoint, credential, entitlement, inner_config, key, *, now,
+):
+    current = historical_funded_mtls_authority(endpoint, credential)
+    if (
+        current is None or not isinstance(entitlement, FundedMTLSAuthority)
+        or (current.workspace_id, current.authority_kind, current.authority_id,
+            current.authority_binding, current.generation, current.source_digest,
+            current.leaf_fingerprint)
+        != (entitlement.workspace_id, entitlement.authority_kind, entitlement.authority_id,
+            entitlement.authority_binding, entitlement.generation, entitlement.source_digest,
+            entitlement.leaf_fingerprint)
+        or entitlement.valid_until > current.valid_until
+    ):
+        raise ValueError(INVALID_CREDENTIAL)
+    return _seal_projection_material(
+        endpoint, credential, entitlement, inner_config, key, now=now,
+        authority_deadline=entitlement.valid_until,
+    )
+
+
 @sensitive_variables("inner_config", "raw", "material", "config", "key")
 def seal_mtls_projection(
     endpoint, credential, entitlement, inner_config, key, *, now, authority_deadline=None
@@ -55,7 +132,7 @@ def seal_mtls_projection(
         or current != entitlement
         or current.valid_until != entitlement.valid_until
         or (
-            not isinstance(entitlement, PaidMTLSAuthority)
+            not isinstance(entitlement, (PaidMTLSAuthority, VersionedPaidMTLSAuthority))
             and (
                 entitlement.status != entitlement.Status.APPROVED
                 or entitlement.approved_at > now
@@ -64,6 +141,17 @@ def seal_mtls_projection(
         )
     ):
         raise ValueError(INVALID_CREDENTIAL)
+    return _seal_projection_material(
+        endpoint, credential, entitlement, inner_config, key, now=now,
+        authority_deadline=authority_deadline,
+    )
+
+
+@sensitive_variables("inner_config", "raw", "material", "config", "key")
+def _seal_projection_material(
+    endpoint, credential, entitlement, inner_config, key, *, now, authority_deadline=None,
+):
+    project = endpoint.project
     if (
         len(key) != 32
         or not 29 <= len(inner_config) <= MAX_INNER_BYTES

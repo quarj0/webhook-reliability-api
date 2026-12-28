@@ -27,6 +27,10 @@ class WorkspaceSAMLConfiguration(models.Model):
     # a different subscription (or a recreated row with a new generation).
     team_subscription_id = models.UUIDField(null=True, blank=True, editable=False)
     team_subscription_epoch = models.UUIDField(null=True, blank=True, editable=False)
+    versioned_team_purchase_id = models.UUIDField(null=True, blank=True, editable=False)
+    versioned_team_activation_digest = models.CharField(
+        max_length=64, null=True, blank=True, editable=False,
+    )
     idp_entity_id = models.CharField(max_length=1024, blank=True)
     idp_sso_url = models.URLField(max_length=2048, blank=True)
     # Pinned PUBLIC X.509 signing certificate, not an IdP private key. Kept
@@ -53,6 +57,19 @@ class WorkspaceSAMLConfiguration(models.Model):
                     team_subscription_id__isnull=False, team_subscription_epoch__isnull=False,
                 ),
                 name="saml_single_security_authority",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    versioned_team_purchase_id__isnull=True,
+                    versioned_team_activation_digest__isnull=True,
+                ) | models.Q(
+                    enterprise_contract__isnull=True,
+                    team_subscription_id__isnull=True, team_subscription_epoch__isnull=True,
+                    versioned_team_purchase_id__isnull=False,
+                    versioned_team_activation_digest__isnull=False,
+                    versioned_team_activation_digest__regex=r"^[a-f0-9]{64}$",
+                ),
+                name="saml_single_versioned_security_authority",
             ),
         ]
 

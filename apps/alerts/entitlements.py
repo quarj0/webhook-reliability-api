@@ -10,7 +10,7 @@ FREE_HOURLY_LIMIT = 1
 
 
 def paid_alert_plan(account_id):
-    return feature_tier(account_id) in {"flex", "team"}
+    return feature_tier(account_id) in {"flex", "team", "custom"}
 
 
 def active_failure_alert(preference, owner):

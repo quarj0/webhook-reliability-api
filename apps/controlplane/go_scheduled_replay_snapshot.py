@@ -10,7 +10,7 @@ from apps.billing.workspace_entitlements import feature_tier
 from apps.destinations.auto_replay import configured_auto_replay
 
 
-def scheduled_replay_projection(project, approved_destination_policies):
+def scheduled_replay_projection(project, approved_destination_policies, *, versioned_plan=None):
     """Return only the current Team project's explicitly scheduled destinations."""
     if (
         not project.is_active
@@ -18,8 +18,10 @@ def scheduled_replay_projection(project, approved_destination_policies):
         or project.environment != "production"
     ):
         return ()
-    plan = feature_tier(project.account_id)
-    if plan != "team" or not approved_destination_policies:
+    plan = versioned_plan if versioned_plan is not None else feature_tier(
+        project.account_id,
+    )
+    if plan not in {"team", "custom"} or not approved_destination_policies:
         return ()
     result = []
     for endpoint in project.endpoints.filter(
@@ -36,7 +38,9 @@ def scheduled_replay_projection(project, approved_destination_policies):
     return tuple(result)
 
 
-def publish_scheduled_replay_projection(cursor, project, generation, approved_destination_policies):
+def publish_scheduled_replay_projection(
+    cursor, project, generation, approved_destination_policies, *, versioned_plan=None,
+):
     """Publish once, inside the publisher transaction of that exact generation.
 
     A non-Team account projects no rows, which withdraws previous capability.
@@ -44,7 +48,8 @@ def publish_scheduled_replay_projection(cursor, project, generation, approved_de
     """
     if type(generation) is not int or generation < 0:
         raise ValueError("Expected the project's published generation.")
-    rows = scheduled_replay_projection(project, approved_destination_policies)
+    rows = scheduled_replay_projection(project, approved_destination_policies,
+                                       versioned_plan=versioned_plan)
     snapshot = [
         {"destination_id": str(destination), "policy": policy.hex(), "cap": cap}
         for destination, policy, cap in rows
@@ -55,14 +60,18 @@ def publish_scheduled_replay_projection(cursor, project, generation, approved_de
     )
 
 
-def publish_lease_replay_projection(cursor, project, generation, approved_destination_policies):
+def publish_lease_replay_projection(
+    cursor, project, generation, approved_destination_policies, *, versioned_plan=None,
+):
     """Replace only the current Flex/Team recovery policy under publisher authority."""
     if type(generation) is not int or generation < 0:
         raise ValueError("Expected the project's published generation.")
     rows = []
     if project.is_active and project.account.is_active and project.environment == "production":
-        plan = feature_tier(project.account_id)
-        if plan in {"flex", "team"}:
+        plan = versioned_plan if versioned_plan is not None else feature_tier(
+            project.account_id,
+        )
+        if plan in {"flex", "team", "custom"}:
             for endpoint in project.endpoints.filter(
                 pk__in=approved_destination_policies, is_active=True, transport="http",
             ).order_by("pk"):
@@ -82,3 +91,4 @@ def publish_lease_replay_projection(cursor, project, generation, approved_destin
         "SELECT hookstride_data.publish_recovery_replay(%s, %s, %s::jsonb)",
         (project.pk, generation, json.dumps(rows)),
     )
+
