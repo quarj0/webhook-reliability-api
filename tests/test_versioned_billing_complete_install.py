@@ -55,6 +55,7 @@ SQL_ORDER = (
     "versioned_polling_publication.sql",
     "versioned_polling_group_scope.sql",
     "versioned_inbound_scope_publisher.sql",
+    "versioned_reference_owner.sql",
     "versioned_hold_expiry_notice.sql",
     "inbound_mtls_bound.sql",
     "inbound_mtls_publish.sql",

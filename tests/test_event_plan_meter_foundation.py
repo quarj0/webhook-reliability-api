@@ -1313,6 +1313,7 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
         print(f"Synthetic adjacent debit fixture: 6251 receipts in {time.monotonic()-started:.2f}s")
 
     def _run_restricted_inbound(self, mode, lot_id):
+        from apps.ingress.models import ReferenceBinding
         runner=os.environ.get("HOOKSTRIDE_VERSIONED_INBOUND_TEST_BINARY")
         self.assertTrue(runner and Path(runner).is_file())
         encryption_key=b"b"*32
@@ -1339,6 +1340,8 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
             source=IncomingSource.objects.create(
                 project=self.project,name="Scoped managed provider",provider=provider,
                 go_managed=provider!="shopify",signing_secret=signing_secret,
+                **({"routing":"reference","reference_path":"data.reference"}
+                   if mode=="reference" else {}),
             )
             foreign_source=IncomingSource.objects.create(
                 project=foreign_project,name="Other Custom",provider="custom",
@@ -1351,7 +1354,14 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 **({"auto_replay_epoch":None,"auto_replay_preference":False}
                    if mode in ("polling","hold-inbound") and index==1 else {}),
             ) for index in range(2)]
+            binding=None
+            if mode=="reference":
+                binding=ReferenceBinding.objects.create(
+                    source=source,endpoint=endpoints[0],reference="buyer-a",
+                )
             for index, endpoint in enumerate(endpoints):
+                if mode=="reference":
+                    continue
                 if mode=="advanced" or (mode=="hold-inbound" and index==0):
                     from apps.ingress.route_conditions import condition_signature
 
@@ -1374,9 +1384,12 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                 EventRoute.objects.create(
                     source=source,endpoint=endpoints[0],event_pattern="fixture.expiry",
                 )
+            references=set()
             sealed,revisions=seal_managed_source_projection(
-                self.project.pk,encryption_key,fleet=True,
+                self.project.pk,encryption_key,fleet=True,trusted_reference_ids=references,
             )
+            if mode=="reference":
+                self.assertEqual(references,{source.pk})
             foreign_sealed,foreign_revisions=seal_managed_source_projection(
                 foreign_project.pk,encryption_key,fleet=True,
             )
@@ -1476,6 +1489,12 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                        VALUES(%s,%s,%s,clock_timestamp()+interval '100 seconds',%s)""",
                     (row.pk,row.project_id,encrypted,revision),
                 )
+            if mode=="reference":
+                from apps.controlplane.go_inbound_sync import sync_trusted_reference_generation
+
+                self.assertTrue(sync_trusted_reference_generation(
+                    cursor,self.project.pk,{source.pk},{source.pk},
+                ))
             cursor.execute(
                 """INSERT INTO hookstride_data.event_plan_inbound_source_projection
                    (source_id,project_id,workspace_id,target_id,lot_id,activation_id,provider,
@@ -1703,6 +1722,33 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
                     invoke("expiry")
             else:
                 invoke(mode)
+            if mode=="reference":
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT id FROM hookstride_data.inbound_receipts "
+                        "WHERE source_id=%s AND external_id='reference-one'",(source.pk,),
+                    )
+                    original_receipt=str(cursor.fetchone()[0])
+                    cursor.execute(
+                        "UPDATE hookstride_data.inbound_reference_bindings SET destination_id=%s "
+                        "WHERE binding_id=%s",(endpoints[1].pk,binding.pk),
+                    )
+                invoke("reference-drift")
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "UPDATE hookstride_data.inbound_reference_bindings SET destination_id=%s "
+                        "WHERE binding_id=%s",(endpoints[0].pk,binding.pk),
+                    )
+                    cursor.execute(
+                        """INSERT INTO hookstride_data.inbound_reference_tombstones
+                           (binding_id,project_id,source_id) VALUES(%s,%s,%s)""",
+                        (binding.pk,self.project.pk,source.pk),
+                    )
+                    cursor.execute(
+                        "DELETE FROM hookstride_data.inbound_reference_bindings WHERE binding_id=%s",
+                        (binding.pk,),
+                    )
+                invoke("reference-retired")
             if mode=="hold-inbound":
                 with connection.cursor() as cursor:
                     cursor.execute(
@@ -4023,6 +4069,27 @@ class EventPlanMeterFoundationTests(EventPlanFixture, TransactionTestCase):
 
     def test_versioned_resend_provider_actual_signed_https(self):
         self._assert_managed_provider_billing("resend")
+
+    def test_versioned_trusted_reference_actual_scope_retirement_https(self):
+        period=self._activate_free()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT lot_id FROM hookstride_data.event_plan_meter_lots WHERE free_period_id=%s",
+                (period.pk,),
+            )
+            lot_id=cursor.fetchone()[0]
+        self._run_restricted_inbound("reference",lot_id)
+        self.assertEqual(self.consumed(lot_id),4)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*),sum(units) FROM hookstride_data.event_plan_meter_receipts "
+                "WHERE kind='inbound'",
+            )
+            self.assertEqual(cursor.fetchone(),(3,4))
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.events",
+            )
+            self.assertEqual(cursor.fetchone(),(1,))
 
     def test_versioned_gocardless_batch_atomic_signed_https(self):
         self._assert_managed_provider_billing("gocardless")

@@ -279,6 +279,38 @@ func TestVersionedInboundRestrictedHTTPS(t *testing.T) {
 		}
 		return
 	}
+	if mode == "reference" || mode == "reference-drift" || mode == "reference-retired" {
+		prefix := `{"id":"reference-one","type":"fixture.reference","data":{"reference":"buyer-a"},"n":`
+		body := prefix + strings.Repeat(" ",65537-len(prefix)-2)+"1}"
+		if mode=="reference-drift" {
+			send(source,`{"id":"drift-ref","type":"fixture.reference","data":{"reference":"buyer-a"}}`,true,503)
+			return
+		}
+		if mode=="reference-retired" {
+			old:=parse(send(source,body,true,200),1,true)
+			if old.ID!=os.Getenv("HOOKSTRIDE_VERSIONED_INBOUND_ORIGINAL_RECEIPT") {
+				t.Fatal("retirement changed authenticated historical receipt")
+			}
+			parse(send(source,`{"id":"retired-ref","type":"fixture.reference","data":{"reference":"buyer-a"}}`,true,200),0,false)
+			return
+		}
+		send(source,body,false,401)
+		send(foreign,body,true,404)
+		loaded,found,err:=managed.get(ctx,source)
+		if err!=nil || !found || !loaded.ReferenceRouting { t.Fatal("trusted reference snapshot absent") }
+		digest:=sha256.Sum256(loaded.snapshot)
+		_,err=db.Exec(ctx,`SELECT * FROM hookstride_data.event_plan_accept_inbound($1,$2,$3,$4,$5,$6,$7,$8::text[])`,
+			loaded.ID,loaded.Project,loaded.activation,digest[:],
+			`{"id":"wrong-route","type":"fixture.reference","data":{"reference":"buyer-a"}}`,
+			"wrong-route","fixture.reference",[]string{foreignDestination})
+		var mismatch *pgconn.PgError
+		if !errors.As(err,&mismatch) || mismatch.Code!="HSB02" { t.Fatal("caller-selected reference route was accepted") }
+		first:=parse(send(source,body,true,200),1,false)
+		if parse(send(source,body,true,200),1,true).ID!=first.ID { t.Fatal("reference duplicate changed") }
+		send(source,`{"id":"reference-one","type":"fixture.reference","data":{"reference":"buyer-b"}}`,true,409)
+		parse(send(source,`{"id":"unmatched-ref","type":"fixture.reference","data":{"reference":"buyer-b"},"reference":"buyer-a"}`,true,200),0,false)
+		return
+	}
 	if mode == "advanced" {
 		prefix := `{"id":"typed-one","type":"fixture.fanout","nullable":null,"n":`
 		body := prefix + strings.Repeat(" ", 65537-len(prefix)-2) + "1}"

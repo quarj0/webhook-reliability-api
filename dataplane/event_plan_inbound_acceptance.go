@@ -78,7 +78,7 @@ func (s eventPlanInboundStore) acceptMeasured(ctx context.Context,db versionedIn
 	// The commissioned shapes are fully body-bound managed JSON with
 	// basic and paid typed routing. Do not silently bill partial/form/multipart
 	// receipts or reference/transformed routes.
-	if (!batch && !versionedManagedProvider(source.Provider)) || (batch && !versionedBatchProvider(source.Provider)) || source.ReferenceRouting || len(source.Transforms) != 0 ||
+	if (!batch && !versionedManagedProvider(source.Provider)) || (batch && !versionedBatchProvider(source.Provider)) || (source.ReferenceRouting && (batch || !source.validReferenceMode(true))) || len(source.Transforms) != 0 ||
 		len(msg.Transformed) != 0 || !uuidPattern.MatchString(source.ID) ||
 		!uuidPattern.MatchString(source.Project) || !uuidPattern.MatchString(source.activation) ||
 		len(source.snapshot) == 0 || len(msg.Destinations) > maxFanout {
@@ -128,7 +128,8 @@ func (s eventPlanInboundStore) acceptMeasured(ctx context.Context,db versionedIn
 	}
 	if !uuidPattern.MatchString(result.ID) || result.Type != msg.Type ||
 		result.Routed < 0 || result.Routed > maxFanout ||
-		(!result.Duplicate && (result.Routed != len(destinations) ||
+		(!result.Duplicate && (((!source.ReferenceRouting && result.Routed != len(destinations)) ||
+			(source.ReferenceRouting && result.Routed > 1)) ||
 			(result.Status != "" && result.Status != heldCreditStatus))) ||
 		(result.Status != "" && (result.CreditHoldExpiresAt == nil || result.CreditHoldExpiresAt.IsZero())) {
 		return inboundResult{}, errors.New("invalid versioned inbound receipt")

@@ -45,7 +45,12 @@ BEGIN
  WHERE r.id=requested_source AND r.project_id=requested_project AND r.is_active
    AND hookstride_data.versioned_chargeable_inbound_provider(r.provider)
    AND (r.provider='shopify' OR r.go_managed)
-   AND r.routing='rules' AND r.reference_path='' AND c.control_revision=r.updated_at
+   AND ((r.routing='rules' AND r.reference_path='' AND NOT c.trusted_reference_mode)
+     OR (r.routing='reference' AND r.provider='custom' AND r.go_managed
+         AND (r.reference_path='' OR (length(r.reference_path)<=160
+              AND r.reference_path COLLATE "C" ~ '^[A-Za-z_][A-Za-z0-9_]*([.][A-Za-z_][A-Za-z0-9_]*)*$'))
+         AND c.trusted_reference_mode AND c.trusted_reference_published_epoch=own.activation_id))
+   AND c.control_revision=r.updated_at
    AND octet_length(c.config)>0 AND c.expires_at>clock_timestamp()
    AND s.is_active AND a.is_active AND s.environment='production'
    AND p.active AND p.environment='production'

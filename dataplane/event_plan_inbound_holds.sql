@@ -138,6 +138,13 @@ BEGIN
  source_scope:=hookstride_data.event_plan_inbound_scope(
    h.inbound_source_id,h.project_id,h.target_id,h.runtime_manifest_digest);
  IF source_scope.source_id IS NULL OR source_scope.workspace_id<>h.workspace_id THEN RETURN false; END IF;
+ IF hookstride_data.versioned_inbound_reference_mode(source_scope) THEN
+   RETURN NOT EXISTS(SELECT FROM hookstride_data.event_plan_hold_items i
+     LEFT JOIN hookstride_data.events e ON e.id=i.event_id AND e.project_id=h.project_id
+     WHERE i.hold_id=h.id AND (e.id IS NULL OR i.queue_kind<>'http'
+       OR hookstride_data.versioned_inbound_reference_destination(source_scope,e.payload)
+          IS DISTINCT FROM i.destination_id));
+ END IF;
  PERFORM 1 FROM public.ingress_eventroute r
  JOIN public.webhooks_endpoint e ON e.id=r.endpoint_id
  WHERE r.source_id=h.inbound_source_id AND r.is_active FOR SHARE OF r,e NOWAIT;
@@ -164,7 +171,7 @@ DECLARE scope_row hookstride_data.event_plan_inbound_source_projection%ROWTYPE;
  original jsonb; raw_bytes integer; n integer; physical_items integer; storage_bytes bigint;
  h_id uuid; event_id uuid; destination uuid; queue_kind text; now_at timestamptz; deadline timestamptz;
  capacity hookstride_data.credit_hold_runtime%ROWTYPE; totals record; exhausted boolean:=false;
- expected_destinations uuid[]; checked record;
+ expected_destinations uuid[]; checked record; reference_destination uuid;
 BEGIN
  scope_row:=hookstride_data.event_plan_inbound_scope(requested_source,tenant,target,manifest);
  IF scope_row.source_id IS NULL THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold scope unavailable'; END IF;
@@ -193,6 +200,11 @@ BEGIN
      AND r.versioned_hold_id IS NULL AND r.credit_hold_id IS NULL AND r.credit_hold_status IS NULL
    FOR SHARE NOWAIT)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound hold receipt unavailable'; END IF;
+ IF hookstride_data.versioned_inbound_reference_mode(scope_row) THEN
+   reference_destination:=hookstride_data.versioned_inbound_reference_destination(scope_row,original);
+   expected_destinations:=CASE WHEN reference_destination IS NULL THEN '{}'::uuid[]
+                           ELSE ARRAY[reference_destination] END;
+ ELSE
  PERFORM 1 FROM public.ingress_eventroute r JOIN public.webhooks_endpoint e ON e.id=r.endpoint_id
  WHERE r.source_id=requested_source AND r.is_active FOR SHARE OF r,e NOWAIT;
  IF EXISTS(SELECT FROM public.ingress_eventroute r JOIN public.webhooks_endpoint e ON e.id=r.endpoint_id
@@ -205,6 +217,7 @@ BEGIN
  WHERE r.source_id=requested_source AND r.is_active
    AND hookstride_data.versioned_inbound_route_matches(r,original,verified_type,
        hookstride_data.versioned_inbound_paid_route(scope_row));
+ END IF;
  IF expected_destinations IS DISTINCT FROM ARRAY(SELECT id FROM unnest(requested_destinations) item(id) ORDER BY id)
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='inbound held route set differs'; END IF;
  FOREACH destination IN ARRAY requested_destinations LOOP

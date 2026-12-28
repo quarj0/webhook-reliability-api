@@ -182,7 +182,8 @@ func (s *managedInboundSources) getForProject(ctx context.Context, id, expectedP
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
 		source.ID != id || source.Project != project || len(source.Secret) < 16 ||
-		!source.validReferenceMode(s.commissioned && s.trustedReferenceReady) ||
+		!source.validReferenceMode(s.commissioned && (s.trustedReferenceReady ||
+			(s.versionedSnapshot != nil && mode != billingModeLegacy))) ||
 		!s.acceptsProvider(source, project) {
 		return inboundSource{}, false, invalid
 	}
