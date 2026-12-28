@@ -35,6 +35,32 @@
   outline: 2px solid var(--dashboard-focus);
   outline-offset: 2px;
 }
+
+/* The toolbar stylesheet used to live in an unimported file, so the header
+   stacked and the fixed 3.5rem height cut through the controls. */
+.hs-dashboard-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  min-height: 3.5rem;
+}
+.hs-toolbar-context,
+.hs-toolbar-actions {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.hs-toolbar-context { gap: .625rem; flex: 1 1 auto; }
+.hs-toolbar-actions { gap: .5rem; flex: 0 0 auto; justify-content: flex-end; }
+.hs-toolbar-heading { min-width: 0; }
+.hs-toolbar-control {
+  flex: 0 0 auto;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  white-space: nowrap;
+}
+
 /* Keep white action labels readable even when the button is hovered. */
 @media (hover: hover) {
   .hs-dashboard [class~="text-white"][class~="hover:bg-indigo-500"]:hover { background-color: #4338ca; }

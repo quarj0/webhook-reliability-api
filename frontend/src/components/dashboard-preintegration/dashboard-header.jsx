@@ -4,12 +4,12 @@ import { LogoutButton } from '../logout-button';
 
 export function DashboardHeader({ title, activeEnvironment, activeProject, projectLoading = false, setMobileNavOpen, setActiveNav, authenticated = false }) {
   return (
-    <header className="hs-dashboard-toolbar h-14 px-3 sm:px-6 border-b border-zinc-800/90 bg-[#09090b]/95 backdrop-blur sticky top-0 z-20 shrink-0">
+    <header className="hs-dashboard-toolbar min-h-14 px-3 sm:px-6 border-b border-zinc-800/90 bg-[#09090b]/95 backdrop-blur sticky top-0 z-20 shrink-0 flex items-center justify-between gap-3">
       <div className="hs-toolbar-context flex items-center gap-2.5 min-w-0">
         <button
           type="button"
           onClick={() => setMobileNavOpen(true)}
-          className="hs-toolbar-control hs-toolbar-menu lg:hidden p-2 rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-zinc-200 cursor-pointer shrink-0"
+          className="hs-toolbar-control hs-toolbar-menu lg:hidden inline-flex items-center justify-center h-11 w-11 rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-zinc-200 cursor-pointer shrink-0"
           aria-label="Open navigation menu"
         >
           <Menu className="w-4 h-4" />
@@ -35,7 +35,7 @@ export function DashboardHeader({ title, activeEnvironment, activeProject, proje
         <button
           type="button"
           onClick={() => setMobileNavOpen(true)}
-          className={`hs-toolbar-control hs-toolbar-mode lg:hidden inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-mono border cursor-pointer ${
+          className={`hs-toolbar-control hs-toolbar-mode lg:hidden inline-flex items-center gap-1.5 h-11 px-2.5 rounded-md text-[11px] font-mono border cursor-pointer ${
             activeEnvironment === 'Production'
               ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
               : 'bg-amber-500/12 text-amber-300 border-amber-500/25'
@@ -51,10 +51,10 @@ export function DashboardHeader({ title, activeEnvironment, activeProject, proje
 
         <button
           aria-label="Search event logs" onClick={() => setActiveNav('logs')}
-          className="hs-toolbar-control hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 transition-colors cursor-pointer"
+          className="hs-toolbar-control hidden md:flex items-center gap-2 h-11 px-3 rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-xs text-zinc-400 transition-colors cursor-pointer"
         >
           <Search className="w-3.5 h-3.5 text-zinc-500" />
-          <span className="hs-toolbar-wide-label">Search event logs...</span>
+          <span>Search event logs...</span>
           <kbd className="text-[10px] font-mono px-1.5 py-0.2 bg-zinc-900 border border-zinc-700 rounded text-zinc-500">
             /
           </kbd>
@@ -63,16 +63,16 @@ export function DashboardHeader({ title, activeEnvironment, activeProject, proje
         <button
           onClick={() => setActiveNav('test-studio')}
           aria-label="Send Test Event"
-          className="hs-toolbar-control inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white shadow-sm shadow-indigo-500/20 transition-colors cursor-pointer"
+          className="hs-toolbar-control inline-flex items-center gap-1.5 h-11 px-2.5 sm:px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white shadow-sm shadow-indigo-500/20 transition-colors cursor-pointer"
         >
           <Send className="w-3.5 h-3.5" />
-          <span className="hs-toolbar-send-label">Send Test Event</span>
+          <span className="hidden sm:inline">Send Test Event</span>
         </button>
 
         <LogoutButton
           iconOnly
           authenticated={authenticated}
-          className="hs-toolbar-control inline-flex items-center justify-center rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-zinc-300 cursor-pointer disabled:opacity-60"
+          className="hs-toolbar-control h-11 w-11 shrink-0 inline-flex items-center justify-center rounded-lg bg-[#111113] hover:bg-zinc-900 border border-zinc-800 text-zinc-300 cursor-pointer disabled:opacity-60"
         />
       </div>
     </header>
