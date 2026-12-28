@@ -861,25 +861,33 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
         poll_runtime="versioned_polling_runtime_fixture"
         poll_publisher="versioned_polling_publisher_fixture"
         poll_control="versioned_polling_control_fixture"
+        mtls_publisher="versioned_mtls_publisher_fixture"
+        mtls_inbound="versioned_mtls_client_publisher_fixture"
         roles=(worker,legacy,publisher,router_login,outbound_login,base_login,scope_login,
-               inbound_login,poll_runtime,poll_publisher,poll_control)
+               inbound_login,poll_runtime,poll_publisher,poll_control,mtls_publisher,mtls_inbound)
         with connection.cursor() as cursor:
             for filename in (
                 "paid_pending_publisher_draft.sql","delivery_claim_authority_draft.sql",
-                "delivery_retention_authority.sql","versioned_outbound_acceptance_witness.sql",
+                "delivery_retention_authority.sql","custom_period_foundation.sql","custom_scope_roster.sql",
+                "versioned_outbound_acceptance_witness.sql",
                 "polling_control_authority.sql","polling_runtime_authority.sql",
                 "polling_role_readiness.sql","polling_lease_schema.sql","polling_leases.sql",
                 "polling_projection.sql","event_plan_polling.sql","event_plan_holds.sql",
-                "event_plan_outbound_acceptance.sql","event_plan_funded_retention.sql",
-                "event_plan_inbound_acceptance.sql","event_plan_inbound_holds.sql",
+                "custom_period_meter.sql","event_plan_outbound_acceptance.sql","event_plan_funded_retention.sql",
+                "event_plan_inbound_acceptance.sql","custom_inbound_meter.sql","event_plan_inbound_holds.sql",
+                "custom_held_meter.sql","custom_financial_reconciliation.sql",
+                "custom_scope_publisher.sql",
                 "versioned_billing_router.sql","versioned_billing_role_heartbeat.sql",
                 "versioned_billing_connection_identity.sql","versioned_delivery_project_commission.sql",
                 "versioned_polling_publication.sql","versioned_polling_group_scope.sql",
                 "versioned_inbound_scope_publisher.sql",
+                "inbound_mtls_bound.sql","inbound_mtls_publish.sql","delivery_mtls_authority.sql",
+                "versioned_mtls_delivery_publication.sql","versioned_mtls_funded_continuity.sql",
+                "versioned_mtls_client_ingress.sql","versioned_mtls_client_readiness.sql",
                 "versioned_billing_operational_readiness.sql","versioned_billing_operational_status.sql",
                 "versioned_paid_activation_configuration.sql",
                 "versioned_paid_configuration_witness.sql","versioned_paid_inbound_projection.sql",
-                "versioned_paid_polling_projection.sql",
+                "versioned_paid_polling_projection.sql","versioned_paid_mtls_projection.sql",
             ):
                 cursor.execute((ROOT/"dataplane"/filename).read_text())
             cursor.execute(
@@ -910,7 +918,7 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                    WHERE d.datname=current_database()""",(base_login,self.target,"b"*64),
             )
             for login in (base_login,router_login,outbound_login,scope_login,inbound_login,
-                          poll_runtime,poll_publisher,poll_control):
+                          poll_runtime,poll_publisher,poll_control,mtls_publisher,mtls_inbound):
                 cursor.execute(
                     "GRANT EXECUTE ON FUNCTION hookstride_data."
                     f"versioned_billing_connection_identity() TO {login}",
@@ -945,6 +953,9 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
             )
             for login,signatures in (
                 (scope_login,("publish_versioned_inbound_source(uuid,text,uuid,uuid)",)),
+                (mtls_publisher,("publish_versioned_mtls_delivery(uuid,text,uuid,bigint)",)),
+                (mtls_inbound,("publish_versioned_mtls_inbound(uuid,text,uuid,bigint)",
+                               "versioned_mtls_inbound_role_state(text)")),
                 (inbound_login,(
                     "event_plan_inbound_snapshot(uuid,uuid)",
                     "event_plan_accept_inbound(uuid,uuid,uuid,bytea,text,text,text,text[])",
@@ -974,7 +985,8 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                     )
             for kind,login in (("inbound_scope",scope_login),("inbound",inbound_login),
                                ("polling_runtime",poll_runtime),("polling_publisher",poll_publisher),
-                               ("polling_control",poll_control)):
+                               ("polling_control",poll_control),("mtls_publisher",mtls_publisher),
+                               ("mtls_inbound_publisher",mtls_inbound)):
                 cursor.execute(
                     """INSERT INTO hookstride_data.versioned_billing_role_commission
                        VALUES(%s,%s::regrole::oid,%s,%s,clock_timestamp()+interval '1 hour')""",
@@ -1315,6 +1327,106 @@ class VersionedProjectCommissionTests(EventPlanMeterFoundationTests):
                                "event_plan_meter_receipts "
                                "WHERE workspace_id=%s",(workspace,))
                 self.assertEqual(cursor.fetchone(),(4,5))
+
+            # A second paid purchase must atomically preserve an already
+            # authorized Team client's and receiver's distinct mTLS audiences.
+            from apps.destinations.models import EndpointMTLSCredential, InboundMTLSCredential
+            from apps.destinations.mtls_credentials import (
+                encrypt_client_identity,
+                receiver_url_digest,
+                validate_client_identity,
+            )
+            from apps.destinations.mtls_entitlement import binding_fields, mtls_contract
+            from tests.test_destination_mtls_preparation import identity
+
+            with override_settings(
+                WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.b64encode(b"b"*32).decode(),
+                WEBHOOK_INGRESS_ENABLED=True,
+            ):
+                authority=mtls_contract(project)
+                self.assertIsNotNone(authority)
+                binding=binding_fields(authority)
+                self.assertEqual(binding["versioned_purchase_id"],purchase.pk)
+                protected=Endpoint.objects.create(
+                    project=project,name="Required paid TLS",url="https://receiver.example/receive",
+                    auto_replay_preference=False,
+                )
+                material=identity()
+                metadata=validate_client_identity(**material,now=timezone.now())
+                generation=uuid4()
+                EndpointMTLSCredential.objects.create(
+                    endpoint=protected,**binding,generation=generation,
+                    required_at=timezone.now(),certificate_fingerprint=metadata.fingerprint,
+                    receiver_url_digest=receiver_url_digest(protected.url),
+                    valid_from=metadata.valid_from,valid_until=metadata.valid_until,
+                    credential_ciphertext=encrypt_client_identity(
+                        protected,generation,**material,**binding,
+                    ),
+                )
+                credential=InboundMTLSCredential.objects.create(
+                    project=project,account_id=workspace,
+                    environment="production",name="Synthetic client audience",
+                    external_digest="a"*64,internal_digest="c"*64,masked_key="whmtls_fixture",
+                    certificate_fingerprint=metadata.fingerprint,
+                    certificate_expires_at=metadata.valid_until,
+                    expires_at=min(metadata.valid_until,authority.valid_until),**binding,
+                )
+                topup=self.make_purchase("flex",25000)
+                topup_args={"workspace_id":workspace,"purchase_id":topup.pk,
+                            "target_id":self.target}
+                with connect(owner_dsn,autocommit=True) as target:
+                    # Existing source credential cannot be made payable by
+                    # pretending a yet-unobserved service role is online.
+                    with patch(gate,return_value=True),self.assertRaises(DatabaseError):
+                        activate_paid_event_plan(**topup_args,prepare_delivery=prepare)
+                    topup.refresh_from_db()
+                    self.assertIsNone(topup.activated_at)
+                    with connect(tls(mtls_publisher),autocommit=True) as role:
+                        role.execute(
+                            "SELECT * FROM hookstride_data.versioned_billing_connection_identity()",
+                        )
+                    with patch(gate,return_value=True),self.assertRaises(DatabaseError):
+                        activate_paid_event_plan(**topup_args,prepare_delivery=prepare)
+                    topup.refresh_from_db()
+                    self.assertIsNone(topup.activated_at)
+                    with connect(tls(mtls_inbound),autocommit=True) as role:
+                        role.execute(
+                            "SELECT * FROM hookstride_data.versioned_billing_connection_identity()",
+                        )
+                    with patch(gate,return_value=True):
+                        topup=activate_paid_event_plan(**topup_args,prepare_delivery=prepare)
+                self.assertIsNotNone(topup.activated_at)
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT hookstride_data.versioned_mtls_delivery_current(%s,%s)",
+                        (project.pk,protected.pk),
+                    )
+                    self.assertEqual(cursor.fetchone(),(True,))
+                    cursor.execute(
+                        "SELECT authority_id,authority_binding "
+                        "FROM hookstride_data.versioned_mtls_current_binding(%s,%s,%s,%s)",
+                        (bytes.fromhex(credential.external_digest),
+                         bytes.fromhex(credential.certificate_fingerprint),self.target,"b"*64),
+                    )
+                    self.assertEqual(cursor.fetchone(),(purchase.pk,purchase.activation_digest))
+                    cursor.execute(
+                        "SELECT authority_id,leaf_fingerprint "
+                        "FROM hookstride_data.versioned_mtls_delivery_receipt WHERE "
+                        "project_id=%s AND destination_id=%s",
+                        (project.pk,protected.pk),
+                    )
+                    self.assertEqual(cursor.fetchone(),(purchase.pk,metadata.fingerprint))
+                    cursor.execute(
+                        "SELECT count(*) FROM hookstride_data."
+                        "versioned_paid_owner_projection_witness",
+                    )
+                    self.assertEqual(cursor.fetchone(),(0,))
+                    cursor.execute(
+                        "SELECT count(*),sum(units) FROM "
+                        "hookstride_data.event_plan_meter_receipts WHERE workspace_id=%s",
+                        (workspace,),
+                    )
+                    self.assertEqual(cursor.fetchone(),(4,5))
         finally:
             with connection.cursor() as cursor:
                 for login in roles:

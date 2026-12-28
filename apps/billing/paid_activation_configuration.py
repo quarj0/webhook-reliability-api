@@ -63,6 +63,14 @@ def finish_paid_activation_configuration(
                 "SELECT hookstride_data.publish_atomic_paid_polling(%s,%s,%s)",
                 (workspace_id, target_id, manifest),
             )
+        cursor.execute(
+            "SELECT to_regprocedure('hookstride_data.publish_atomic_paid_mtls(uuid,uuid,text)')"
+        )
+        if cursor.fetchone()[0] is not None:
+            cursor.execute(
+                "SELECT hookstride_data.publish_atomic_paid_mtls(%s,%s,%s)",
+                (workspace_id, target_id, manifest),
+            )
     cursor.execute(
         "SELECT hookstride_data.versioned_paid_activation_configuration_ready(%s,%s,%s)",
         (workspace_id, target_id, manifest),
