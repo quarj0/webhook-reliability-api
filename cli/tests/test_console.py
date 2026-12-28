@@ -244,7 +244,7 @@ def test_auth_login_prompts_hidden_and_is_scoped(shell, monkeypatch):
         return {"user": {"email": "user@example.test"}}
 
     monkeypatch.setattr(cli, "_request", request)
-    assert shell.execute_line("auth login")
+    assert shell.execute_line("auth login --with-token")
     assert calls == [(cli.ORIGINS["dev"], "/control/v2/me/", DEV_TOKEN)]
     assert shell._current_token() == DEV_TOKEN
     assert DEV_TOKEN not in shell.test_output.getvalue()
@@ -259,7 +259,7 @@ def test_failed_authentication_never_caches_token(shell, monkeypatch):
     def reject(*_args, **_kwargs):
         raise cli.CLIError("Authentication rejected")
     monkeypatch.setattr(cli, "_request", reject)
-    assert shell.execute_line("auth login")
+    assert shell.execute_line("auth login --with-token")
     assert shell._current_token() is None
     assert DEV_TOKEN not in shell.test_output.getvalue()
     assert "Token verification failed" in shell.test_output.getvalue()
@@ -268,7 +268,7 @@ def test_failed_authentication_never_caches_token(shell, monkeypatch):
 def test_login_never_echoes_token_on_invalid_input(shell, monkeypatch):
     value = "whrctl_too short"
     monkeypatch.setattr(shell_module.getpass, "getpass", lambda _prompt: value)
-    assert shell.execute_line("auth login")
+    assert shell.execute_line("auth login --with-token")
     assert value not in shell.test_output.getvalue()
     assert shell._current_token() is None
 
@@ -352,7 +352,7 @@ def test_console_is_rejected_when_not_interactive(shell, monkeypatch):
 def test_raw_token_never_saved_with_project_config(shell, monkeypatch, tmp_path):
     monkeypatch.setattr(shell_module.getpass, "getpass", lambda _prompt: DEV_TOKEN)
     monkeypatch.setattr(cli, "_request", lambda *_args, **_kwargs: {"name": "Project"})
-    assert shell.execute_line("auth login")
+    assert shell.execute_line("auth login --with-token")
     assert shell.execute_line("use " + PROJECT)
     config = (tmp_path / "config.json").read_text()
     assert DEV_TOKEN not in config
@@ -376,7 +376,7 @@ def test_cancelled_secret_prompt_is_safe(shell, monkeypatch):
     def cancel(_message):
         raise KeyboardInterrupt
     monkeypatch.setattr(shell_module.getpass, "getpass", cancel)
-    assert shell.execute_line("auth login")
+    assert shell.execute_line("auth login --with-token")
     assert "Authentication cancelled" in shell.test_output.getvalue()
     assert "Traceback" not in shell.test_output.getvalue()
     assert shell._current_token() is None
@@ -441,7 +441,7 @@ def test_auth_login_refuses_getpass_visible_fallback(shell, monkeypatch):
         return DEV_TOKEN
 
     monkeypatch.setattr(shell_module.getpass, "getpass", insecure_prompt)
-    assert shell.execute_line("auth login")
+    assert shell.execute_line("auth login --with-token")
     output = shell.test_output.getvalue()
     assert "Cannot hide token input" in output
     assert DEV_TOKEN not in output

@@ -226,7 +226,7 @@ def test_missing_token_fails_without_emitting_credentials(monkeypatch, tmp_path)
     result = runner.invoke(cli.app, ["auth", "status"])
     assert result.exit_code != 0
     assert isinstance(result.exception, cli.CLIError)
-    assert "Control token missing" in str(result.exception)
+    assert "hookstride auth login" in str(result.exception)
 
 
 def test_invalid_port_rejected_before_auth_header_is_built(monkeypatch, tmp_path):
