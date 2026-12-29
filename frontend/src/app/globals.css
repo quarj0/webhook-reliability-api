@@ -3621,3 +3621,16 @@ button.hs-copy-icon:focus-visible{outline:2px solid var(--console-focus,#168777)
 button.hs-copy-icon[data-copied="true"]{color:var(--console-accent,#168777)}
 .hs-copy-row{display:flex;align-items:center;gap:8px;min-width:0}
 .hs-copy-row code,.hs-copy-value{min-width:0;overflow-wrap:anywhere;word-break:break-word;user-select:all}
+
+/* Standalone published CLI guide only; current homepage, pricing, auth and
+dashboard styles remain untouched until the coordinated DEV promotion. */
+.public-site .docs-client-guide .guide-code { background:#111113;color:#e4e4e7;border:1px solid #3f3f46;margin:0;white-space:pre; }
+.public-site .docs-client-guide .docs-copy-inside { background:#09090b;color:#e4e4e7;border-color:#3f3f46; }
+.public-site .docs-client-guide .docs-copy-inside:focus-visible { outline:2px solid #ff9b79;outline-offset:2px; }
+.public-site .docs-client-guide .guide-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:1rem;}
+.public-site .docs-client-guide .info-card {background:#111113;border:1px solid #3f3f46;border-radius:.75rem;padding:1rem;}
+.public-site .docs-client-guide table {display:block;width:100%;overflow-x:auto;}
+html:not([data-theme="dark"]) .public-site .docs-client-guide :is(.guide-code,.docs-copy-inside,.info-card) {background:#fff;color:#172532;border-color:#d6d0ca;}
+html:not([data-theme="dark"]) .public-site .docs-client-guide :is(.text-zinc-100,.text-zinc-50) {color:#172532;}
+html:not([data-theme="dark"]) .public-site .docs-client-guide :is(.text-zinc-400,.text-zinc-300) {color:#52616a;}
+html:not([data-theme="dark"]) .public-site .docs-client-guide .text-orange-400 {color:#9b452f;}

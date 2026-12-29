@@ -317,7 +317,7 @@ export default async function DocsPage() {
               kicker="DEVELOPER TOOLS"
               title="CLI & interactive console"
             >
-              Inspect projects and deliveries from your terminal.
+              Inspect projects and deliveries from your terminal. <a href="/docs/cli" className="guide-link">Read the complete published CLI guide.</a>
             </SectionHead>
             <div className="info-card">
               <h3 className="guide-subheading">

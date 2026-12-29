@@ -3,7 +3,7 @@ import { DEV_PRICING_HOST, parsePublicBillingCatalog } from "@/lib/public-billin
 
 const headers = { "Cache-Control": "no-store", "Content-Type": "application/json" };
 
-export async function GET(request?: Request) {
+export async function GET(request: Request) {
   try {
     const upstream = await fetchPublicBillingCatalog();
     // Only the catalog itself is acceptable. A manual redirect is neither
