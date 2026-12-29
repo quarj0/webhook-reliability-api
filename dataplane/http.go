@@ -21,6 +21,7 @@ type ingressStore interface {
 }
 
 type api struct {
+	intakeDiagnostics              *intakeRejectionCounters
 	previews                       *previewHub
 	sources                        map[string]inboundSource
 	managedSources                 *managedInboundSources
@@ -56,7 +57,7 @@ func (a api) routes() http.Handler {
 	}
 	health := runtimeHealth()
 	if len(a.sources) > 0 || a.managedSources != nil {
-		receive := bounded(make(chan struct{}, 8), a.receiveInbound)
+		receive := a.intakeDiagnostics.observe(bounded(make(chan struct{}, 8), a.receiveInbound))
 		mux.HandleFunc("POST /ingest/v1/{source}/{$}", receive)
 		if a.publicManagedIngress && a.managedSources != nil && len(a.sources) == 0 {
 			publicReceive := func(w http.ResponseWriter, r *http.Request) {
@@ -159,6 +160,9 @@ func (a api) routes() http.Handler {
 		if method == http.MethodPost && a.admission != nil {
 			handler = a.admission.wrap(scope, handler)
 		}
+		if method == http.MethodPost && (scope == admissionWriteScope || scope == admissionReplayScope || scope == admissionBulkReplayScope) {
+			handler = a.intakeDiagnostics.observe(handler)
+		}
 		mux.HandleFunc(method+" "+path, handler)
 		publicHandler := func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
@@ -185,7 +189,9 @@ func (a api) routes() http.Handler {
 	projectRoute("POST", "/api/v1/events/{$}", admissionWriteScope, intakeTiming(bounded(singles, a.acceptSingle)))
 	projectRoute("POST", "/api/v1/events/fanout/{$}", admissionWriteScope, intakeTiming(bounded(fanouts, a.acceptFanout)))
 	projectRoute("POST", "/api/v1/events/{id}/replay/{$}", admissionReplayScope, intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
-	projectRoute("GET", "/api/v1/events/dead-letter/{$}", "events:read", bounded(make(chan struct{}, 2), a.deadLetters))
+	deadLetterHistory := bounded(make(chan struct{}, 2), a.deadLetters)
+	projectRoute("GET", "/api/v1/events/dead-letter/{$}", "events:read", deadLetterHistory)
+	registerPrivateHistoryV2(mux, "events/dead-letter/{$}", deadLetterHistory)
 	projectRoute("POST", "/api/v1/events/bulk-replay/{$}", admissionBulkReplayScope, bounded(make(chan struct{}, 2), a.bulkReplay))
 	listHistory := bounded(make(chan struct{}, 2), a.listEvents)
 	projectRoute("GET", "/api/v1/events/{$}", "events:read", listHistory)
@@ -254,6 +260,7 @@ func boundedFor(slots chan struct{}, budget time.Duration, next http.HandlerFunc
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 		default:
+			markIntakeRejection(w, intakeHandlerSlots)
 			w.Header().Set("Retry-After", "1")
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "SERVICE_BUSY", "detail": "service is busy"})
 			return
@@ -304,12 +311,15 @@ func writeStoreError(w http.ResponseWriter, err error) {
 			"detail": errNotReplayable.Error(), "code": "EVENT_NOT_REPLAYABLE",
 		})
 	case errors.Is(err, errCreditHoldBusy):
+		markIntakeRejection(w, intakeHoldBusy)
 		w.Header().Set("Retry-After", "1")
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"code": "CREDIT_HOLD_BUSY", "detail": "No event was accepted; the credit hold buffer is temporarily busy. Retry the same event."})
 	case errors.Is(err, errCreditHoldFull):
+		markIntakeRejection(w, intakeHoldFull)
 		w.Header().Set("Retry-After", "60")
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"code": "CREDIT_HOLD_BUFFER_FULL", "detail": "No event was accepted; credit hold capacity is full. Retry after replenishing credits or capacity becomes available."})
 	case errors.Is(err, errQuota):
+		markIntakeRejection(w, intakeQuota)
 		w.Header().Set("Retry-After", "60")
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{
 			"detail": errQuota.Error(), "code": "EVENT_QUOTA_EXCEEDED",
@@ -319,6 +329,7 @@ func writeStoreError(w http.ResponseWriter, err error) {
 	case errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22"):
 		writeError(w, http.StatusBadRequest, "payload cannot be stored as JSON")
 	default:
+		markIntakeRejection(w, intakeStoreUnconfirmed)
 		w.Header().Set("Retry-After", "1")
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "REQUEST_UNCONFIRMED", "detail": "request could not be confirmed"})
 	}

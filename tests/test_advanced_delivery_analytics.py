@@ -1,4 +1,5 @@
 import base64
+from copy import deepcopy
 from datetime import timedelta
 from unittest import skipUnless
 from unittest.mock import patch
@@ -13,6 +14,14 @@ from apps.billing.models import WorkspaceEnterpriseContract
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.ingress.models import IncomingDelivery, IncomingMessage, IncomingSource
 from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
+
+
+def expected_histogram(counts):
+    bounds = (0, 10, 25, 50, 100, 250, 500, 1000, 5000, 30000, None)
+    return [
+        {"lower_ms": lower, "upper_ms": upper, "count": count}
+        for lower, upper, count in zip(bounds[:-1], bounds[1:], counts, strict=True)
+    ]
 
 
 @override_settings(
@@ -164,6 +173,7 @@ class AdvancedAnalyticsTests(TestCase):
                 "p50": 100,
                 "p95": 900,
                 "p99": 900,
+                "histogram": expected_histogram([0, 1, 0, 0, 1, 0, 1, 0, 0, 0]),
             },
         )
         self.assertEqual(
@@ -172,7 +182,10 @@ class AdvancedAnalyticsTests(TestCase):
         self.assertEqual(data["previous"]["events"]["pending"], 1)
         self.assertEqual(
             data["previous"]["latency"]["receiver_ms"],
-            {"samples": 0, "p50": None, "p95": None, "p99": None},
+            {
+                "samples": 0, "p50": None, "p95": None, "p99": None,
+                "histogram": expected_histogram([0] * 10),
+            },
         )
         self.assertEqual(data["coverage"]["source_unattributed_events"], 2)
         self.assertEqual(len(data["sources"]), 1)
@@ -182,6 +195,82 @@ class AdvancedAnalyticsTests(TestCase):
         self.assertNotIn("must-not-leak", str(data))
         self.assertNotIn("private-body", str(data))
         self.assertNotIn(str(other.pk), str(data))
+
+    @skipUnless(connection.vendor == "postgresql", "real PostgreSQL histogram query")
+    def test_exact_histogram_boundaries_and_legacy_receipt_compatibility(self):
+        from apps.events.advanced_analytics import validate_snapshot
+        from apps.events.go_history import GoHistoryUnavailable
+
+        self.team()
+        values = (0, 9, 10, 24, 25, 49, 50, 99, 100, 249, 250, 499,
+                  500, 999, 1000, 4999, 5000, 29999, 30000, 60000)
+        for index, duration in enumerate(values):
+            event, created = self.event(2, "delivered", duration)
+            self.attempt(event, created, 1, 200, duration, duration if index % 2 == 0 else None)
+        event, created = self.event(30, "delivered", 30000)
+        self.attempt(event, created, 1, 200, 30000, None)
+        result = self.client.get(self.path() + "?window=24h")
+        self.assertEqual(result.status_code, 200, result.data)
+        data = result.data
+        for metrics in (data["current"], data["destinations"][0]):
+            latency = metrics["latency"]
+            for stage in ("end_to_end_ms", "dispatch_ms"):
+                self.assertEqual(latency[stage]["samples"], 20)
+                self.assertEqual(latency[stage]["histogram"], expected_histogram([2] * 10))
+            self.assertEqual(latency["receiver_ms"]["samples"], 10)
+            self.assertEqual(latency["receiver_ms"]["histogram"], expected_histogram([1] * 10))
+        previous = data["previous"]["latency"]
+        self.assertEqual(previous["dispatch_ms"]["histogram"], expected_histogram([0] * 9 + [1]))
+        self.assertEqual(previous["receiver_ms"]["histogram"], expected_histogram([0] * 10))
+
+        # Django accepts earlier exact Go receipts without bins during a phased
+        # rollout, but refuses malformed or inconsistent asserted histograms.
+        old = deepcopy(data)
+        for metrics in (old["current"], old["previous"], *old["destinations"], *old["sources"]):
+            for distribution in metrics["latency"].values():
+                distribution.pop("histogram")
+        self.assertEqual(validate_snapshot(old, self.project, "24h"), old)
+        def move_all_to_first(histogram):
+            histogram[0]["count"] = 20
+            for row in histogram[1:]:
+                row["count"] = 0
+
+        for mutate in (
+            lambda h: h[0].update(count=True),
+            lambda h: h[0].update(upper_ms=11),
+            lambda h: h[0].update(count=3),
+            move_all_to_first,
+        ):
+            bad = deepcopy(data)
+            mutate(bad["current"]["latency"]["dispatch_ms"]["histogram"])
+            with self.assertRaises(GoHistoryUnavailable):
+                validate_snapshot(bad, self.project, "24h")
+
+    @skipUnless(connection.vendor == "postgresql", "real PostgreSQL ranked histogram groups")
+    def test_histogram_resource_limit_preserves_exact_totals_and_rank(self):
+        self.team()
+        endpoints = [
+            Endpoint.objects.create(
+                project=self.project, name=f"Receiver {index}",
+                url=f"https://example.test/receiver-{index}",
+            )
+            for index in range(101)
+        ]
+        for endpoint in endpoints:
+            self.event(2, "pending", endpoint=endpoint)
+        self.event(2, "pending", endpoint=endpoints[-1])
+        response = self.client.get(self.path() + "?window=24h")
+        self.assertEqual(response.status_code, 200, response.data)
+        data = response.data
+        self.assertEqual(data["coverage"]["destination_groups"], 101)
+        self.assertEqual(data["current"]["events"]["accepted"], 102)
+        expected = [str(endpoints[-1].pk)] + sorted(str(row.pk) for row in endpoints[:-1])[:99]
+        self.assertEqual([row["id"] for row in data["destinations"]], expected)
+        self.assertEqual(data["destinations"][0]["events"]["accepted"], 2)
+        for row in data["destinations"]:
+            self.assertEqual(
+                row["latency"]["end_to_end_ms"]["histogram"], expected_histogram([0] * 10),
+            )
 
     def test_go_drift_refuses_wrong_scope(self):
         self.team()

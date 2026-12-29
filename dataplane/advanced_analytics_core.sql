@@ -3,7 +3,8 @@
 , capacity AS MATERIALIZED (
     SELECT (SELECT count(*) FROM candidate_events)>550000
         OR (SELECT count(*) FROM candidate_attempts)>2000000 AS exceeded,
-        EXISTS(SELECT 1 FROM candidate_events WHERE status NOT IN ('pending','delivering','delivered','failed')) AS invalid_state
+        (EXISTS(SELECT 1 FROM candidate_events WHERE status NOT IN ('pending','delivering','delivered','failed'))
+         OR EXISTS(SELECT 1 FROM candidate_attempts WHERE dispatch_ms<0 OR receiver_ms<0)) AS invalid_state
 ), cohort AS MATERIALIZED (
     SELECT e.*, CASE WHEN e.created_at>=b.current_start THEN 'current' ELSE 'previous' END AS period
     FROM candidate_events e CROSS JOIN bounds b CROSS JOIN capacity c
@@ -14,6 +15,12 @@
     SELECT event_id,max(finished_at) FILTER (WHERE successful) AS delivered_at,
         bool_or(successful AND attempt_number>1) AS recovered
     FROM attempts GROUP BY event_id
+), event_dimensions AS MATERIALIZED (
+    SELECT d.period,d.destination_id,d.source_id,d.status,s.recovered,
+        elapsed.e2e_ms,width_bucket(elapsed.e2e_ms,ARRAY[0,10,25,50,100,250,500,1000,5000,30000]::numeric[]) AS e2e_bucket
+    FROM cohort d LEFT JOIN successes s ON s.event_id=d.id
+    CROSS JOIN LATERAL (SELECT CASE WHEN d.status='delivered' AND coalesce(d.delivered_at,s.delivered_at)>=d.created_at
+        THEN extract(epoch FROM (coalesce(d.delivered_at,s.delivered_at)-d.created_at))*1000 END AS e2e_ms) elapsed
 ), event_groups AS (
     SELECT d.period,
         CASE WHEN grouping(d.destination_id)=0 THEN 'destination'
@@ -24,18 +31,32 @@
         count(*) FILTER (WHERE d.status='delivered') AS delivered,
         count(*) FILTER (WHERE d.status='failed') AS failed,
         count(*) FILTER (WHERE d.status IN ('pending','delivering')) AS pending,
-        count(*) FILTER (WHERE d.status='delivered' AND s.recovered) AS recovered,
+        count(*) FILTER (WHERE d.status='delivered' AND d.recovered) AS recovered,
         count(*) FILTER (WHERE d.source_id IS NULL) AS unattributed,
-        count(*) FILTER (WHERE d.status='delivered' AND coalesce(d.delivered_at,s.delivered_at)>=d.created_at) AS e2e_samples,
-        percentile_disc(ARRAY[0.50,0.95,0.99]) WITHIN GROUP (ORDER BY extract(epoch FROM (coalesce(d.delivered_at,s.delivered_at)-d.created_at))*1000)
-          FILTER (WHERE d.status='delivered' AND coalesce(d.delivered_at,s.delivered_at)>=d.created_at) AS e2e_p
-    FROM cohort d LEFT JOIN successes s ON s.event_id=d.id
+        count(e2e_ms) AS e2e_samples,
+        percentile_disc(ARRAY[0.50,0.95,0.99]) WITHIN GROUP (ORDER BY e2e_ms)
+          FILTER (WHERE e2e_ms IS NOT NULL) AS e2e_p,
+        ARRAY[
+          count(*) FILTER (WHERE e2e_bucket=1),
+          count(*) FILTER (WHERE e2e_bucket=2),
+          count(*) FILTER (WHERE e2e_bucket=3),
+          count(*) FILTER (WHERE e2e_bucket=4),
+          count(*) FILTER (WHERE e2e_bucket=5),
+          count(*) FILTER (WHERE e2e_bucket=6),
+          count(*) FILTER (WHERE e2e_bucket=7),
+          count(*) FILTER (WHERE e2e_bucket=8),
+          count(*) FILTER (WHERE e2e_bucket=9),
+          count(*) FILTER (WHERE e2e_bucket=10)
+        ] AS e2e_hist
+    FROM event_dimensions d
     GROUP BY GROUPING SETS ((d.period),(d.period,d.destination_id),(d.period,d.source_id))
     HAVING grouping(d.destination_id,d.source_id)=3 OR
         (d.period='current' AND (grouping(d.destination_id)=0 OR d.source_id IS NOT NULL))
 ), attempt_dimensions AS MATERIALIZED (
     SELECT e.period,e.destination_id,e.source_id,a.attempt_number,a.http_status,
-        a.dispatch_ms,a.receiver_ms,a.failure_kind
+        a.dispatch_ms,a.receiver_ms,a.failure_kind,
+        width_bucket(a.dispatch_ms::numeric,ARRAY[0,10,25,50,100,250,500,1000,5000,30000]::numeric[]) AS dispatch_bucket,
+        width_bucket(a.receiver_ms::numeric,ARRAY[0,10,25,50,100,250,500,1000,5000,30000]::numeric[]) AS receiver_bucket
     FROM cohort e JOIN attempts a ON a.event_id=e.id
 ), attempt_groups AS (
     SELECT period,
@@ -49,7 +70,31 @@
         count(dispatch_ms) AS dispatch_samples,
         percentile_disc(ARRAY[.50,.95,.99]) WITHIN GROUP (ORDER BY dispatch_ms) FILTER (WHERE dispatch_ms IS NOT NULL) AS dispatch_p,
         count(receiver_ms) AS receiver_samples,
-        percentile_disc(ARRAY[.50,.95,.99]) WITHIN GROUP (ORDER BY receiver_ms) FILTER (WHERE receiver_ms IS NOT NULL) AS receiver_p
+        percentile_disc(ARRAY[.50,.95,.99]) WITHIN GROUP (ORDER BY receiver_ms) FILTER (WHERE receiver_ms IS NOT NULL) AS receiver_p,
+        ARRAY[
+          count(*) FILTER (WHERE dispatch_bucket=1),
+          count(*) FILTER (WHERE dispatch_bucket=2),
+          count(*) FILTER (WHERE dispatch_bucket=3),
+          count(*) FILTER (WHERE dispatch_bucket=4),
+          count(*) FILTER (WHERE dispatch_bucket=5),
+          count(*) FILTER (WHERE dispatch_bucket=6),
+          count(*) FILTER (WHERE dispatch_bucket=7),
+          count(*) FILTER (WHERE dispatch_bucket=8),
+          count(*) FILTER (WHERE dispatch_bucket=9),
+          count(*) FILTER (WHERE dispatch_bucket=10)
+        ] AS dispatch_hist,
+        ARRAY[
+          count(*) FILTER (WHERE receiver_bucket=1),
+          count(*) FILTER (WHERE receiver_bucket=2),
+          count(*) FILTER (WHERE receiver_bucket=3),
+          count(*) FILTER (WHERE receiver_bucket=4),
+          count(*) FILTER (WHERE receiver_bucket=5),
+          count(*) FILTER (WHERE receiver_bucket=6),
+          count(*) FILTER (WHERE receiver_bucket=7),
+          count(*) FILTER (WHERE receiver_bucket=8),
+          count(*) FILTER (WHERE receiver_bucket=9),
+          count(*) FILTER (WHERE receiver_bucket=10)
+        ] AS receiver_hist
     FROM attempt_dimensions
     GROUP BY GROUPING SETS ((period),(period,destination_id),(period,source_id))
     HAVING grouping(destination_id,source_id)=3 OR
@@ -86,8 +131,15 @@
     SELECT period,dimension,resource FROM event_groups
     UNION SELECT 'current','period',''
     UNION SELECT 'previous','period','' FROM bounds WHERE previous_start IS NOT NULL
+), ranked_groups AS MATERIALIZED (
+    SELECT g.*,row_number() OVER (PARTITION BY g.dimension ORDER BY coalesce(e.accepted,0) DESC,g.resource) AS rank
+    FROM groups g LEFT JOIN event_groups e USING(period,dimension,resource)
+), histogram_bounds AS (
+    SELECT lower_ms,upper_ms,ordinality::integer AS bin
+    FROM unnest(ARRAY[0,10,25,50,100,250,500,1000,5000,30000],ARRAY[10,25,50,100,250,500,1000,5000,30000,NULL]::integer[])
+        WITH ORDINALITY AS ranges(lower_ms,upper_ms,ordinality)
 ), summaries AS MATERIALIZED (
-    SELECT g.period,g.dimension,g.resource,coalesce(e.accepted,0) AS accepted,
+    SELECT g.period,g.dimension,g.resource,g.rank,coalesce(e.accepted,0) AS accepted,
         coalesce(e.unattributed,0) AS unattributed,
         jsonb_build_object(
           'events',jsonb_build_object('accepted',coalesce(e.accepted,0),'delivered',coalesce(e.delivered,0),
@@ -95,18 +147,24 @@
           'attempts',jsonb_build_object('total',coalesce(a.total,0),'retried',coalesce(a.retried,0),
              'with_http_status',coalesce(a.with_http_status,0)),
           'latency',jsonb_build_object(
-            'end_to_end_ms',jsonb_build_object('samples',coalesce(e.e2e_samples,0),'p50',e.e2e_p[1],'p95',e.e2e_p[2],'p99',e.e2e_p[3]),
-            'dispatch_ms',jsonb_build_object('samples',coalesce(a.dispatch_samples,0),'p50',a.dispatch_p[1],'p95',a.dispatch_p[2],'p99',a.dispatch_p[3]),
-            'receiver_ms',jsonb_build_object('samples',coalesce(a.receiver_samples,0),'p50',a.receiver_p[1],'p95',a.receiver_p[2],'p99',a.receiver_p[3])),
+            'end_to_end_ms',jsonb_build_object('samples',coalesce(e.e2e_samples,0),'p50',e.e2e_p[1],'p95',e.e2e_p[2],'p99',e.e2e_p[3],
+              'histogram',(SELECT jsonb_agg(jsonb_build_object('lower_ms',lower_ms,'upper_ms',upper_ms,
+                  'count',coalesce(e.e2e_hist[bin],0)) ORDER BY bin) FROM histogram_bounds)),
+            'dispatch_ms',jsonb_build_object('samples',coalesce(a.dispatch_samples,0),'p50',a.dispatch_p[1],'p95',a.dispatch_p[2],'p99',a.dispatch_p[3],
+              'histogram',(SELECT jsonb_agg(jsonb_build_object('lower_ms',lower_ms,'upper_ms',upper_ms,
+                  'count',coalesce(a.dispatch_hist[bin],0)) ORDER BY bin) FROM histogram_bounds)),
+            'receiver_ms',jsonb_build_object('samples',coalesce(a.receiver_samples,0),'p50',a.receiver_p[1],'p95',a.receiver_p[2],'p99',a.receiver_p[3],
+              'histogram',(SELECT jsonb_agg(jsonb_build_object('lower_ms',lower_ms,'upper_ms',upper_ms,
+                  'count',coalesce(a.receiver_hist[bin],0)) ORDER BY bin) FROM histogram_bounds))),
           'http_status',coalesce(h.items,'[]'::jsonb),'failures',coalesce(f.items,'[]'::jsonb)) AS metrics
-    FROM groups g
+    FROM ranked_groups g
     LEFT JOIN event_groups e USING(period,dimension,resource)
     LEFT JOIN attempt_groups a USING(period,dimension,resource)
     LEFT JOIN http_groups h USING(period,dimension,resource)
     LEFT JOIN failure_groups f USING(period,dimension,resource)
+    WHERE g.dimension='period' OR g.rank<=100
 ), ranked AS (
-    SELECT *,row_number() OVER(PARTITION BY dimension ORDER BY accepted DESC,resource) AS rank
-    FROM summaries WHERE dimension<>'period'
+    SELECT * FROM summaries WHERE dimension<>'period'
 ), retry_counts AS (
     SELECT date_bin(b.step,a.finished_at,b.current_start) AS bucket,
         count(*) AS attempts,count(*) FILTER (WHERE a.attempt_number>1) AS retries
@@ -136,8 +194,8 @@ SELECT CASE WHEN c.invalid_state OR c.exceeded THEN NULL ELSE jsonb_build_object
         'previous_complete_by_retention',b.previous_start IS NOT NULL,
         'requested_start',b.requested_start,
         'source_unattributed_events',(SELECT unattributed FROM summaries WHERE period='current' AND dimension='period'),
-        'destination_groups',(SELECT count(*) FROM ranked WHERE dimension='destination'),
-        'source_groups',(SELECT count(*) FROM ranked WHERE dimension='source'),
+        'destination_groups',(SELECT count(*) FROM ranked_groups WHERE dimension='destination'),
+        'source_groups',(SELECT count(*) FROM ranked_groups WHERE dimension='source'),
         'resource_limit',100)
     ) END AS snapshot,c.invalid_state
 FROM bounds b CROSS JOIN capacity c CROSS JOIN retry_trend t;
