@@ -1,0 +1,77 @@
+name: Main isolated Testing workspace PostgreSQL
+on:
+  push:
+    branches: [main, review/main-isolated-testing-workspace-20261229]
+    paths:
+      - apps/ingress/testing_*
+      - apps/ingress/tasks.py
+      - apps/controlplane/serializers.py
+      - config/testing_workspace_urls.py
+      - config/settings.py
+      - tests/test_testing_workspace_*.py
+      - .github/workflows/main-testing-workspace-postgres.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - apps/ingress/testing_*
+      - apps/ingress/tasks.py
+      - apps/controlplane/serializers.py
+      - config/testing_workspace_urls.py
+      - config/settings.py
+      - tests/test_testing_workspace_*.py
+      - .github/workflows/main-testing-workspace-postgres.yml
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: fixture-only-main-dashboard
+          POSTGRES_DB: hookstride_dashboard_fixture
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_dashboard_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:fixture-only-main-dashboard@127.0.0.1:55432/hookstride_dashboard_fixture
+    steps:
+      - run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Verify actual existing main schema and isolated PostgreSQL
+        run: |
+          uv run python manage.py shell -c 'from django.db import connection; connection.ensure_connection(); assert connection.vendor == "postgresql"; assert connection.pg_version == 180007; assert connection.settings_dict["HOST"] == "127.0.0.1"; assert connection.settings_dict["NAME"] == "hookstride_dashboard_fixture"'
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Verify real Testing-only project, resource, simulation and recovery scope
+        run: |
+          set -euo pipefail
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/testing.xml" \
+            tests/test_testing_workspace_api.py tests/test_testing_workspace_resources.py
+          python3 - "$RUNNER_TEMP/testing.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases=ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          names={case.attrib["name"].split(" (",1)[0] for case in cases}
+          assert len(names)==16
+          assert {
+              "test_testing_projects_use_persisted_isolated_ids",
+              "test_testing_rechecks_committed_revocation_after_http_authentication",
+              "test_testing_route_scope_is_enforced_in_postgresql_and_api",
+              "test_testing_key_audience_scope_rotation_revoke_and_cross_workspace",
+              "test_testing_key_read_only_and_48hour_detailed_retention",
+              "test_testing_default_forwarding_scales_without_custom_routes",
+          } <= names
+          assert not any(case.findall("skipped") for case in cases)
+          PY

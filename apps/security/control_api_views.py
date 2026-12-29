@@ -126,13 +126,15 @@ class MeView(ControlPlaneAuthenticatedView):
             .filter(user=request.user, is_active=True, account__is_active=True)
             .order_by("account__name")
         )
-        return Response(
+        response = Response(
             {
                 "user": UserSerializer(request.user).data,
                 "support_staff": bool(request.user.is_staff),
                 "memberships": AccountMembershipSerializer(memberships, many=True).data,
             }
         )
+        response["Cache-Control"] = "private, no-store"
+        return response
 
     @extend_schema(request=ProfileNameInput, responses={200: UserSerializer})
     @transaction.atomic
