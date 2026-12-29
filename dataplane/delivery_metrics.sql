@@ -1,4 +1,4 @@
-WITH bounds AS (
+WITH RECURSIVE bounds AS (
     SELECT $1::uuid AS id, statement_timestamp() AS window_end,
            statement_timestamp() - make_interval(hours => $2::int * 24) AS window_start,
            CASE WHEN $2::int = 1 THEN interval '1 hour' ELSE interval '1 day' END AS step
@@ -56,6 +56,18 @@ WITH bounds AS (
                FILTER (WHERE e.status='delivered' AND a.outcome='delivered' AND a.finished_at>=e.created_at)::double precision AS end_to_end_p95
     FROM cohort e
     JOIN hookstride_data.delivery_attempts a ON a.event_id = e.id
+), resolved_replays(project_id,destination_id,id) AS (
+    -- Each delivered replay proves its ancestors recovered, not its siblings.
+    -- UNION deduplicates overlapping chains and terminates even on corrupt cycles.
+    SELECT e.project_id, e.destination_id, e.replayed_from
+    FROM bounds p
+    JOIN hookstride_data.events e ON e.project_id = p.id
+    WHERE e.status='delivered' AND e.replayed_from IS NOT NULL
+    UNION
+    SELECT e.project_id, e.destination_id, e.replayed_from
+    FROM resolved_replays r
+    JOIN hookstride_data.events e ON (e.project_id,e.destination_id,e.id)=(r.project_id,r.destination_id,r.id)
+    WHERE e.replayed_from IS NOT NULL
 ), queue_work AS (
     SELECT e.status, e.created_at, coalesce(o.available_at, e.created_at) AS due_at,
            coalesce(o.available_at, e.created_at) <= b.window_end AS due,
@@ -67,6 +79,10 @@ WITH bounds AS (
         AND d.transport='http'
     LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
     WHERE e.status IN ('pending', 'delivering','failed')
+      AND (e.status <> 'failed' OR NOT EXISTS (
+          SELECT 1 FROM resolved_replays r
+          WHERE (r.project_id,r.destination_id,r.id)=(e.project_id,e.destination_id,e.id)
+      ))
 ), queue AS (
     SELECT count(*) FILTER (WHERE status = 'pending') AS pending,
            count(*) FILTER (WHERE status = 'pending' AND due) AS due_pending,

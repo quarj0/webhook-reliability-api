@@ -113,7 +113,7 @@ def project_history_token(project):
 
 _private_v2_marker = "X-Hookstride-Private-History-V2"
 _private_history_fixed_paths = frozenset({
-    "events/", "events/export/", "stats/", "delivery-metrics/", "delivery-throughput/",
+    "events/", "events/dead-letter/", "events/export/", "stats/", "delivery-metrics/", "delivery-throughput/",
     "delivery-history-revision/", "delivery-security/", "destinations/observability/",
     "advanced-analytics/", "workspace-allowance/",
     "recovery-notices/", "inbound-source-volume/",
@@ -185,6 +185,9 @@ def _read(project, path, params=None, *, event=False):
             private_history_v2_url(path), params, headers, event=event, canonical=True,
         )
         if result is _old_history_version:
+            if path == "events/dead-letter/":
+                # Older binaries expose historical failures, not this queue.
+                raise GoHistoryUnavailable
             # Mixed-version deploy only: identical scoped GET against the
             # already-authorized private bridge, never any public v2 alias.
             return _read_history_response(
@@ -344,7 +347,7 @@ def _event_filters(request):
     return filters
 
 
-def event_page(request, project, page_size):
+def event_page(request, project, page_size, *, dead_letter=False):
     filters = _event_filters(request)
     raw_page = request.query_params.get("page") or "1"
     try:
@@ -356,7 +359,7 @@ def event_page(request, project, page_size):
         raise NotFound("Invalid page.") from None
 
     def read_page(start):
-        data = _read(project, "events/", {
+        data = _read(project, "events/dead-letter/" if dead_letter else "events/", {
             **filters, "limit": page_size, "offset": start, "preview": "1",
         })
         count, events = data.get("count"), data.get("results")
@@ -386,6 +389,7 @@ def event_page(request, project, page_size):
         else None
     )
     return {
+        **({"queue": "dead-letter"} if dead_letter else {}),
         "count": count,
         "next": replace_query_param(current, "page", page + 1)
         if offset + page_size < count
