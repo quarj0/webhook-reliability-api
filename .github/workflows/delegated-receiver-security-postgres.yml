@@ -12,6 +12,7 @@ on:
       - 'tests/test_project_key_management_routes.py'
       - 'tests/test_history_credential_redaction.py'
       - 'tests/test_support_system.py'
+      - 'tests/test_studio_drafts.py'
       - '.github/workflows/delegated-receiver-security-postgres.yml'
   pull_request:
     branches: [main, backend-dev]
@@ -25,6 +26,7 @@ on:
       - 'tests/test_project_key_management_routes.py'
       - 'tests/test_history_credential_redaction.py'
       - 'tests/test_support_system.py'
+      - 'tests/test_studio_drafts.py'
       - '.github/workflows/delegated-receiver-security-postgres.yml'
 permissions:
   contents: read
@@ -70,6 +72,7 @@ jobs:
             tests/test_project_key_management_routes.py::ProjectKeyManagementRoutesTests::test_legacy_full_project_key_cannot_redirect_saved_receiver_credentials \
             tests/test_project_key_management_routes.py::ProjectKeyManagementRoutesTests::test_url_authority_rechecked_after_validation_under_endpoint_lock \
             tests/test_history_credential_redaction.py \
+            tests/test_studio_drafts.py \
             tests/test_support_system.py::SupportAPITests::test_new_hookstride_grant_families_never_persist_or_reach_model
           uv run python - <<'PY'
           import os
@@ -85,6 +88,12 @@ jobs:
               "test_all_hookstride_bearer_families_are_redacted_at_read_and_support_boundaries",
               "test_safe_redaction_preserves_nonsecret_references_and_prefix_guidance",
               "test_new_hookstride_grant_families_never_persist_or_reach_model",
+              "test_restores_exact_json_after_new_session_and_private_ciphertext_at_rest",
+              "test_revision_conflict_invalid_edits_and_cross_scope_do_not_overwrite",
+              "test_denies_management_revoked_roles_credential_injection_and_row_swaps",
+              "test_soft_project_deletion_erases_draft",
+              "test_hard_deletion_cascades_draft",
+              "test_account_freeze_erases_only_its_draft_in_shared_workspace",
           }
           actual = {case.attrib["name"].split(" (", 1)[0] for case in cases}
           assert expected <= actual, "required real PostgreSQL credential/scope regressions missing"

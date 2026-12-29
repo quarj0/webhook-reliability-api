@@ -7,6 +7,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
+from apps.destinations.models import StudioDraft
 from apps.webhooks.models import Project
 
 
@@ -31,6 +32,7 @@ def deactivate_project(*, project, actor, confirmation_name=None):
     )
     if not changed:
         raise Http404("Project not found.")
+    StudioDraft.objects.filter(project=project).delete()
     WorkspaceAuditEvent.objects.create(
         account_id=project.account_id,
         actor=actor,

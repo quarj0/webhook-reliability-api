@@ -8,6 +8,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from apps.controlplane.models import UserPublicIdentity
 from apps.destinations.go_studio_session import CONTRACT, _exchange
 from apps.webhooks.models import Endpoint
 from tests import test_saml_workspace_login as saml_fixture
@@ -26,7 +27,7 @@ def studio_root(settings):
 def test_signed_saml_native_studio_is_confined_to_workspace(
     configured, tmp_path, settings, monkeypatch,
 ):
-    workspace, _, own, other, _, _, _, manager, binding = configured
+    workspace, _, own, other, owner, _, _, manager, binding = configured
     settings.GO_STUDIO_PRIVATE_ORIGIN = "http://hookstride-go-dashboard:8092"
     for project in (own, other):
         project.django_admission_epoch = uuid4()
@@ -99,6 +100,23 @@ def test_signed_saml_native_studio_is_confined_to_workspace(
             lambda: httpx.AsyncClient(transport=httpx.MockTransport(go)),
         )
         patched.setattr("apps.destinations.go_studio_session._exchange", revoke_after_exchange)
+        client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {complete.data['token']}",
+            HTTP_X_HOOKSTRIDE_STUDIO_ACTOR=str(UserPublicIdentity.for_user(owner.user)),
+            HTTP_X_HOOKSTRIDE_STUDIO_WORKSPACE=str(workspace.pk),
+            HTTP_X_HOOKSTRIDE_PROJECT_ENVIRONMENT="v1:production",
+        )
+        private_draft = f"/control/v2/projects/{own.pk}/studio-draft/"
+        foreign_draft = f"/control/v2/projects/{other.pk}/studio-draft/"
+        inputs = {
+            "revision": None, "destination": str(own_destination.pk),
+            "event_type": "fixture.saml", "payload_json": '{"safe":true}',
+        }
+        assert client.get(private_draft).status_code == 200
+        assert client.put(private_draft, inputs, format="json").status_code == 200
+        assert client.get(private_draft).data["draft"]["payload_json"] == inputs["payload_json"]
+        assert client.get(foreign_draft).status_code == 403
+        assert client.put(foreign_draft, inputs, format="json").status_code == 403
         assert client.get(own_studio).status_code == 200
         assert client.post(own_studio, draft, format="json").status_code == 202
         assert client.get(own_quick).status_code == 200
@@ -121,4 +139,6 @@ def test_signed_saml_native_studio_is_confined_to_workspace(
         assert stale.status_code in (401, 403)
         assert "dispatch" not in stale.data
         assert client.post(own_studio, draft, format="json").status_code in (401, 403)
+        assert client.get(private_draft).status_code in (401, 403)
+        assert client.put(private_draft, inputs, format="json").status_code in (401, 403)
         assert len(calls) == 7
