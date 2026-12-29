@@ -1,0 +1,21 @@
+{
+  "providerId": "hookstride.com",
+  "providerName": "Hookstride",
+  "serviceId": "portal-ownership",
+  "serviceName": "Customer Portal domain ownership",
+  "version": 1,
+  "description": "Publish only the Hookstride customer portal ownership TXT challenge. No traffic routing or certificate records.",
+  "variableDescription": "challenge is the current Hookstride-generated UUID challenge for the saved portal subdomain.",
+  "syncBlock": false,
+  "syncPubKeyDomain": "hookstride.com",
+  "hostRequired": true,
+  "records": [
+    {
+      "type": "TXT",
+      "host": "_hookstride-portal",
+      "data": "hookstride-portal=%challenge%",
+      "ttl": 3600,
+      "txtConflictMatchingMode": "None"
+    }
+  ]
+}

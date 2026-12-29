@@ -1,5 +1,6 @@
 from django.urls import path
 
+from apps.destinations.testing_studio_drafts import TestingStudioDraftView
 from apps.ingress.testing_workspace_api import (
     TestingProjectDetailView,
     TestingProjectListView,
@@ -18,6 +19,11 @@ from apps.ingress.testing_workspace_resources import (
 )
 
 urlpatterns = [
+    path(
+        "control/v2/testing/workspaces/<uuid:workspace_id>/projects/<uuid:project_id>/studio-draft/",
+        TestingStudioDraftView.as_view(),
+        name="testing-workspace-studio-draft",
+    ),
     path(
         "control/v2/testing/workspaces/<uuid:workspace_id>/projects/",
         TestingProjectListView.as_view(),

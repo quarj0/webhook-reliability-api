@@ -9,7 +9,7 @@ from django.urls import clear_url_caches
 from django.utils import timezone
 
 from apps.billing.models import WorkspaceEnterpriseContract
-from apps.controlplane.models import AccountMembership, UserMFA
+from apps.controlplane.models import AccountMembership, UserMFA, UserPublicIdentity
 from apps.ingress.models import TestingWorkspaceProject, TestingWorkspaceSimulation
 from apps.security import saml_scope
 from apps.security.models import WorkspaceSAMLBinding, WorkspaceSAMLConfiguration
@@ -53,6 +53,16 @@ def test_signed_saml_exact_testing_workspace_and_no_production_or_global_escape(
     assert created.status_code == 201, created.content
     own_test = created.data["id"]
     foreign_test = TestingWorkspaceProject.objects.create(account=other, name="Foreign testing")
+    client.credentials(**{
+        **client._credentials,
+        "HTTP_X_HOOKSTRIDE_STUDIO_ACTOR": str(UserPublicIdentity.for_user(member.user)),
+        "HTTP_X_HOOKSTRIDE_STUDIO_WORKSPACE": str(workspace.pk),
+        "HTTP_X_HOOKSTRIDE_PROJECT_ENVIRONMENT": "v1:testing",
+    })
+    assert client.get(path + f"{own_test}/studio-draft/", secure=True).status_code == 200
+    assert (
+        client.get(path + f"{foreign_test.pk}/studio-draft/", secure=True).status_code == 403
+    )
     assert client.get(_testing_path(other), secure=True).status_code == 403
     assert client.get(path + f"{foreign_test.pk}/", secure=True).status_code == 403
     assert client.get(path + f"{own_prod.pk}/", secure=True).status_code == 403
