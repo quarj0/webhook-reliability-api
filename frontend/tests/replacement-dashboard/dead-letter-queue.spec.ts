@@ -119,7 +119,8 @@ test("uncertain bulk keeps exact page IDs and idempotency key after reload even 
     await expect(page.getByText(/Not accepted or unconfirmed/)).toHaveCount(24);
     await page.reload();
     await expect(page.getByText("Showing 1–25 of 460 actionable deliveries")).toBeVisible();
-    await page.getByRole("button",{name:"Retry Bulk Request (25)",exact:true}).click();
+    await expect(page.getByText("A bulk replay is awaiting confirmation. Resume the same request ID to avoid charging accepted items again. A new manual replay is metered.",{exact:true})).toBeVisible();
+    await page.getByRole("button",{name:"Resume Bulk Replay (25)",exact:true}).click();
     await expect(page.getByText(/Accepted — new event/)).toHaveCount(25);
     expect(writes).toHaveLength(2);
     expect(writes[0].event_ids).toEqual(Array.from({length:25},(_,i)=>eventId(i+26)));
@@ -201,8 +202,8 @@ test("accepted receipt storage failure retains exact idempotent retry instead of
     await page.goto(tls+"/dashboard?mode=production&section=dlq");
     await page.getByRole("button",{name:"Next Page"}).click();
     await page.getByRole("button",{name:"Bulk Replay Failed (25)",exact:true}).click();
-    await expect(page.getByText(/Replay tracking could not be saved in this browser/)).toBeVisible();
-    await page.getByRole("button",{name:"Retry Bulk Request (25)",exact:true}).click();
+    await expect(page.getByText("Replay tracking could not be saved in this browser. Resume the same bulk replay request ID to avoid charging accepted items again, or explicitly clear browser tracking for this project. A new manual replay is metered.",{exact:true})).toBeVisible();
+    await page.getByRole("button",{name:"Resume Bulk Replay (25)",exact:true}).click();
     await expect(page.getByRole("button",{name:"Bulk Replay Failed (0)",exact:true})).toBeDisabled();
     expect(writes).toHaveLength(2);
     expect(writes[1]).toEqual(writes[0]);

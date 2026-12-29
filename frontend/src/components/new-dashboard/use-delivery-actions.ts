@@ -320,7 +320,7 @@ export function useDeliveryActions({
           triggerToast("Bulk replay receipt",queued+" accepted; "+(receipts.length-queued)+" not accepted or unconfirmed.");
         }
       } catch(e) {
-        if(activeScopeRef.current===replayScope && currentDurableScope.current===durableScope)triggerToast("Bulk replay not confirmed",e.message+" Retry the same request to avoid duplicate charges.");
+        if(activeScopeRef.current===replayScope && currentDurableScope.current===durableScope)triggerToast("Bulk replay not confirmed",e.message+" Resume the same bulk replay request to avoid duplicate charges.");
       } finally {replayWriting.current=false;setReplayBusy(false);}
       return;
     }

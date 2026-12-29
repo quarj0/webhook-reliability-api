@@ -107,7 +107,7 @@ test("Production replay retries exact IDs across reload, displays partial receip
   await expect(page.getByText(/Accepted — new event/)).toBeVisible();
   await page.reload();
   await expect(nav.getByRole("button",{name:/DLQ & Auto-Replay/})).toBeVisible();
-  await page.getByRole("button",{name:"Retry Bulk Request (2)",exact:true}).click();
+  await page.getByRole("button",{name:"Resume Bulk Replay (2)",exact:true}).click();
   await expect.poll(()=>writes.length).toBe(4);
   expect(writes[2].request_id).toBe(writes[3].request_id);
   await expect(page.getByText(/Accepted — new event/)).toHaveCount(2);
