@@ -104,6 +104,9 @@ def active_channel(outbox):
             project_id=outbox.project_id, owner_id=outbox.owner_id,
             kind=outbox.channel_kind, enabled=True,
         )
+        from .models import RecoveryAlertOutbox
+        field = "recovery_enabled" if isinstance(outbox, RecoveryAlertOutbox) else "failure_enabled"
+        rows = rows.exclude(**{field: False})
         if outbox.channel_kind == "email" and outbox.channel_revision is None:
             return rows.exists()
         if outbox.channel_kind in KINDS and outbox.channel_revision:
