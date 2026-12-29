@@ -1,0 +1,242 @@
+"""Private, revision-fenced Studio preferences. No delivery or quota mutation."""
+
+import base64
+import binascii
+import json
+import os
+from uuid import uuid4
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from django.conf import settings
+from django.db import DatabaseError, transaction
+from django.http import Http404
+from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
+from rest_framework.exceptions import AuthenticationFailed, ParseError, PermissionDenied
+from rest_framework.parsers import JSONParser
+from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
+
+from apps.billing.workspace_entitlements import lock_workspace
+from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.authentication import ControlPlaneTokenAuthentication
+from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.models import AccountMembership, ControlToken, UserPublicIdentity
+from apps.webhooks.models import Account, Endpoint, Project
+
+from .go_test import TEST_STUDIO_WORKFLOW, GoTestInput, StudioTextField
+from .models import StudioDraft
+
+_FIELDS = {"destination", "event_type", "payload_json", "revision"}
+_HEADERS = {"Cache-Control": "private, no-store"}
+_PURPOSE = b"hookstride:dashboard-studio-draft:aes-gcm:v1"
+_MAX_BODY = 6 * 256 * 1024 + 1024
+
+
+class BoundedDraftParser(JSONParser):
+    def parse(self, stream, media_type=None, parser_context=None):
+        try:
+            raw = stream.read(_MAX_BODY + 1)
+            if len(raw) > _MAX_BODY:
+                raise ValueError
+            return json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeError, RecursionError):
+            raise ParseError("Enter a valid Studio configuration.") from None
+
+
+class StudioDraftInput(serializers.Serializer):
+    revision = serializers.UUIDField(allow_null=True)
+    destination = serializers.UUIDField()
+    event_type = StudioTextField(trim_whitespace=False, max_length=160)
+    payload_json = StudioTextField(trim_whitespace=False, max_length=256 * 1024)
+
+    def validate(self, attrs):
+        # Apply the exact live dispatch grammar/UTF-8 byte cap, without a
+        # delivery ID. Never parse and re-serialize a customer's JSON.
+        validation = GoTestInput(data={
+            "request_id": uuid4(), "workflow": TEST_STUDIO_WORKFLOW,
+            "event_type": attrs["event_type"], "payload_json": attrs["payload_json"],
+        })
+        validation.is_valid(raise_exception=True)
+        return attrs
+
+
+class StudioDraftThrottle(UserRateThrottle):
+    # A separate bucket: editing a draft cannot consume live test quota.
+    scope = "studio_draft"
+    rate = "60/min"
+
+
+def _key(root):
+    if len(root) < 50:
+        raise ValueError("Studio draft encryption unavailable")
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=_PURPOSE).derive(
+        root.encode()
+    )
+
+
+def _aad(member, project, revision):
+    # A copied row/ciphertext is not decryptable in a different actor,
+    # membership, workspace, project, environment or revision.
+    return json.dumps([
+        _PURPOSE.decode(), str(member.user_id), str(member.pk),
+        str(project.account_id), str(project.pk), project.environment, str(revision),
+    ], separators=(",", ":")).encode("ascii")
+
+
+def _encrypt(member, project, revision, value):
+    nonce = os.urandom(12)
+    body = json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    sealed = AESGCM(_key(settings.SECRET_KEY)).encrypt(
+        nonce, body, _aad(member, project, revision),
+    )
+    return "v1:" + base64.urlsafe_b64encode(nonce + sealed).decode("ascii")
+
+
+def _decrypt(member, project, row):
+    if not row.ciphertext.startswith("v1:"):
+        raise ValueError("Unsupported Studio draft format")
+    raw = base64.b64decode(row.ciphertext[3:].encode("ascii"), altchars=b"-_", validate=True)
+    if len(raw) < 29 or len(raw) > _MAX_BODY + 64:
+        raise ValueError("Invalid Studio draft")
+    for key in [settings.SECRET_KEY, *settings.SECRET_KEY_FALLBACKS]:
+        try:
+            plain = AESGCM(_key(key)).decrypt(
+                raw[:12], raw[12:], _aad(member, project, row.revision),
+            )
+            value = json.loads(plain)
+            if not isinstance(value, dict) or set(value) != _FIELDS - {"revision"}:
+                raise ValueError("Invalid Studio draft")
+            return value
+        except InvalidTag:
+            continue
+    raise ValueError("Studio draft unavailable")
+
+
+def _locked_scope(request, project_id):
+    token = request.auth
+    if not isinstance(token, ControlToken) or token.name != "Dashboard session" or token.purpose:
+        raise PermissionDenied("Sign in to the dashboard to use a saved Studio draft.")
+    project, member = get_project_membership(request.user, project_id)
+    require_role(member, AccountMembership.Role.DEVELOPER)
+    try:
+        lock_workspace(project.account_id, require_active=True)
+    except Account.DoesNotExist:
+        raise Http404 from None
+    project = get_object_or_404(
+        Project.objects.select_for_update(),
+        pk=project_id, account_id=project.account_id, is_active=True,
+        environment=Project.Environment.PRODUCTION,
+    )
+    member = get_object_or_404(
+        AccountMembership.objects.select_for_update(),
+        pk=member.pk, user_id=request.user.pk, account_id=project.account_id, is_active=True,
+    )
+    require_role(member, AccountMembership.Role.DEVELOPER)
+    token = ControlToken.objects.select_for_update().select_related("user").filter(
+        pk=token.pk, user_id=member.user_id, name="Dashboard session", purpose="",
+    ).first()
+    if token is None or not token.is_usable():
+        raise AuthenticationFailed("Invalid or revoked dashboard session.")
+    if token.login_method == ControlToken.LoginMethod.SAML:
+        from apps.security.saml_scope import _validated_saml_scope
+
+        try:
+            with transaction.atomic():
+                _validated_saml_scope(
+                    token, lock=True, account_id=project.account_id, membership_id=member.pk,
+                )
+        except DatabaseError:
+            raise AuthenticationFailed("Invalid or revoked workspace session.") from None
+    verified = ControlPlaneTokenAuthentication().authenticate(request, touch_last_used=False)
+    if verified is None or (verified[0].pk, verified[1].pk) != (member.user_id, token.pk):
+        raise AuthenticationFailed("Invalid or revoked dashboard session.")
+    actor = UserPublicIdentity.objects.filter(user_id=member.user_id).values_list(
+        "public_id", flat=True,
+    ).first()
+    if (
+        actor is None or request.headers.get("X-Hookstride-Studio-Actor") != str(actor)
+        or request.headers.get("X-Hookstride-Studio-Workspace") != str(project.account_id)
+        or request.headers.get("X-Hookstride-Project-Environment") != "v1:production"
+    ):
+        raise PermissionDenied("This Studio configuration belongs to another dashboard scope.")
+    return project, member, str(actor)
+
+
+class StudioDraftView(ControlPlaneAuthenticatedView):
+    throttle_classes = [StudioDraftThrottle]
+    parser_classes = [BoundedDraftParser]
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = _HEADERS["Cache-Control"]
+        return response
+
+    @extend_schema(responses={200: dict, 403: dict, 404: dict, 503: dict})
+    @transaction.atomic
+    def get(self, request, project_id):
+        project, member, actor = _locked_scope(request, project_id)
+        if request.query_params or "X-Hookstride-Delivery-Key" in request.headers:
+            return Response({"detail": "Use your dashboard session."}, status=400)
+        row = StudioDraft.objects.filter(membership=member, project=project).first()
+        draft = None
+        if row:
+            try:
+                draft = _decrypt(member, project, row)
+            except (ValueError, TypeError, UnicodeError, binascii.Error, RecursionError):
+                return Response(
+                    {"detail": "Saved Studio configuration is unavailable."}, status=503,
+                )
+        return Response({
+            "project": str(project.pk), "workspace": str(project.account_id), "actor": actor,
+            "environment": project.environment, "revision": str(row.revision) if row else None,
+            "draft": draft,
+        })
+
+    @extend_schema(request=StudioDraftInput, responses={
+        200: dict, 400: dict, 403: dict, 404: dict, 409: dict, 429: dict, 503: dict,
+    })
+    @transaction.atomic
+    def put(self, request, project_id):
+        project, member, actor = _locked_scope(request, project_id)
+        if (
+            request.query_params or "X-Hookstride-Delivery-Key" in request.headers
+            or not isinstance(request.data, dict) or set(request.data) != _FIELDS
+        ):
+            return Response({"detail": "Enter a valid Studio configuration."}, status=400)
+        data = StudioDraftInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        value = data.validated_data
+        expected = value.pop("revision")
+        destination = get_object_or_404(
+            Endpoint.objects.select_for_update(), pk=value["destination"], project=project,
+            is_active=True, transport=Endpoint.Transport.HTTP,
+        )
+        row = StudioDraft.objects.select_for_update().filter(
+            membership=member, project=project,
+        ).first()
+        if expected != (row.revision if row else None):
+            return Response({
+                "detail": "Studio configuration changed elsewhere. Reload before saving again."
+            }, status=409)
+        value["destination"] = str(destination.pk)
+        revision = uuid4()
+        try:
+            ciphertext = _encrypt(member, project, revision, value)
+        except (ValueError, TypeError, UnicodeError):
+            return Response({"detail": "Studio configuration could not be saved."}, status=503)
+        if row:
+            row.revision, row.ciphertext = revision, ciphertext
+            row.save(update_fields=["revision", "ciphertext"])
+        else:
+            StudioDraft.objects.create(
+                membership=member, project=project, revision=revision, ciphertext=ciphertext,
+            )
+        return Response({
+            "project": str(project.pk), "workspace": str(project.account_id), "actor": actor,
+            "environment": project.environment, "revision": str(revision),
+        })
