@@ -11,6 +11,32 @@ import (
 	"time"
 )
 
+func assertAnalyticsHistogram(t *testing.T, metrics map[string]any, stage string, expected []int) {
+	t.Helper()
+	dist := metrics["latency"].(map[string]any)[stage].(map[string]any)
+	hist := dist["histogram"].([]any)
+	bounds := []float64{0, 10, 25, 50, 100, 250, 500, 1000, 5000, 30000}
+	if len(hist) != len(bounds) || len(hist) != len(expected) {
+		t.Fatalf("incorrect %s histogram length", stage)
+	}
+	total := 0
+	for i, raw := range hist {
+		bin := raw.(map[string]any)
+		var upper any
+		if i+1 < len(bounds) {
+			upper = bounds[i+1]
+		}
+		if len(bin) != 3 || bin["lower_ms"] != bounds[i] ||
+			bin["upper_ms"] != upper || bin["count"] != float64(expected[i]) {
+			t.Fatalf("incorrect %s bin %d: %v", stage, i, bin)
+		}
+		total += expected[i]
+	}
+	if dist["samples"] != float64(total) {
+		t.Fatalf("incorrect %s sample count", stage)
+	}
+}
+
 func TestAdvancedAnalyticsRetainedExactPrivateScope(t *testing.T) {
 	ctx, pool := deliveryTestDatabase(t)
 	store := postgresStore{pool}
@@ -94,6 +120,10 @@ func TestAdvancedAnalyticsRetainedExactPrivateScope(t *testing.T) {
 	if events["accepted"] != float64(4) || events["delivered"] != float64(3) || end["samples"] != float64(3) || end["p50"] != float64(100) || end["p95"] != float64(900) || end["p99"] != float64(900) || attempts["retried"] != float64(1) {
 		t.Fatalf("incorrect analytics cohort: %s", response.Body.String())
 	}
+	assertAnalyticsHistogram(t, current, "end_to_end_ms", []int{0, 1, 0, 0, 1, 0, 1, 0, 0, 0})
+	assertAnalyticsHistogram(t, current, "dispatch_ms", []int{0, 1, 0, 2, 1, 0, 1, 0, 0, 0})
+	assertAnalyticsHistogram(t, current, "receiver_ms", []int{0, 1, 0, 0, 1, 0, 1, 0, 0, 0})
+	assertAnalyticsHistogram(t, data["previous"].(map[string]any), "receiver_ms", make([]int, 10))
 	if strings.Contains(response.Body.String(), foreignSource) || strings.Contains(response.Body.String(), "private-secret-text") {
 		t.Fatal("foreign or raw failure evidence leaked")
 	}
@@ -101,6 +131,8 @@ func TestAdvancedAnalyticsRetainedExactPrivateScope(t *testing.T) {
 	if len(sources) != 1 || sources[0].(map[string]any)["id"] != source {
 		t.Fatal("scoped source attribution missing")
 	}
+	assertAnalyticsHistogram(t, sources[0].(map[string]any), "end_to_end_ms", []int{0, 1, 0, 0, 1, 0, 0, 0, 0, 0})
+	assertAnalyticsHistogram(t, data["destinations"].([]any)[0].(map[string]any), "dispatch_ms", []int{0, 1, 0, 2, 1, 0, 1, 0, 0, 0})
 	if data["coverage"].(map[string]any)["source_unattributed_events"] != float64(2) {
 		t.Fatal("unattributed source count incorrect")
 	}
@@ -141,6 +173,56 @@ func TestAdvancedAnalyticsRetainedExactPrivateScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	request(token, tenant.project, path, 401)
+}
+
+func TestAdvancedAnalyticsHistogramExactBoundaries(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	tenant := seedTenant(t, ctx, pool, 64)
+	digest := sha256.Sum256([]byte("whdr_"+strings.Repeat("b", 64)+"\x00"+tenant.project))
+	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.dashboard_read_keys(project_id,digest)
+		VALUES($1::uuid,$2)`, tenant.project, digest[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE hookstride_data.projects
+		SET config_expires_at=now()+interval '1 day',log_retention_days=90 WHERE id=$1::uuid`, tenant.project); err != nil {
+		t.Fatal(err)
+	}
+	// Actual microsecond values exercise both sides of every boundary.
+	values := []int64{0,9999,10000,24999,25000,49999,50000,99999,100000,249999,
+		250000,499999,500000,999999,1000000,4999999,5000000,29999999,30000000,60000000}
+	stamp := time.Now().UTC().Add(-2*time.Hour).Truncate(time.Microsecond)
+	for i, us := range values {
+		id := seedDelivery(t, ctx, store, tenant)
+		if _, err := pool.Exec(ctx, `UPDATE hookstride_data.events
+			SET status='delivered',created_at=$2 WHERE id=$1::uuid`, id, stamp); err != nil {
+			t.Fatal(err)
+		}
+		var receiver *int64
+		if i%2 == 0 {
+			receiver = &us
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.delivery_attempts
+			(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,
+			  receiver_response_us,dispatch_duration_us,finished_at)
+			VALUES($1::uuid,1,200,'delivered',$2,0,$3,$4,$5)`, id, us/1000, receiver, us,
+			stamp.Add(time.Duration(us)*time.Microsecond)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := store.advancedAnalytics(ctx, digest, tenant.project, "24h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		t.Fatal(err)
+	}
+	for _, metrics := range []map[string]any{data["current"].(map[string]any), data["destinations"].([]any)[0].(map[string]any)} {
+		assertAnalyticsHistogram(t, metrics, "end_to_end_ms", []int{2,2,2,2,2,2,2,2,2,2})
+		assertAnalyticsHistogram(t, metrics, "dispatch_ms", []int{2,2,2,2,2,2,2,2,2,2})
+		assertAnalyticsHistogram(t, metrics, "receiver_ms", []int{1,1,1,1,1,1,1,1,1,1})
+	}
 }
 
 type analyticsDeadlineReader struct {
