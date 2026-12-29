@@ -433,7 +433,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
         from uuid import uuid4
 
         from django.utils import timezone
-        from psycopg import connect
+        from psycopg import Error, connect
 
         from apps.billing.event_plan_runtime import activate_paid_event_plan
         from apps.billing.models import EventPlanCheckoutQuote, EventPlanPurchase
@@ -680,12 +680,18 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 worker.execute(
                     "SELECT hookstride_data.event_plan_hold_heartbeat(%s,%s)",(qa.target,manifest),
                 )
+                with self.assertRaises(Error) as foreign:
+                    worker.execute(
+                        "SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",
+                        (uuid4(),expired_hold),
+                    )
+                self.assertEqual(foreign.exception.sqlstate,"HS404")
                 self.assertEqual(worker.execute(
                     "SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",
-                    (expired_hold,qa.target),
+                    (project.pk,expired_hold),
                 ).fetchone(),("expired",))
                 self.assertEqual(worker.execute(
-                    "SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",(hold,qa.target),
+                    "SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",(project.pk,hold),
                 ).fetchone(),("released",))
             with connection.cursor() as cursor:
                 cursor.execute(
