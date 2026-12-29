@@ -17,8 +17,8 @@ def control_urlpatterns():
         )
     from apps.destinations.api_views import (
         DestinationDashboardRevealSecretView,
-        DestinationDashboardSecretChallengeView,
         DestinationDashboardRotateSecretView,
+        DestinationDashboardSecretChallengeView,
     )
     from apps.events.advanced_analytics import ProjectAdvancedAnalyticsView
     from apps.ingress.control_api import IncomingBindingDetailView, IncomingRegistrationRotateView

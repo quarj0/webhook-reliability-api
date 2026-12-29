@@ -234,7 +234,9 @@ class DestinationSecretChallenge(models.Model):
     used_at = models.DateTimeField(null=True)
 
     class Meta:
-        indexes = [models.Index(fields=["session", "created_at"], name="dest_stepup_session_created")]
+        indexes = [models.Index(
+            fields=["session", "created_at"], name="dest_stepup_session_created",
+        )]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(operation__in=["reveal", "rotate"]),
