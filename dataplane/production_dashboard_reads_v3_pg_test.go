@@ -80,6 +80,10 @@ func TestDashboardReadV3RestrictedPG(t *testing.T) {
 			if string(row["status"]) != `"failed"` || string(row["transport"]) != `"http"` || row["payload"] != nil {
 				t.Fatal("queue lost actionability or exposed payload")
 			}
+			if string(row["id"]) == `"77000000-0000-4000-8000-000000000012"` &&
+				(string(row["last_http_status"]) != "null" || string(row["last_error"]) != `"unknown"`) {
+				t.Fatal("invalid historical attempt diagnostic exposed")
+			}
 			ids = append(ids, string(row["id"]))
 		}
 	}
@@ -102,10 +106,12 @@ func TestDashboardReadV3RestrictedPG(t *testing.T) {
 	}
 	raw, err := s.dashboardMetricsV3(ctx, digest, own, 1)
 	var m struct {
-		Failed           int64 `json:"failed"`
-		ActionableFailed int64 `json:"actionable_failed"`
+		Failed           int64      `json:"failed"`
+		ActionableFailed int64      `json:"actionable_failed"`
+		OldestDue        *time.Time `json:"oldest_due"`
 	}
-	if err != nil || json.Unmarshal(raw, &m) != nil || m.Failed != 10 || m.ActionableFailed != 7 {
+	if err != nil || json.Unmarshal(raw, &m) != nil || m.Failed != 10 || m.ActionableFailed != 7 || m.OldestDue == nil ||
+		time.Since(*m.OldestDue) < time.Minute {
 		t.Fatalf("historic failures or actionable count changed: %+v %v", m, err)
 	}
 	raw, err = s.dashboardAnalyticsV3(ctx, digest, own, "1h")
@@ -150,16 +156,49 @@ func TestDashboardReadV3RestrictedPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adminPool.Close()
+	if _, err := adminPool.Exec(ctx, "UPDATE public.controlplane_projectsubscription SET plan_code='free' WHERE id='88000000-0000-4000-8000-000000000001'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.dashboardAnalyticsV3(ctx, digest, own, "1h"); !errors.Is(err, errAuthorization) {
+		t.Fatal("generic dashboard digest bypassed paid source authority")
+	}
+	if _, err := s.dashboardDLQV3(ctx, digest, own, 3, 0); err != nil {
+		t.Fatal("Basic queue improperly depends on paid authority")
+	}
+	if _, err := adminPool.Exec(ctx, "UPDATE public.controlplane_projectsubscription SET plan_code='team' WHERE id='88000000-0000-4000-8000-000000000001'"); err != nil {
+		t.Fatal(err)
+	}
 	_, err = s.dashboardV3Read(ctx, digest, own, 2*time.Second,
-		func(ctx context.Context, tx pgx.Tx) (json.RawMessage, int, error) {
+		func(ctx context.Context, tx pgx.Tx) (json.RawMessage, int, json.RawMessage, error) {
+			var data, authority json.RawMessage
+			var invalid bool
+			if err := tx.QueryRow(ctx, `SELECT snapshot,invalid_state,authority FROM hookstride_data.api_advanced_analytics_v3($1,$2::uuid,'1h')`, digest[:], own).Scan(&data, &invalid, &authority); err != nil {
+				return nil, 0, nil, err
+			}
+			if invalid {
+				return nil, 0, nil, errors.New("unexpected fixture state")
+			}
+			if _, err := adminPool.Exec(ctx, "UPDATE public.controlplane_projectsubscription SET current_period_end=statement_timestamp()-interval '1 second' WHERE id='88000000-0000-4000-8000-000000000001'"); err != nil {
+				return nil, 0, nil, err
+			}
+			return data, 90, authority, nil
+		})
+	if !errors.Is(err, errAuthorization) {
+		t.Fatal("expired/rotated paid authority released analytics")
+	}
+	if _, err := adminPool.Exec(ctx, "UPDATE public.controlplane_projectsubscription SET current_period_end=statement_timestamp()+interval '1 day' WHERE id='88000000-0000-4000-8000-000000000001'"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.dashboardV3Read(ctx, digest, own, 2*time.Second,
+		func(ctx context.Context, tx pgx.Tx) (json.RawMessage, int, json.RawMessage, error) {
 			var raw json.RawMessage
 			if err := tx.QueryRow(ctx, `SELECT results FROM hookstride_data.api_actionable_dead_letters_v3($1,$2::uuid,3,0)`, digest[:], own).Scan(&raw); err != nil {
-				return nil, 0, err
+				return nil, 0, nil, err
 			}
 			if _, err := adminPool.Exec(ctx, "DELETE FROM hookstride_data.dashboard_read_keys WHERE digest=$1 AND project_id=$2::uuid", digest[:], own); err != nil {
-				return nil, 0, err
+				return nil, 0, nil, err
 			}
-			return raw, 0, nil
+			return raw, 0, nil, nil
 		})
 	if !errors.Is(err, errAuthorization) {
 		t.Fatal("revoked dashboard read scope was released")

@@ -19,6 +19,7 @@ on:
       - scripts/ci/rehearse-production-api-acceptance.sql
       - scripts/ci/rehearse-production-api-image.sql
       - scripts/ci/rehearse-production-dashboard-v3.sql
+      - scripts/ci/rehearse_production_dashboard_v3_source.py
       - scripts/ci/production-go-images.sh
       - scripts/ci/production_candidate.py
       - scripts/ops/production_candidate_admission.py
@@ -505,6 +506,7 @@ jobs:
           export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
           sql() { docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_production_fixture "$@"; }
           cat dataplane/production_dashboard_reads_v3_draft.sql scripts/ci/rehearse-production-dashboard-v3.sql | sql
+          uv run --frozen python manage.py shell -c 'exec(open("scripts/ci/rehearse_production_dashboard_v3_source.py").read())'
           export HOOKSTRIDE_DASHBOARD_V3_TEST_DSN="postgresql://hookstride_prod_go_api:disposable-timing-adapter-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture?sslmode=disable"
           (cd dataplane && go test -race -count=1 -run '^TestDashboardReadV3RestrictedPG$' -json .) | tee "$RUNNER_TEMP/dashboard-v3.jsonl"
           python3 - "$RUNNER_TEMP/dashboard-v3.jsonl" <<'PY'

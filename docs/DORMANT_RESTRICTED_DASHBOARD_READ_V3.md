@@ -11,7 +11,12 @@ dashboard digest, exact Production project, finite current config lease and
 bounded pagination/window. Never query direct tables using the runtime login.
 DLQ counts only unresolved failed HTTP lineages, preserving historic failures.
 Analytics retains the exact DEV histogram/coverage core, bounded capacity and
-real nullable timings; actual scope is checked again after a long read.
+real nullable timings; it additionally requires a current finite actual Team
+source entitlement and commissioned exact same-workspace target grant, not
+merely a dashboard digest. The paid generation, grant, target and handoff
+receipt is internal only and rechecked after the query. Basic metrics and DLQ
+remain independently available under their own scope. Custom and any paid
+runtime not yet commissioned remain unavailable; no guessed plan or flag.
 
 The isolated PostgreSQL fixture tests exact old readiness before grants, then
 test-only scoped execute authority for these functions and verifies actual Go

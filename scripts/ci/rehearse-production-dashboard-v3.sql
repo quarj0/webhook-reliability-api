@@ -11,7 +11,7 @@ DO $$ BEGIN
  OR has_function_privilege('hookstride_prod_go_api',
      'hookstride_data.api_advanced_analytics_v3(bytea,uuid,text)','EXECUTE')
  OR has_function_privilege('hookstride_prod_go_api',
-     'hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer)','EXECUTE')
+     'hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer,jsonb)','EXECUTE')
  THEN RAISE EXCEPTION 'Dormant read SQL granted runtime authority'; END IF;
 END $$;
 SET SESSION AUTHORIZATION hookstride_prod_go_api;
@@ -26,7 +26,7 @@ GRANT EXECUTE ON FUNCTION
  hookstride_data.api_actionable_dead_letters_v3(bytea,uuid,integer,bigint),
  hookstride_data.api_dashboard_metrics_v3(bytea,uuid,integer),
  hookstride_data.api_advanced_analytics_v3(bytea,uuid,text),
- hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer)
+ hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer,jsonb)
  TO hookstride_prod_go_api;
 INSERT INTO hookstride_data.destinations(project_id,id)
 VALUES ('11000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000002');
@@ -53,4 +53,14 @@ VALUES
  statement_timestamp()-interval '119 seconds',NULL),
  ('77000000-0000-4000-8000-000000000009',1,200,'delivered',1,1000,60000,0,75000,
  statement_timestamp()-interval '118 seconds',NULL);
+INSERT INTO hookstride_data.delivery_attempts
+(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,receiver_response_us,due_wait_ms,
+ dispatch_duration_us,finished_at,failure_type)
+VALUES ('77000000-0000-4000-8000-000000000012',1,0,'failed',1,1000,NULL,0,NULL,
+ statement_timestamp()-interval '117 seconds','unknown_private_text');
+-- Corrupt outbox scope is never queue scheduling evidence.
+INSERT INTO hookstride_data.delivery_outbox(event_id,scope_project,scope_destination,available_at)
+VALUES ('77000000-0000-4000-8000-000000000005',
+ '11000000-0000-4000-8000-000000000002','22000000-0000-4000-8000-000000000001',
+ statement_timestamp()+interval '1 day');
 COMMIT;

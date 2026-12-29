@@ -42,7 +42,8 @@ WITH RECURSIVE authorized AS MATERIALIZED (
  SELECT jsonb_agg(jsonb_build_object(
   'id',e.id,'endpoint',e.destination_id,'source_id',e.source_id,'replayed_from',e.replayed_from,
   'event_type',e.event_type,'idempotency_key',e.idempotency_key,'status','failed',
-  'transport','http','attempt_count',coalesce(a.attempt_number,0),'last_http_status',a.http_status,
+  'transport','http','attempt_count',coalesce(a.attempt_number,0),
+  'last_http_status',CASE WHEN a.http_status BETWEEN 100 AND 599 THEN a.http_status END,
   'last_receiver_response_ms',a.receiver_response_us/1000.0,
   'last_error',CASE WHEN a.failure_type IS NULL OR a.failure_type='' THEN ''
     WHEN a.failure_type IN ('destination_concurrency','circuit_open','auto_replay_unavailable',
@@ -152,6 +153,7 @@ WITH RECURSIVE bounds AS (
     JOIN hookstride_data.destinations d ON (d.project_id,d.id)=(e.project_id,e.destination_id)
         AND d.transport='http'
     LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
+        AND (o.scope_project,o.scope_destination)=(e.project_id,e.destination_id)
     WHERE e.status IN ('pending', 'delivering','failed')
       AND (e.status <> 'failed' OR NOT EXISTS (
           SELECT 1 FROM resolved_replays r
@@ -179,16 +181,61 @@ FROM bounds b CROSS JOIN events e CROSS JOIN attempts a CROSS JOIN queue q CROSS
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.api_dashboard_metrics_v3(bytea,uuid,integer) FROM PUBLIC;
 
+-- Team analytics requires the actual finite current source purchase and exact
+-- same-database target grant. Custom remains uncommissioned in this release.
+CREATE FUNCTION hookstride_data.dashboard_analytics_authority_v3(bytea,uuid)
+RETURNS TABLE(project_id uuid,retention_days integer,authority jsonb)
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+ SELECT p.id,p.log_retention_days,jsonb_build_array(
+    sub.id,se.epoch,a.id,a.epoch,a.target_id,p.delivery_authority_handoff_epoch,
+    sub.current_period_end,a.expires_at,g.expires_at
+ )
+ FROM hookstride_data.dashboard_read_scope_v3($1,$2) allowed(id)
+ JOIN hookstride_data.projects p ON p.id=allowed.id
+ JOIN public.webhooks_project dp ON dp.id=p.id AND dp.is_active AND dp.environment='production'
+ JOIN public.webhooks_account acc ON acc.id=dp.account_id AND acc.is_active
+ JOIN hookstride_data.workspace_intake_projects wp ON wp.project_id=p.id AND wp.workspace_id=acc.id
+ JOIN hookstride_data.workspace_intake_grants g ON g.workspace_id=wp.workspace_id
+   AND g.allocation_id=p.delivery_authority_allocation_id
+   AND g.allocation_epoch=p.delivery_authority_grant_epoch
+ JOIN hookstride_data.workspace_intake_grant_projects gp
+   ON gp.allocation_id=g.allocation_id AND gp.project_id=p.id
+ JOIN public.billing_workspacegoallocation a ON a.id=g.allocation_id AND a.workspace_id=acc.id
+   AND a.epoch=g.allocation_epoch AND a.month=g.month AND a.units=g.allocated
+ JOIN hookstride_data.workspace_escrow_authority target ON target.singleton AND target.id=a.target_id
+ JOIN public.controlplane_projectsubscription sub ON sub.id=a.subscription_id
+ JOIN public.webhooks_project payer ON payer.id=sub.project_id AND payer.account_id=acc.id
+   AND payer.environment='production'
+ JOIN public.controlplane_projectsubscriptionsecurityepoch se ON se.subscription_id=sub.id
+ WHERE p.log_retention_days BETWEEN 1 AND 366
+   AND p.delivery_authority_epoch=1 AND p.delivery_authority_handoff_epoch=dp.django_admission_epoch
+   AND p.delivery_authority_handoff_epoch<>'00000000-0000-0000-0000-000000000000'::uuid
+   AND p.delivery_authority_login=to_regrole('hookstride_prod_go_worker')::oid
+   AND p.delivery_publisher_login=to_regrole('hookstride_prod_go_publisher')::oid
+   AND (SELECT count(*) FROM pg_roles r
+     WHERE r.oid IN (p.delivery_authority_login,p.delivery_publisher_login)
+       AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb
+           OR r.rolreplication OR r.rolbypassrls OR r.rolinherit)
+       AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil>statement_timestamp())
+       AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid))=2
+   AND a.source='team' AND a.project_ids @> jsonb_build_array(p.id::text)
+   AND a.consumed IS NULL AND a.refund_seal_requested_at IS NULL
+   AND isfinite(a.expires_at) AND a.expires_at>statement_timestamp()
+   AND g.sealed_at IS NULL AND isfinite(g.expires_at) AND g.expires_at>statement_timestamp()
+   AND g.month=date_trunc('month',statement_timestamp() AT TIME ZONE 'UTC')::date
+   AND sub.plan_code='team' AND sub.status='active' AND sub.provider IN ('direct','manual')
+   AND isfinite(sub.current_period_end) AND sub.current_period_end>statement_timestamp()
+   AND se.epoch<>'00000000-0000-0000-0000-000000000000'::uuid
+$$;
+REVOKE ALL ON FUNCTION hookstride_data.dashboard_analytics_authority_v3(bytea,uuid) FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.api_advanced_analytics_v3(bytea,uuid,text)
-RETURNS TABLE(snapshot jsonb,invalid_state boolean)
+RETURNS TABLE(snapshot jsonb,invalid_state boolean,authority jsonb)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
 
 WITH scope AS MATERIALIZED (
- SELECT p.id AS project_id,p.log_retention_days AS retention_days,
-        statement_timestamp() AS end_at
- FROM hookstride_data.dashboard_read_scope_v3($1,$2) allowed(id)
- JOIN hookstride_data.projects p ON p.id=allowed.id
- WHERE p.log_retention_days BETWEEN 1 AND 366
+ SELECT a.project_id,a.retention_days,a.authority,statement_timestamp() AS end_at
+ FROM hookstride_data.dashboard_analytics_authority_v3($1,$2) a
 ), window_size AS (
  SELECT CASE WHEN $3='1h' THEN 3600 WHEN $3='24h' THEN 86400 WHEN $3='7d' THEN 604800
     WHEN $3 ~ '^([89]|[1-9][0-9]|[1-2][0-9][0-9]|3[0-5][0-9]|360)d$'
@@ -422,16 +469,20 @@ SELECT CASE WHEN c.invalid_state OR c.exceeded THEN NULL ELSE jsonb_build_object
         'destination_groups',(SELECT count(*) FROM ranked_groups WHERE dimension='destination'),
         'source_groups',(SELECT count(*) FROM ranked_groups WHERE dimension='source'),
         'resource_limit',100)
-    ) END AS snapshot,c.invalid_state
+    ) END AS snapshot,c.invalid_state,b.authority
 FROM bounds b CROSS JOIN capacity c CROSS JOIN retry_trend t
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.api_advanced_analytics_v3(bytea,uuid,text) FROM PUBLIC;
 
-CREATE FUNCTION hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer)
+CREATE FUNCTION hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer,jsonb)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
- SELECT EXISTS (
+ SELECT CASE WHEN $3=0 AND $4 IS NULL THEN EXISTS (
   SELECT FROM hookstride_data.dashboard_read_scope_v3($1,$2) allowed(id)
   JOIN hookstride_data.projects p ON p.id=allowed.id
-  WHERE ($3=0 OR p.log_retention_days=$3) AND p.log_retention_days BETWEEN 1 AND 366)
+  WHERE p.log_retention_days BETWEEN 1 AND 366)
+ WHEN $3 BETWEEN 1 AND 366 AND $4 IS NOT NULL THEN EXISTS (
+  SELECT FROM hookstride_data.dashboard_analytics_authority_v3($1,$2) a
+  WHERE a.retention_days=$3 AND a.authority=$4)
+ ELSE false END
 $$;
-REVOKE ALL ON FUNCTION hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer,jsonb) FROM PUBLIC;
