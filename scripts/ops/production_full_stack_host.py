@@ -5,7 +5,9 @@ be installed and reviewed separately from the application image. This module
 never activates Go ownership, reverses migrations, or replaces Redis/PostgreSQL.
 """
 import argparse
+import base64
 import copy
+import hashlib
 import os
 import re
 import stat
@@ -848,7 +850,84 @@ def runtime_networks(engine, old_api, gateway, revision):
     return private, database
 
 
-def supported_runtime_paths(paths, *, go_manifest=None):
+# Only the separately reviewed first activation of bounded Testing simulation
+# cleanup can change settings through the ordinary runtime path. This does
+# not grant settings authority generally or allow a different task/interval.
+SETTINGS_PATH = "config/settings.py"
+TESTING_SCHEDULE_OLD = (
+    "blob", "100644", "074d7962390a58353df0deb346be7b01ce537b92",
+)
+TESTING_SCHEDULE_NEW = (
+    "blob", "100644", "070801e338a9ab59b66eb1cb5d1e89b3791384e4",
+)
+TESTING_SCHEDULE_ANCHOR = b"CELERY_BEAT_SCHEDULE = {\n"
+TESTING_SCHEDULE_ADDITION = (
+    b'    "prune-testing-simulations": {\n'
+    b'        "task": "apps.ingress.tasks.prune_testing_simulations",\n'
+    b'        "schedule": 60.0,\n'
+    b'        "options": {"expires": 55},\n'
+    b'    },\n'
+)
+TESTING_SCHEDULE_TASKS = {
+    "apps/ingress/tasks.py": (
+        "blob", "100644", "a62cf005619b4e2d56c47195bb6cad93fbb456b8",
+    ),
+    "apps/ingress/testing_retention.py": (
+        "blob", "100644", "1e46f3db76b826dcce6ad80d89547c2c877dc388",
+    ),
+}
+
+
+def _settings_schedule_delta(old, new):
+    return (
+        old.count(TESTING_SCHEDULE_ANCHOR) == 1
+        and TESTING_SCHEDULE_ADDITION not in old
+        and old.replace(
+            TESTING_SCHEDULE_ANCHOR,
+            TESTING_SCHEDULE_ANCHOR + TESTING_SCHEDULE_ADDITION,
+            1,
+        ) == new
+    )
+
+
+def _verified_settings_bytes(github, entry, digest):
+    blob = github.metadata("/git/blobs/" + entry[2])
+    require(blob.get("sha") == entry[2] and blob.get("encoding") == "base64"
+            and type(blob.get("size")) is int and 0 < blob["size"] <= 65536
+            and isinstance(blob.get("content"), str) and len(blob["content"]) <= 100000,
+            "Reviewed settings source is not bounded immutable text")
+    raw = base64.b64decode("".join(blob["content"].split()), validate=True)
+    require(len(raw) == blob["size"] and hashlib.sha256(raw).hexdigest() == digest,
+            "Reviewed settings source digest differs")
+    return raw
+
+
+def reviewed_testing_schedule(github, before, after, paths):
+    if SETTINGS_PATH not in paths:
+        return False
+    # The migration expansion is separately authorized and deployed first.
+    require(not any("/migrations/" in path for path in paths),
+            "Testing schedule requires previously commissioned schema")
+    old_tree = _revision_tree(github, before)
+    new_tree = _revision_tree(github, after)
+    require(old_tree.get(SETTINGS_PATH) == TESTING_SCHEDULE_OLD
+            and new_tree.get(SETTINGS_PATH) == TESTING_SCHEDULE_NEW
+            and all(new_tree.get(path) == entry for path, entry in TESTING_SCHEDULE_TASKS.items()),
+            "Unsupported reviewed Testing settings or task identity")
+    old = _verified_settings_bytes(
+        github, TESTING_SCHEDULE_OLD,
+        "6bbc6197a68ac5d5b5a1b71f16998da00a1241f53197f8f2bd4d08a4e3aa4dcf",
+    )
+    new = _verified_settings_bytes(
+        github, TESTING_SCHEDULE_NEW,
+        "ec01081caa60d18ede05e9554f065edb3ef478b13ae646a001061743dfde7dfa",
+    )
+    require(_settings_schedule_delta(old, new),
+            "Only the reviewed minute Testing cleanup schedule is eligible")
+    return True
+
+
+def supported_runtime_paths(paths, *, go_manifest=None, testing_schedule=False):
     # Application Go code is eligible; schema, infrastructure, and ownership
     # protocol changes must still receive dedicated compatibility review.
     requested = go_forward.forward_paths(paths)
@@ -861,6 +940,8 @@ def supported_runtime_paths(paths, *, go_manifest=None):
             return False
     remaining = set()
     for path in paths:
+        if path == SETTINGS_PATH and testing_schedule:
+            continue
         if path in requested and go_manifest is not None:
             continue
         if path.startswith("dataplane/"):
@@ -1153,7 +1234,9 @@ def run_runtime(host, github, *, apply_changes=False, explicit=None):
                 old_tree=_revision_tree(github, active["revision"]),
                 tree=_revision_tree(github, revision),
             )
-        require(supported_runtime_paths(paths, go_manifest=go_manifest),
+        testing_schedule = reviewed_testing_schedule(github, active["revision"], revision, paths)
+        require(supported_runtime_paths(paths, go_manifest=go_manifest,
+                                        testing_schedule=testing_schedule),
                 "Runtime diff requires compatibility review")
         migrations = new_migration_files(github, active["revision"], revision, paths)
         if not apply_changes:

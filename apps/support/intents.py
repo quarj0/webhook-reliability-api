@@ -125,6 +125,63 @@ def usage_policy_answer(question, previous_user_question=""):
     return _USAGE_POLICY_REPLY
 
 
+_HUMAN_TOPIC = (
+    r"(?:billing|pricing|payment|my account|account access|delivery|"
+    r"webhooks?|an issue|this issue)"
+)
+_HANDOFF_LANGUAGE = re.compile(
+    r"\b(?:human(?: support| agent)?|support agent|real person|someone to ask|"
+    r"talk to a person|talk to someone|speak to a person|ticket|support request)\b", re.I,
+)
+_DECLINE = re.compile(
+    r"\b(?:don['’]t|do not|doesn['’]t|does not|didn['’]t|no need to|"
+    r"not looking to|not want|without|only asking|just asking|no ticket)\b", re.I,
+)
+_HOW_TO = re.compile(
+    r"\b(?:how (?:do|can|should) (?:i|we)|what does|what is the meaning|"
+    r"what happens if|what if|example|quote|explain|how to)\b", re.I,
+)
+
+
+def declines_or_describes_handoff(question):
+    return bool(
+        _HANDOFF_LANGUAGE.search(question)
+        and (_DECLINE.search(question) or _HOW_TO.search(question)
+             or re.search(r'(?:["“][^"”]+["”]|[‘][^’]+[’]|\'[^\']+\')', question))
+    )
+
+
+_HUMAN_TARGET = r"(?:a |an )?(?:real )?(?:person|human(?: agent)?|support agent)"
+_HUMAN_REQUEST = re.compile(
+    r"(?:please )?(?:"
+    r"(?:(?:let me|i (?:want|need|would like) to|can i) )?"
+    r"(?:talk|speak|chat) (?:to|with) "
+    r"|(?:(?:can|could|would) you )?(?:connect|transfer|route) me (?:to|with) "
+    r"|i (?:want|need|would like) )"
+    + _HUMAN_TARGET
+    + r"(?: about " + _HUMAN_TOPIC + r")?(?:,? please)?"
+)
+
+def requests_human_support(question):
+    # Whole utterance: do not interpret instructions, incidental language,
+    # diagnostic advice, or quoting another person's request as consent.
+    if "\n" in question or "\r" in question or declines_or_describes_handoff(question):
+        return False
+    text = " ".join(question.casefold().strip().rstrip("?.!").split())
+    return (
+        _HUMAN_REQUEST.fullmatch(text) is not None
+        or re.fullmatch(
+            r"(?:i )?(?:need|want|would like) (?:someone|a person) "
+            r"(?:to ask|to speak to|to talk to)(?: about (?:this|"
+            + _HUMAN_TOPIC + r"))?(?:,? please)?", text,
+        ) is not None
+        or re.fullmatch(
+            r"(?:please )?(?:open|create|file|submit) (?:a |the )?"
+            r"(?:support ticket|support request)(?: now| please)?", text,
+        ) is not None
+    )
+
+
 def canned_answer(question):
     text = question.casefold().strip().rstrip("?! .")
     if (
