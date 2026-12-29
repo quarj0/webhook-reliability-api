@@ -221,7 +221,10 @@ def dispatch_due(*, recovery_project_id=None, django_recovery_project_id=None):
         if config is not None:
             try:
                 if delivery.channel_kind == "email":
-                    (send_recovery_email if recovery_project_id else _send_email)(parent)
+                    if recovery_project_id:
+                        send_recovery_email(parent)
+                    else:
+                        _send_email(parent, channel_attempt=delivery.attempts)
                 elif recovery_project_id:
                     send_configured_external(
                         parent, safe_recovery_message(parent), kind=parent.kind, config=config,

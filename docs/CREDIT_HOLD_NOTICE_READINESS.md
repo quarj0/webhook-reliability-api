@@ -24,7 +24,7 @@ when the notice provider's acceptance is not established.
 - A later successfully accepted notice automatically clears the provider
   fence. An empty queue cannot supply proof; commissioning an idle stack
   or one with all retries exhausted still requires separately approved,
-  provider-accepted controlled evidence. An existing opt-in test alert
+  provider-accepted controlled evidence. An existing opt-in test alert or first-attempt failure email
   with a valid provider receipt can supply that evidence independently of
   the worker heartbeat. Config sync compares the persisted worker and
   provider identities without accessing the provider credential. No test or diagnostic mail is sent
