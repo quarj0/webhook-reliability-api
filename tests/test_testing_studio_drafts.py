@@ -138,7 +138,8 @@ def test_testing_draft_scope_revision_and_modes_remain_exact(scope):
     assert client.get(f"/control/v2/projects/{production.pk}/studio-draft/").status_code == 403
     production_path = f"/control/v2/projects/{production.pk}/studio-draft/"
     assert live_client.get(production_path).data["draft"] is None
-    assert live_client.get(production_path.replace("/control/v2/", "/control/v1/")).status_code == 404
+    legacy_path = production_path.replace("/control/v2/", "/control/v1/")
+    assert live_client.get(legacy_path).status_code == 404
     second = get_user_model().objects.create_user(username="testing-draft-other")
     AccountMembership.objects.create(account=account, user=second, role="developer")
     second_client, _ = browser(account, second)

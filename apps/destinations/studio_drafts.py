@@ -78,13 +78,19 @@ class StudioDraftInput(serializers.Serializer):
         # approved dispatch grammar/UTF-8 byte cap and original JSON bytes.
         event_type, payload = attrs["event_type"], attrs["payload_json"]
         if not event_type.strip() or not re.fullmatch(r"[ -~]{1,160}", event_type):
-            raise serializers.ValidationError({"event_type": "Enter 1–160 printable ASCII characters."})
+            raise serializers.ValidationError({
+                "event_type": "Enter 1–160 printable ASCII characters.",
+            })
         try:
             if len(payload.encode("utf-8")) > 256 * 1024:
                 raise ValueError
-            json.loads(payload, parse_int=str, parse_float=str, parse_constant=_invalid_json_constant)
+            json.loads(
+                payload, parse_int=str, parse_float=str, parse_constant=_invalid_json_constant,
+            )
         except (ValueError, UnicodeError, RecursionError):
-            raise serializers.ValidationError({"payload_json": "Enter valid JSON up to 256 KiB."}) from None
+            raise serializers.ValidationError({
+                "payload_json": "Enter valid JSON up to 256 KiB.",
+            }) from None
         return attrs
 
 class StudioDraftThrottle(UserRateThrottle):
