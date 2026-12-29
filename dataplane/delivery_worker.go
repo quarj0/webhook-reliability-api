@@ -217,7 +217,9 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		target.payloadContract = frozen.Contract
 		target.authMode = frozen.AuthMode
 	}
-	req, err := signedDeliveryRequest(ctx, target, job, time.Now())
+	httpCtx, cancelHTTP := context.WithCancel(ctx)
+	defer cancelHTTP()
+	req, err := signedDeliveryRequest(httpCtx, target, job, time.Now())
 	if errors.Is(err, errDeliveryPayloadContract) {
 		result.failureType = "invalid_payload_contract"
 		result.outcome = "failed"
@@ -280,9 +282,7 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		result.status = &response.StatusCode
 		result.responseHeaderEvidence = deliveryResponseEvidence(response)
 		retryAfter = response.Header.Get("Retry-After")
-		// Reuse connections for small responses without retaining receiver data.
-		_, _ = io.CopyN(io.Discard, response.Body, 4096)
-		_ = response.Body.Close()
+		finishReceiverBody(response, cancelHTTP)
 	} else {
 		switch {
 		case errors.Is(err, errProxyUnavailable):
@@ -320,4 +320,16 @@ func (s postgresStore) verifyMTLSDeliveryClaim(ctx context.Context, job delivery
 		scope.project, job.mtlsWorkspace, scope.destination, job.mtlsGeneration, job.id, job.lease, digest[:],
 	).Scan(&valid)
 	return err == nil && valid
+}
+
+// Headers determine the outcome. A peer delaying its optional response body
+// must not occupy a delivery slot for the full request deadline.
+func finishReceiverBody(response *http.Response, cancel context.CancelFunc) {
+	defer response.Body.Close()
+	if response.Body == http.NoBody || response.ContentLength > 4096 {
+		return
+	}
+	timer := time.AfterFunc(100*time.Millisecond, cancel)
+	defer timer.Stop()
+	_, _ = io.CopyN(io.Discard, response.Body, 4096)
 }
