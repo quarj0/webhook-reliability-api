@@ -1,0 +1,88 @@
+name: Dormant auth schema forward histories
+on:
+  push:
+    branches:
+      - review/main-auth-schema-prerequisite-20261227
+      - review/main-paid-security-auth-prerequisite-20261227
+      - review/main-dormant-dashboard-schema-20261229
+permissions:
+  contents: read
+jobs:
+  postgres-histories:
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/review/main-auth-schema-prerequisite-20261227' || github.ref == 'refs/heads/review/main-paid-security-auth-prerequisite-20261227' || github.ref == 'refs/heads/review/main-dormant-dashboard-schema-20261229')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-auth-history-ci
+          POSTGRES_DB: hookstride_auth_main
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_auth_main"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:disposable-auth-history-ci@127.0.0.1:55432/hookstride_auth_main
+    steps:
+      - name: Require disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Create separate disposable database history
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_auth_main -c 'CREATE DATABASE hookstride_auth_dev'
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Rehearse fresh SQLite graph before any CLI trigger can reference rebuilt tables
+        run: |
+          set -euo pipefail
+          test ! -e db.sqlite3
+          env -u DATABASE_URL -u POSTGRES_HOST uv run python manage.py migrate --noinput --verbosity 0
+          env -u DATABASE_URL -u POSTGRES_HOST uv run python manage.py migrate --check --noinput
+      - name: Rehearse reviewed auth, paid security and CLI schema on exact main and DEV prefixes
+        run: |
+          set -euo pipefail
+          AUTH_SCHEMA_CI_HISTORY=main uv run python manage.py shell -c 'exec(open("scripts/ci/rehearse_auth_schema_histories.py").read())' | tee "$RUNNER_TEMP/auth-main.log"
+          AUTH_SCHEMA_CI_HISTORY=dev DATABASE_URL=postgresql://ci:disposable-auth-history-ci@127.0.0.1:55432/hookstride_auth_dev uv run python manage.py shell -c 'exec(open("scripts/ci/rehearse_auth_schema_histories.py").read())' | tee "$RUNNER_TEMP/auth-dev.log"
+          grep -F 'PASS exact auth controller plan/apply/empty, old-writer default and backup ACL' "$RUNNER_TEMP/auth-main.log"
+          grep -F 'PASS: main branch auth history' "$RUNNER_TEMP/auth-main.log"
+          grep -F 'PASS: dev branch auth history' "$RUNNER_TEMP/auth-dev.log"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Verify same-database Go restricted authority remains byte-exact
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          admin() { docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_auth_main "$@"; }
+          admin -c "CREATE ROLE dashboard_ci_owner LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 'synthetic-dashboard-ci-only'"
+          admin -c 'CREATE DATABASE hookstride_dashboard_go OWNER dashboard_ci_owner'
+          admin -c 'REVOKE CONNECT ON DATABASE hookstride_dashboard_go FROM PUBLIC'
+          admin -c 'GRANT CONNECT ON DATABASE hookstride_dashboard_go TO hookstride_backup'
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U dashboard_ci_owner -d hookstride_dashboard_go -c 'GRANT USAGE ON SCHEMA public TO hookstride_backup; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO hookstride_backup; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON SEQUENCES TO hookstride_backup'
+          (cd dataplane && go build -o "$RUNNER_TEMP/dashboard-go" .)
+          export DASHBOARD_SCHEMA_GO_BINARY="$RUNNER_TEMP/dashboard-go"
+          export DASHBOARD_SCHEMA_ADMIN_DSN='postgresql://ci:disposable-auth-history-ci@127.0.0.1:55432/hookstride_dashboard_go?sslmode=disable'
+          export DATABASE_URL='postgresql://dashboard_ci_owner:synthetic-dashboard-ci-only@127.0.0.1:55432/hookstride_dashboard_go?sslmode=disable'
+          uv run python manage.py shell -c 'exec(open("scripts/ci/rehearse_dashboard_go_acl.py").read())' | tee "$RUNNER_TEMP/dashboard-go.log"
+          grep -Fx 'PASS actual same-DB non-superuser owner, restricted Go ACL catalog unchanged' "$RUNNER_TEMP/dashboard-go.log"
