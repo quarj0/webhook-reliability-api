@@ -107,13 +107,16 @@ class PollingInstallerTests(TestCase):
 
         output = io.StringIO()
         options = SimpleNamespace(apply=True, **{name: name for name in records})
-        with patch.dict(install.__globals__, run=run,
-                        inspect=lambda name, service: records[name],
-                        env=lambda record, key: environment.get(key, ""),
-                        volume=lambda record: record["Id"],
-                        control_network=lambda *records: "private"), redirect_stdout(output):
-            with patch("secrets.token_hex", return_value=secret):
-                install(options)
+        with (
+            patch.dict(install.__globals__, run=run,
+                       inspect=lambda name, service: records[name],
+                       env=lambda record, key: environment.get(key, ""),
+                       volume=lambda record: record["Id"],
+                       control_network=lambda *records: "private"),
+            redirect_stdout(output),
+            patch("secrets.token_hex", return_value=secret),
+        ):
+            install(options)
         self.assertIn("Provisioning restricted polling login.", output.getvalue())
         self.assertIn("Verifying restricted polling login over TLS.", output.getvalue())
         self.assertNotIn(secret, output.getvalue())
