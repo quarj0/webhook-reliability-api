@@ -882,6 +882,9 @@ def test_dashboard_managed_source_routes_only_through_go(
     }
     if provider == "shopify":
         config["signing_secret"] = secret
+    # Bootstrap the free receiver before the upgrade. A paid workspace
+    # must use the fleet projection instead of the free pilot command.
+    call_command("sync_go_project", project=project.id, enable_delivery=True)
     source = control.post(sources, config, format="json")
     assert source.status_code == 201, source.json()
     assert source.json()["ingest_origin"] == settings.GO_EVENT_API_ORIGIN
@@ -892,7 +895,11 @@ def test_dashboard_managed_source_routes_only_through_go(
     else:
         secret = source.json()["signing_secret"]
     assert secret not in control.get(sources).content.decode()
-    assert source.json()["advanced_conditions"] is True
+    assert source.json()["advanced_conditions"] is False
+    ProjectSubscription.objects.create(
+        project=project, provider="direct", plan_code="team", status="active",
+    )
+    assert control.get(sources).json()["sources"][0]["advanced_conditions"] is True
     conditions = {"mode": "all", "rules": [
         {"path": "test", "op": "eq", "value": True},
         {"path": "id", "op": "exists"},
@@ -931,7 +938,17 @@ def test_dashboard_managed_source_routes_only_through_go(
     assert probe.status_code == 404
     assert probe.headers["X-Hookstride-Managed-Ingress"] == "1"
 
-    call_command("sync_go_project", project=project.id, enable_delivery=True)
+    from apps.controlplane.go_inbound_sync import (
+        seal_managed_source_projection,
+        sync_inbound_sources,
+    )
+
+    def publish_sources():
+        sealed, revisions = seal_managed_source_projection(project.pk, b"i" * 32, fleet=True)
+        with psycopg.connect(dsn) as target, target.cursor() as cursor:
+            assert sync_inbound_sources(cursor, project.pk, sealed, revisions=revisions)
+
+    publish_sources()
     raw = b'{"id":"fixture","type":"hookstride.synthetic.delivery","test":true}'
     headers = {"Content-Type": "application/json"}
     if provider == "shopify":
@@ -972,7 +989,7 @@ def test_dashboard_managed_source_routes_only_through_go(
         assert rejection.status_code == 200, rejection.text
         assert rejection.json()["routed"] == 0
         Endpoint.objects.filter(pk=endpoint.pk).update(is_active=False)
-        call_command("sync_go_project", project=project.id, enable_delivery=True)
+        publish_sources()
         assert go.post(path, content=raw, headers=headers).status_code == 404
 
 
@@ -980,7 +997,6 @@ def test_dashboard_managed_source_routes_only_through_go(
 def test_dashboard_reads_go_history_without_sharing_credentials(
     staging_project, monkeypatch, settings, tmp_path, request
 ):
-    monkeypatch.setenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED", "1")
     go, dsn = request.getfixturevalue("go_intake")
     project = staging_project()
     endpoint = Endpoint.objects.create(
@@ -1003,7 +1019,7 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     payload = {"token": "private-payload", "room": 42, "probe_id": probe_id}
     api_auth = {"Authorization": f"Bearer {api_key}"}
     accepted = go.post(
-        "/go/api/v1/events/",
+        "/api/v2/events/",
         headers={**api_auth, "Idempotency-Key": "synthetic-" + probe_id},
         json={
             "endpoint": str(endpoint.id),
@@ -1021,10 +1037,10 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
         "X-Hookstride-Project": str(project.id),
     }
     assert go.get(lookup, headers=service_auth).status_code == 200
-    assert go.get("/go" + lookup, headers=service_auth).status_code == 401
-    assert go.get("/go" + lookup, headers=api_auth).status_code == 200
-    health = go.get("/go/health/")
-    assert health.json() == {"status": "ok", "runtime": "go"}
+    assert go.get(lookup.replace("/v1/", "/v2/"), headers=service_auth).status_code == 401
+    assert go.get(lookup.replace("/v1/", "/v2/"), headers=api_auth).status_code == 200
+    health = go.get("/api/v2/health/")
+    assert health.json() == {"status": "ok", "runtime": "go", "api_version": "v2"}
     with signed_receiver_proxy(tmp_path, endpoint.signing_secret) as (proxy, cert, receipts):
         with subprocess.Popen(
             [os.environ["HOOKSTRIDE_DATA_PLANE_TEST_BINARY"], "deliver-project"],
@@ -1103,7 +1119,12 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     assert json_export["Cache-Control"] == "private, no-store"
     assert json_export.json() == {"results": [detail.json()], "truncated": False, "limit": 200}
     assert control.get(root + "events/export/", {"origin": "incoming"}).status_code == 404
-    assert control.post(root + "events/" + event_id + "/replay/").status_code == 409
+    replay_url = root + "events/" + event_id + "/replay/"
+    assert control.post(replay_url).status_code == 400
+    blocked = control.post(replay_url, {"request_id": str(uuid4())}, format="json")
+    # History access alone cannot grant replay authority on a pilot project.
+    assert project.django_admission_epoch is None
+    assert blocked.status_code == 404, blocked.json()
 
     api_headers = {"Authorization": f"Bearer {read_token}", "X-Hookstride-Project": str(project.id)}
     assert go.post("/api/v1/events/", headers=api_headers).status_code == 401
@@ -1182,7 +1203,7 @@ def test_dashboard_history_during_concurrent_go_writes(
     """Exercise the real Go process and independent Django dashboard session."""
     from concurrent.futures import ThreadPoolExecutor
 
-    monkeypatch.setenv("HOOKSTRIDE_GO_PROJECT_ADMISSION", "1")
+    monkeypatch.setenv("HOOKSTRIDE_GO_SHARED_ADMISSION", "1")
     monkeypatch.setenv("HOOKSTRIDE_GO_AUTH_POOL_MAX_CONNS", "2")
     monkeypatch.setenv("HOOKSTRIDE_GO_BOUNDED_AUTH_WAIT", "1")
     go, dsn = request.getfixturevalue("go_intake")
@@ -1601,6 +1622,23 @@ def test_scoped_event_key_control_to_go_projection(
         assert client.get(path, headers=headers).status_code == 200
         assert client.post(path + "replay/", headers=headers).status_code == 401
         assert client.get("/api/v2/stats/", headers=headers).status_code == 401
+
+        # Re-publish through the Django projection before each expiry.
+        # The Go authorizer must still return the original receipt.
+        previous = None
+        for _ in range(3):
+            project_keys()
+            with psycopg.connect(dsn) as target:
+                deadline, fresh = target.execute(
+                    """SELECT expires_at, expires_at > now()
+                              AND expires_at <= now()+interval '2 minutes'
+                       FROM hookstride_data.api_keys WHERE digest=%s AND project_id=%s""",
+                    (scoped_go_digest(bytes.fromhex(key.key_hash)), project.pk),
+                ).fetchone()
+            assert fresh and (previous is None or deadline > previous)
+            previous = deadline
+            retry = client.post("/api/v2/events/", headers=headers, json=body)
+            assert retry.status_code == 200 and retry.json()["id"] == accepted.json()["id"]
 
         # Model the observed short target lease near a renewal deadline, while
         # the authoritative source credential remains active for thirty days.
