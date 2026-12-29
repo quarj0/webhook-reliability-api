@@ -609,7 +609,8 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                        %s,%s,%s,%s,'telegram',%s,'64233','telegram.update',%s,false,%s,%s,%s,
                        'api-qa.example.com',%s)""",
                     (source.pk,project.pk,activation,snapshot,body,expired_receipt,uuid4(),
-                     hashlib.sha256(uuid4().bytes).digest(),timezone.now(),profile),
+                     hashlib.sha256(uuid4().bytes).digest(),
+                     timezone.now().replace(microsecond=0),profile),
                 )
                 self.assertEqual(cursor.fetchone(),(True,))
             # The prior full fixture already approved the exact Team policy
