@@ -140,3 +140,86 @@ test("signed-in public support opens the authorized account ticket and transcrip
   expect(supportRequests).toContain("?page=1");
   expect(supportRequests).toContain("?ticket=c01a0000-0000-4000-8000-000000000001");
 });
+
+test("authenticated Support tables keep readable dashboard colors and scroll within mobile panel", async ({ context, page }) => {
+  const site = "http://127.0.0.1:3213";
+  const workspaceId = "22222222-2222-2222-2222-222222222222";
+  const projectId = "11111111-1111-1111-1111-111111111111";
+  const userId = "70ab5928-40d4-4d30-8f20-9f75851fc912";
+  const secret = process.env.HOOKSTRIDE_SESSION_SECRET || "replacement-dashboard-test-only-session-secret-123456789";
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", createHash("sha256").update(secret).digest(), iv);
+  const body = Buffer.concat([cipher.update(JSON.stringify({
+    version: 1, token: "whrctl_fixture_not_a_real_token", expiresAt: Date.now() + 600_000,
+  })), cipher.final()]);
+  await context.addCookies([{
+    name: "hookstride_web_session", value: Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64url"),
+    url: site, httpOnly: true,
+  }]);
+  const markdown = [
+    "Possible causes:",
+    "",
+    "| Possible cause | How to confirm | Fix |",
+    "| --- | --- | --- |",
+    "| **Signing secret mismatch** | Check the receiver configuration. | Update the signing secret. |",
+    "| Clock skew | Compare the current timestamp. | Use `date` to verify the clock. |",
+    "| Wrong header | Check the actual delivery request. | Follow the documented signature format. |",
+  ].join("\n");
+  await page.route("**/*", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.hostname !== "127.0.0.1") return route.abort();
+    if (url.pathname === "/api/dashboard/delivery-stream") return route.fulfill({ status: 204 });
+    if (url.pathname === "/api/dashboard/live") {
+      const section = url.searchParams.get("section");
+      if (section === "destinations") return route.fulfill({ json: { results: [], count: 0, hasNext: false, capabilities: {} } });
+      if (section === "logs") return route.fulfill({ json: { results: [], count: 0, hasNext: false } });
+      if (section) return route.fulfill({ json: { usage: { allowance: { effective_plan: "team", events_remaining: 37 } }, metrics: null } });
+      return route.fulfill({ json: {
+        user: { id: userId, public_id: userId, email: "fixture@example.invalid", first_name: "Fixture", last_name: "User" },
+        memberships: [{ account_id: workspaceId, account_name: "Fixture Workspace", role: "owner" }],
+        projects: [{ id: projectId, account_id: workspaceId, account_name: "Fixture Workspace", name: "Backend Project", slug: "backend-project", environment: "production", role: "owner", is_active: true }],
+      } });
+    }
+    if (url.pathname === "/api/support/ai") {
+      if (request.method() === "POST") {
+        expect(request.postDataJSON().project_id).toBe(projectId);
+        return route.fulfill({ contentType: "text/event-stream", body:
+          'event: start\ndata: {"conversation":"fixture-table"}\n\nevent: delta\ndata: ' +
+          JSON.stringify({ text: markdown }) + '\n\nevent: done\ndata: {"id":"fixture-message"}\n\n' });
+      }
+      return route.fulfill({ json: { conversations: [] } });
+    }
+    if (url.pathname === "/api/support/announcements") return route.fulfill({ json: { announcements: [] } });
+    if (url.pathname.startsWith("/api/support")) return route.fulfill({ status: 404, json: {} });
+    return route.continue();
+  });
+
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto("/dashboard?mode=production&section=support");
+  await expect(page.getByRole("heading", { name: "HookStride AI Diagnostics Assistant" })).toBeVisible();
+  await page.getByPlaceholder("Ask about delivery errors, auto-replay policies, HMAC verification...").fill("Why did my event fail?");
+  await page.getByRole("button", { name: "Ask AI", exact: true }).click();
+  const answer = page.locator(".hs-dashboard-support-answer");
+  const table = answer.locator(".hs-support-table");
+  const scroll = answer.locator(".hs-support-table-scroll");
+  await expect(table.getByRole("columnheader", { name: "Possible cause" })).toBeVisible();
+  await expect(table.locator("tbody tr")).toHaveCount(3);
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect(table.locator("th").first()).toHaveCSS("background-color", "rgb(24, 24, 27)");
+    await expect(table.locator("th").first()).toHaveCSS("color", "rgb(228, 228, 231)");
+    await expect(table.locator("tbody tr").nth(0).locator("td").first()).toHaveCSS("background-color", "rgb(9, 9, 11)");
+    await expect(table.locator("tbody tr").nth(1).locator("td").first()).toHaveCSS("background-color", "rgb(17, 17, 19)");
+    await expect(table.locator("tbody tr").nth(1).locator("td").first()).toHaveCSS("color", "rgb(212, 212, 216)");
+    await expect(table.locator("code")).toHaveCSS("background-color", "rgb(39, 39, 42)");
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(scroll).toHaveCSS("overflow-x", "auto");
+  await expect.poll(async () => {
+    const bounds = await scroll.boundingBox();
+    return bounds !== null && bounds.x >= 0 && bounds.x + bounds.width <= 390;
+  }).toBe(true);
+  await expect.poll(() => scroll.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+});
