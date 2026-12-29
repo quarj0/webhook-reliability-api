@@ -46,7 +46,11 @@ from apps.ingress.models import (
     ReferenceRegistrationKey,
     new_source_secret,
 )
-from apps.ingress.native_setup import NATIVE_SETUP_HEADER, NATIVE_SETUP_PROVIDERS
+from apps.ingress.native_setup import (
+    NATIVE_SETUP_HEADER,
+    NATIVE_SETUP_PROVIDERS,
+    valid_native_secret,
+)
 from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint, Project
@@ -358,7 +362,7 @@ def _require_native_credential(project, provider, secret, *, origin):
     base, providers = _native_setup(project, origin)
     if provider not in providers:
         raise ValidationError({"provider": "This source cannot be set up for this project."})
-    if len(secret.strip()) < 16:
+    if not valid_native_secret(provider, secret):
         raise ValidationError({"signing_secret": "Enter the provider webhook secret."})
     return base
 

@@ -41,6 +41,23 @@ type inboundBatchAcceptor interface {
 	acceptInboundBatch(context.Context, inboundSource, []inboundMessage) ([]inboundResult, error)
 }
 
+// Standard Webhooks signs all three exact inputs. Refuse ambiguous duplicate
+// headers before verification; use the verified header identity, never a
+// payload id supplied independently of the provider's notification identity.
+func standardWebhookIdentity(headers http.Header) (string, bool) {
+	for _, name := range []string{"Webhook-Id", "Webhook-Timestamp", "Webhook-Signature"} {
+		values := headers.Values(name)
+		if len(values) != 1 || values[0] == "" || strings.TrimSpace(values[0]) != values[0] {
+			return "", false
+		}
+	}
+	id := headers.Get("Webhook-Id")
+	if len(id) > 255 || strings.ContainsFunc(id, func(r rune) bool { return r < 33 || r > 126 }) {
+		return "", false
+	}
+	return id, true
+}
+
 func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 	id := strings.ToLower(r.PathValue("source"))
 	src, ok := a.sources[id]
@@ -92,6 +109,15 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var standardID string
+	if src.Provider == "standard_webhooks" {
+		var valid bool
+		standardID, valid = standardWebhookIdentity(r.Header)
+		if !valid {
+			writeError(w, 401, "webhook signature rejected")
+			return
+		}
+	}
 	if !inboundSignature(src.Provider, src.Secret, enrichSourceHeaders(r), body, time.Now()) {
 		writeError(w, 401, "webhook signature rejected")
 		return
@@ -126,6 +152,9 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return
+	}
+	if standardID != "" {
+		msg.Key = standardID
 	}
 	result, err := a.inbound.acceptInbound(r.Context(), src, msg)
 	if err != nil {
@@ -225,6 +254,13 @@ func parseInboundContent(src inboundSource, body []byte, media string) (inboundM
 		// retain the raw-body fingerprint as the idempotency key.
 	case "braintree":
 		// The verified notification kind was extracted from bt_payload above.
+	case "standard_webhooks":
+		// The HTTP entrypoint independently binds the signed Webhook-Id.
+		// A payload id is not the Standard Webhooks notification identity.
+		msg.Type = str(data["type"])
+		if msg.Type == "" {
+			msg.Type = str(data["event_type"])
+		}
 	default:
 		msg.Type = providerEventType(src.Provider, data)
 		if msg.Type == "" {

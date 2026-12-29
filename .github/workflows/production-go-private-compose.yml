@@ -240,6 +240,21 @@ jobs:
           '
           if uv run --frozen python manage.py production_expand_schema --expected-database wrong_database; then exit 1; fi
 
+      - name: Verify exact native Standard Webhooks setup in disposable PostgreSQL
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          export DATABASE_URL="postgresql://ci:disposable-bootstrap-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture"
+          uv run --frozen pytest -q --junitxml="$RUNNER_TEMP/native-standard.xml" tests/test_go_project_sync.py -k 'native_source_setup_requires_project_authority_and_capable_edge or native_source_rollout_does_not_expand_legacy_create_serializer'
+          python3 - "$RUNNER_TEMP/native-standard.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          tests = ET.parse(sys.argv[1]).findall(".//testcase")
+          assert len(tests) == 4 and all(len(t) == 0 for t in tests)
+          assert any("standard_webhooks" in t.attrib["name"] for t in tests)
+          PY
+
       - name: Rehearse exact reviewed forward migration authority
         env:
           PG_PORT: ${{ job.services.postgres.ports[5432] }}

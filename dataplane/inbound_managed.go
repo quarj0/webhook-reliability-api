@@ -20,14 +20,25 @@ type managedInboundSources struct {
 	project      string
 	cipher       cipher.AEAD
 	commissioned bool
-	commitKey []byte
+	commitKey    []byte
 }
 
 // Keep the rollout set narrower than the public verifier registry.
-var managedNativeSetupProviders = []string{"checkout", "sumsub"}
+var managedNativeSetupProviders = []string{"checkout", "sumsub", "standard_webhooks"}
 
 func managedNativeSetupHeader() string {
 	return strings.Join(managedNativeSetupProviders, ",")
+}
+
+// Standard Webhooks authenticates a binary HMAC secret, not the printable
+// whsec_ wrapper. Admit only one canonical bounded encoding in managed setup.
+func validManagedStandardSecret(secret string) bool {
+	if !strings.HasPrefix(secret, "whsec_") || len(secret) > 255 {
+		return false
+	}
+	encoded := strings.TrimPrefix(secret, "whsec_")
+	raw, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	return err == nil && len(raw) >= 16 && len(raw) <= 64 && base64.StdEncoding.EncodeToString(raw) == encoded
 }
 
 func validManagedProvider(source inboundSource, commissioned bool) bool {
@@ -42,8 +53,11 @@ func validManagedProvider(source inboundSource, commissioned bool) bool {
 		}
 		for _, provider := range managedNativeSetupProviders {
 			if source.Provider == provider {
-				_, registered := defaultSourceReg.Get(provider)
-				return registered
+				spec, registered := defaultSourceReg.Get(provider)
+				if provider == "standard_webhooks" && !validManagedStandardSecret(source.Secret) {
+					return false
+				}
+				return registered && spec.Verified
 			}
 		}
 		return false
