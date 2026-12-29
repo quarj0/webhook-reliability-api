@@ -19,7 +19,7 @@ from apps.controlplane.models import (
 )
 from apps.destinations.models import StudioDraft
 from apps.destinations.studio_drafts import _decrypt
-from apps.ingress.models import TestingWorkspaceProject
+from apps.ingress import models as testing_models
 from apps.projects.deletion import deactivate_project
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
 
@@ -43,7 +43,7 @@ class StudioDraftTests(TestCase):
         self.sibling = Project.objects.create(
             account=self.workspace, name="Sibling", slug="sibling",
         )
-        self.testing = TestingWorkspaceProject.objects.create(
+        self.testing = testing_models.TestingWorkspaceProject.objects.create(
             account=self.workspace, name="Testing",
         )
         self.member = self.membership(self.user)
@@ -66,14 +66,14 @@ class StudioDraftTests(TestCase):
             account=self.workspace, user=user, role=AccountMembership.Role.DEVELOPER,
         )
 
-    def session(self, user, name="Dashboard session"):
+    def session(self, user, name="Dashboard session", *, actor=None):
         token, raw = ControlToken.issue(
             user=user, name=name, expires_at=timezone.now() + timedelta(minutes=5),
         )
         client = APIClient()
         client.credentials(
             HTTP_AUTHORIZATION=f"Bearer {raw}",
-            HTTP_X_HOOKSTRIDE_STUDIO_ACTOR=str(UserPublicIdentity.for_user(user)),
+            HTTP_X_HOOKSTRIDE_STUDIO_ACTOR=str(UserPublicIdentity.for_user(actor or user)),
             HTTP_X_HOOKSTRIDE_STUDIO_WORKSPACE=str(self.workspace.pk),
             HTTP_X_HOOKSTRIDE_PROJECT_ENVIRONMENT="v1:production",
         )
@@ -131,9 +131,9 @@ class StudioDraftTests(TestCase):
         self.assertEqual(StudioDraft.objects.count(), 1)
         second, _ = self.session(self.second)
         self.assertIsNone(second.get(self.url()).data["draft"])
-        self.assertEqual(second.get(
-            self.url(), HTTP_X_HOOKSTRIDE_STUDIO_ACTOR=str(UserPublicIdentity.for_user(self.user)),
-        ).status_code, 403)
+        # The newly signed-in user carries an earlier tab's actor header.
+        stale_actor, _ = self.session(self.second, actor=self.user)
+        self.assertEqual(stale_actor.get(self.url()).status_code, 403)
         self.assertIsNone(self.client.get(self.url(self.sibling)).data["draft"])
         self.assertEqual(self.client.get(self.url(self.testing)).status_code, 404)
         self.assertEqual(self.client.put(
