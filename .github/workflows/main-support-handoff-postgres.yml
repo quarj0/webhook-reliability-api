@@ -1,0 +1,79 @@
+name: Main scoped support handoff PostgreSQL
+on:
+  push:
+    branches: [main, review/main-explicit-support-handoff-20261229]
+    paths:
+      - apps/support/**
+      - apps/operator_dashboard/desk.py
+      - tests/test_support_human_handoff.py
+      - tests/test_support_handoff_ops.py
+      - tests/test_support_system.py
+      - tests/test_operator_dashboard.py
+      - .github/workflows/main-support-handoff-postgres.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - apps/support/**
+      - apps/operator_dashboard/desk.py
+      - tests/test_support_human_handoff.py
+      - tests/test_support_handoff_ops.py
+      - tests/test_support_system.py
+      - tests/test_operator_dashboard.py
+      - .github/workflows/main-support-handoff-postgres.yml
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: fixture-only-main-dashboard
+          POSTGRES_DB: hookstride_dashboard_fixture
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_dashboard_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:fixture-only-main-dashboard@127.0.0.1:55432/hookstride_dashboard_fixture
+    steps:
+      - run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Verify actual existing main schema and isolated PostgreSQL
+        run: |
+          uv run python manage.py shell -c 'from django.db import connection; connection.ensure_connection(); assert connection.vendor == "postgresql"; assert connection.pg_version == 180007; assert connection.settings_dict["HOST"] == "127.0.0.1"; assert connection.settings_dict["NAME"] == "hookstride_dashboard_fixture"'
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Verify actual customer handoff and private operator scope
+        run: |
+          set -euo pipefail
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/support.xml" \
+            tests/test_support_human_handoff.py tests/test_support_handoff_ops.py \
+            tests/test_support_system.py::SupportAPITests::test_unconfigured_ai_does_not_create_orphan_chat \
+            tests/test_support_system.py::SupportAPITests::test_rejects_keys_before_model_call \
+            tests/test_operator_dashboard.py::test_in_app_ops_reply_claim_version_and_legacy_assigned_write_fence
+          python3 - "$RUNNER_TEMP/support.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases=ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          names={case.attrib["name"].split(" (",1)[0] for case in cases}
+          assert len(names)==12
+          assert {
+              "test_exact_first_request_queues_once_bypasses_ai_and_never_sends_mail",
+              "test_read_only_mode_zero_key_and_late_scope_refuse_without_ticket",
+              "test_concurrent_first_and_existing_requests_get_same_ticket",
+              "test_concurrent_explicit_handoff_queued_claimed_and_replied_once",
+              "test_in_app_ops_reply_claim_version_and_legacy_assigned_write_fence",
+          } <= names
+          assert not any(case.findall("skipped") for case in cases)
+          PY

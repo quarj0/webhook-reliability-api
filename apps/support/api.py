@@ -4,10 +4,11 @@ import json
 import logging
 import re
 import uuid
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 import httpx
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.core import signing
 from django.core.cache import cache
 from django.db import transaction
@@ -24,10 +25,11 @@ from rest_framework.views import APIView
 
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
+from apps.controlplane.models import AccountMembership, ControlToken
 from apps.events import go_history
 from apps.security.passwordless import digest
 from apps.webhooks.log_redaction import CREDENTIAL_PATTERN
-from apps.webhooks.models import DeliveryAttempt, Event
+from apps.webhooks.models import Account, DeliveryAttempt, Event, Project
 
 from .ai import stream_answer
 from .conversation_assistance import (
@@ -50,10 +52,16 @@ from .diagnostics import (
     is_diagnostics_question,
 )
 from .followups import contextual_answer, followup_kind
-from .intents import canned_answer, usage_policy_answer
+from .intents import canned_answer, requests_human_support, usage_policy_answer
 from .knowledge import PROVIDERS, STORE, direct_reviewed_reply, retrieve, reviewed_reply
-from .lifecycle import conflicting_handover, lock_staff_ticket
-from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
+from .lifecycle import conflicting_handover, is_automatic_handoff, lock_staff_ticket
+from .models import (
+    SupportConversation,
+    SupportHandoffReceipt,
+    SupportMessage,
+    SupportTicket,
+    SupportTicketNote,
+)
 from .policy import (
     AUTH_HEADER_CREDENTIAL_RE,
     PRIVATE_REPLY,
@@ -167,6 +175,17 @@ def conversation_token(conversation):
     return signing.dumps({"id": str(conversation.pk)}, salt=SALT, compress=True)
 
 
+def _signed_conversation_id(request, token):
+    try:
+        data = signing.loads(
+            token, salt=SALT,
+            max_age=30 * 24 * 3600 if request.user.is_authenticated else 24 * 3600,
+        )
+        return uuid.UUID(data["id"])
+    except (signing.BadSignature, KeyError, ValueError, TypeError):
+        raise PermissionDenied("Conversation expired or unavailable.") from None
+
+
 def get_conversation(request, token, *, project=None):
     try:
         data = signing.loads(
@@ -238,7 +257,223 @@ def sse(name, data):
     return "event: " + name + "\ndata: " + payload + "\n\n"
 
 
+_ACTIVE_TICKET = (SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS)
+_EVENT_STATES = {"pending", "delivering", "delivered", "failed"}
+
+
+def chat_stream(items):
+    response = StreamingHttpResponse(items, content_type="text/event-stream")
+    response["Cache-Control"] = "no-store, no-transform"
+    response["X-Accel-Buffering"] = "no"
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+    return response
+
+
+def _handoff_context(project, event_id, *, topic="other"):
+    # Use only scoped, verified IDs/enums/timestamps, never a model-generated
+    # summary, labels from submitted text, or receiver details.
+    lines = ["The customer explicitly requested a human in Support chat."]
+    if topic != "other":
+        lines.append(f"Topic: {topic}.")
+    if project is None:
+        return "\n".join(lines)
+    lines.append(f"Project reference: {project.pk}")
+    if not event_id:
+        return "\n".join(lines)
+    if go_history.uses_go_history(project):
+        try:
+            evidence = go_history.support_delivery_evidence(project, event_id)
+        except go_history.GoHistoryUnavailable:
+            return "\n".join(lines)
+        recent = evidence.get("recent_event")
+        event_status = recent.get("status") if isinstance(recent, dict) else None
+        if isinstance(event_status, str) and event_status in _EVENT_STATES:
+            lines.extend((f"Event reference: {event_id}", f"Status at handoff: {event_status}"))
+        return "\n".join(lines)
+    event = Event.objects.filter(pk=event_id, endpoint__project=project).values(
+        "endpoint_id", "status", "created_at",
+    ).first()
+    if event and event["status"] in _EVENT_STATES:
+        lines.extend((
+            f"Event reference: {event_id}",
+            f"Destination reference: {event['endpoint_id']}",
+            f"Status at handoff: {event['status']}",
+            "Event created (UTC): " + event["created_at"].astimezone(UTC).isoformat(),
+        ))
+    return "\n".join(lines)
+
+
+def _visible_active_ticket(user, conv):
+    from .human import ticket_scope_is_readable
+
+    ticket = SupportTicket.objects.filter(
+        user=user, conversation=conv, in_app=True, status__in=_ACTIVE_TICKET,
+    ).order_by("-created_at").first()
+    if ticket is not None and not ticket_scope_is_readable(user, ticket):
+        raise PermissionDenied("Conversation unavailable.")
+    return ticket
+
+
+def _handoff_conflict(ticket):
+    return Response(
+        {"detail": "Human support is handling this conversation. Open your support tickets.",
+         "human_ticket_id": str(ticket.pk)},
+        status=409, headers={"Cache-Control": "private, no-store"},
+    )
+
+
+def _handoff_actor(request, user, project):
+    """Lock current account/session and project membership before durable handoff."""
+    current = get_user_model().objects.select_for_update().filter(
+        pk=user.pk, is_active=True,
+    ).first()
+    if current is None:
+        raise PermissionDenied("Conversation unavailable.")
+    auth = ControlToken.objects.select_for_update().filter(
+        pk=request.auth.pk, user=current, token_hash=request.auth.token_hash,
+    ).first()
+    if auth is None or not auth.is_usable():
+        raise PermissionDenied("Conversation unavailable.")
+    fresh = ControlPlaneTokenAuthentication().authenticate(request)
+    if fresh is None or fresh[0].pk != current.pk or fresh[1].pk != auth.pk:
+        raise PermissionDenied("Conversation unavailable.")
+    if project is not None:
+        if not Account.objects.select_for_update().filter(
+            pk=project.account_id, is_active=True,
+        ).exists():
+            raise PermissionDenied("Conversation unavailable.")
+        if not Project.objects.select_for_update().filter(
+            pk=project.pk, account_id=project.account_id, is_active=True,
+        ).exists():
+            raise PermissionDenied("Conversation unavailable.")
+        member = AccountMembership.objects.select_for_update().filter(
+            user=current, account_id=project.account_id, is_active=True,
+        ).first()
+        if member is None or member.role not in AccountMembership.Role.values:
+            raise PermissionDenied("Conversation unavailable.")
+
+
+def _human_handoff(request, data):
+    if not request.user.is_authenticated:
+        return Response(
+            {"detail": "Sign in to request human support in chat, "
+                       "or use the support contact form."},
+            status=403, headers={"Cache-Control": "private, no-store"},
+        )
+    bucket(request, purpose="human-handoff", limit=8)
+    user = request.user
+    project = resolve_project(request, data.get("project_id"))
+    project_id = project.pk if project else None
+    account_id = project.account_id if project else None
+    signed = data.get("conversation")
+    signed_id = _signed_conversation_id(request, signed) if signed else None
+    request_id = data["handoff_request_id"]
+    # Receipt first, followed by conversation/ticket. A retry must not bind
+    # the same request ID to a different thread, even after transcript erasure.
+    from .human import owned_tickets, ticket_scope_is_readable
+
+    with transaction.atomic():
+        _handoff_actor(request, user, project)
+        receipt, _ = SupportHandoffReceipt.objects.get_or_create(
+            user=user, request_id=request_id, defaults={"requested_conversation_id": signed_id},
+        )
+        receipt = SupportHandoffReceipt.objects.select_for_update().get(pk=receipt.pk)
+        if receipt.requested_conversation_id != signed_id:
+            raise PermissionDenied("Conversation unavailable.")
+        if receipt.ticket_id:
+            ticket = owned_tickets(user).select_related("conversation").filter(
+                pk=receipt.ticket_id, project_id=project_id, account_id=account_id,
+            ).first()
+            if not ticket or not ticket_scope_is_readable(user, ticket):
+                raise PermissionDenied("Conversation unavailable.")
+            conv = ticket.conversation
+        else:
+            if signed_id:
+                conv = SupportConversation.objects.select_for_update().filter(
+                    pk=signed_id, user=user,
+                ).first()
+                if (not conv or conv.project_id != project_id or conv.account_id != account_id
+                        or not readable_lookup_scope(user, conv)):
+                    raise PermissionDenied("Conversation unavailable.")
+            else:
+                if project_id and not readable_project_scope(user, [str(project_id)]):
+                    raise PermissionDenied("Conversation unavailable.")
+                conv = SupportConversation.objects.create(
+                    user=user, account_id=account_id, project_id=project_id,
+                )
+            ticket = _visible_active_ticket(user, conv)
+            if ticket is None:
+                email = user.email or user.username
+                if not email:
+                    raise PermissionDenied("Support cannot verify the signed-in account.")
+                topic = data.get("handoff_topic", "other")
+                if topic == "other":
+                    if re.search(
+                        r"\b(?:billing|pricing|payment)\b", data["message"], re.I
+                    ):
+                        topic = "billing"
+                    elif re.search(r"\b(?:my account|account access)\b", data["message"], re.I):
+                        topic = "account"
+                    elif re.search(r"\b(?:delivery|webhooks?)\b", data["message"], re.I):
+                        topic = "integration"
+                categories = {
+                    "billing": SupportTicket.Category.BILLING,
+                    "account": SupportTicket.Category.ACCOUNT,
+                    "integration": SupportTicket.Category.TECHNICAL,
+                    "other": SupportTicket.Category.OTHER,
+                }
+                description = _handoff_context(project, data.get("event_id"), topic=topic)
+                _handoff_actor(request, user, project)
+                if not readable_lookup_scope(user, conv):
+                    raise PermissionDenied("Conversation unavailable.")
+                ticket = SupportTicket.objects.create(
+                    user=user, account_id=account_id, project_id=project_id, conversation=conv,
+                    attached_project_ids=conversation_project_scope(conv),
+                    in_app=True, transcript_shared=False, email=email,
+                    priority=SupportTicket.Priority.NORMAL,
+                    category=categories[topic], subject="Human support requested",
+                    description=description,
+                )
+            receipt.ticket = ticket
+            receipt.save(update_fields=["ticket"])
+    # Acknowledgment follows commit. Do not claim a person is present or
+    # guarantee a response time. No email or AI callback for this channel.
+    payload = {"kind": "human_handoff", "ticket_id": str(ticket.pk),
+               "reference": ticket.reference, "status": ticket.status,
+               "assigned": ticket.assigned_to_id is not None}
+    message = (
+        "Your request is in the support queue."
+        if ticket.status in _ACTIVE_TICKET and not payload["assigned"]
+        else "Open your support ticket to continue."
+    )
+    return chat_stream(iter((
+        sse("start", {
+            "conversation": conversation_token(conv) if conv else None, "references": [],
+        }),
+        sse("action", payload),
+        sse("delta", {"text": message}),
+        sse("done", {"id": str(ticket.pk)}),
+    )))
+
+
 class ChatInput(serializers.Serializer):
+    guidance_only = serializers.BooleanField(default=False)
+    handoff_request_id = serializers.UUIDField(required=False)
+    handoff_topic = serializers.ChoiceField(
+        choices=("billing", "account", "integration", "other"), required=False,
+    )
+
+    def validate_handoff_request_id(self, value):
+        if not value.int:
+            raise serializers.ValidationError("Invalid handoff request ID.")
+        return value
+
+    def validate(self, data):
+        if "handoff_topic" in data and "handoff_request_id" not in data:
+            raise serializers.ValidationError("A handoff topic requires an explicit request.")
+        return data
+
     message = serializers.CharField(min_length=1, max_length=1200)
     conversation = serializers.CharField(required=False, max_length=500)
     project_id = serializers.UUIDField(required=False)
@@ -406,7 +641,17 @@ class SupportChatView(APIView):
         form = ChatInput(data=request.data)
         form.is_valid(raise_exception=True)
         data = form.validated_data
-        if not settings.SUPPORT_AI_API_KEY:
+        if data["guidance_only"] and (
+            not request.user.is_authenticated or data.get("handoff_request_id")
+        ):
+            raise PermissionDenied("Dashboard guidance requires a signed-in, read-only chat.")
+        explicit_human = requests_human_support(data["message"])
+        if explicit_human and data.get("handoff_request_id"):
+            return _human_handoff(request, data)
+        offline_handoff = not settings.SUPPORT_AI_API_KEY and (
+            explicit_human or data.get("handoff_request_id")
+        )
+        if not settings.SUPPORT_AI_API_KEY and not offline_handoff:
             return Response(
                 {"detail": "AI support is not configured. Please contact Hookstride support."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -420,14 +665,10 @@ class SupportChatView(APIView):
             conv = get_conversation(request, token, project=project)
             if conv.project_id and project is None:
                 raise PermissionDenied("Select the conversation\x27s project to continue.")
-            if request.user.is_authenticated and SupportTicket.objects.filter(
-                user=request.user, conversation=conv, in_app=True,
-                status__in=[SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS],
-            ).exists():
-                return Response(
-                    {"detail": "Human support is handling this conversation. "
-                               "Open your support tickets."}, status=409
-                )
+            if request.user.is_authenticated:
+                ticket = _visible_active_ticket(request.user, conv)
+                if ticket:
+                    return _handoff_conflict(ticket)
             limit = 40 if request.user.is_authenticated else 24
             if conv.messages.count() >= limit:
                 return Response(
@@ -476,6 +717,13 @@ class SupportChatView(APIView):
             None if blocked or intent or summary_mode
             else policy_answer or (None if followup else canned_answer(question))
         )
+        if (explicit_human or offline_handoff) and not blocked:
+            intent, followup, policy_answer = None, None, None
+            friendly = (
+                "No ticket has been opened. To reach human support, use "
+                "**Talk to a person** in the support widget or the "
+                "[support contact form](https://hookstride.com/support#send-message)."
+            )
         safe_diagnostics = (
             not blocked and not intent and not summary_mode
             and is_diagnostics_question(question)
@@ -586,10 +834,10 @@ class SupportChatView(APIView):
                     result, ui_action = PRIVATE_REPLY, None
                 with transaction.atomic():
                     locked = SupportConversation.objects.select_for_update().get(pk=conv.pk)
-                    handed_over = SupportTicket.objects.filter(
-                        conversation=conv, in_app=True,
-                        status__in=[SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS],
-                    ).exists()
+                    handed_over = (
+                        _visible_active_ticket(request.user, locked)
+                        if request.user.is_authenticated else None
+                    )
                     if not handed_over:
                         if diagnostic_used:
                             allowed = readable_project_scope(
@@ -604,7 +852,10 @@ class SupportChatView(APIView):
                             content=result, references=refs if result != PRIVATE_REPLY else [],
                         )
                 if handed_over:
-                    yield sse("error", {"detail": "Human support is handling this conversation."})
+                    yield sse("error", {
+                        "detail": "Human support is handling this conversation; answer not sent.",
+                        "human_ticket_id": str(handed_over.pk),
+                    })
                     return
                 SupportConversation.objects.filter(pk=conv.pk).update(
                     prompt_tokens=F("prompt_tokens") + usage["prompt"],
@@ -702,10 +953,7 @@ class SupportTicketView(APIView):
                 if not conv:
                     raise PermissionDenied("Conversation unavailable.")
                 if request.user.is_authenticated:
-                    existing = SupportTicket.objects.filter(
-                        user=request.user, conversation=conv, in_app=True,
-                        status__in=[SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS],
-                    ).order_by("-created_at").first()
+                    existing = _visible_active_ticket(request.user, conv)
                     if existing:
                         return Response(
                             {"reference": existing.reference, "status": existing.status,
@@ -842,7 +1090,7 @@ class StaffTicketDetailView(APIView):
     def get(self, request, ticket_id):
         ticket = self._ticket(request, ticket_id)
         messages = []
-        if ticket.conversation_id:
+        if ticket.transcript_shared and ticket.conversation_id:
             messages = [
                 {"role": m.role, "content": redact_transcript_message(m)}
                 for m in ticket.conversation.messages.all()[:40]
@@ -883,7 +1131,9 @@ class StaffTicketDetailView(APIView):
             # Once an in-app ticket has an assigned operator, unversioned legacy
             # staff writes must not bypass that claim. Preserve the historical
             # unassigned manual v1 support path (no automatic receipt exists yet).
-            if ticket.in_app and ticket.assigned_to_id is not None:
+            if is_automatic_handoff(ticket) or (
+                ticket.in_app and ticket.assigned_to_id is not None
+            ):
                 raise PermissionDenied("Use the claimed ticket in the operator support desk.")
             if conflicting_handover(ticket, data.get("status")):
                 return Response({"detail": "Another active ticket handles this chat."}, status=409)
