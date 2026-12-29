@@ -1,5 +1,6 @@
-import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { studioDraftScope } from "../../src/lib/studio-draft";
 import { MANAGED_SOURCE_OPTIONS } from "../../src/lib/native-source-setup";
 
 const site = "http://127.0.0.1:3213";
@@ -11,6 +12,9 @@ const paused = "55555555-5555-5555-5555-555555555555";
 const polling = "66666666-6666-6666-6666-666666666666";
 const eventId = "77777777-7777-7777-7777-777777777777";
 const auth = "whrctl_fixture_not_a_real_token";
+const actor = "70ab5928-40d4-4d30-8f20-9f75851fc912";
+const otherActor = "85ab5928-40d4-4d30-8f20-9f75851fc912";
+type StoredDraft = {revision:string;draft:{destination:string;event_type:string;payload_json:string}};
 
 async function session(context: BrowserContext, origin = site, token = auth) {
   const secret = process.env.HOOKSTRIDE_SESSION_SECRET || "replacement-dashboard-test-only-session-secret-123456789";
@@ -23,14 +27,35 @@ async function session(context: BrowserContext, origin = site, token = auth) {
   }]);
 }
 
-async function mockStudio(page: Page, role: string, secondActive = () => true) {
+async function mockStudio(page: Page, role: string, secondActive = () => true, user = actor,
+  drafts = new Map<string, StoredDraft>()) {
+  await page.route(`**/api/projects/${project}/studio-draft`, async route => {
+    const headers = route.request().headers();
+    if (!["owner","developer","admin"].includes(role) || headers["x-hookstride-studio-actor"] !== user
+        || headers["x-hookstride-studio-workspace"] !== workspace
+        || headers["x-hookstride-project-environment"] !== "v1:production")
+      return route.fulfill({status:403,json:{}});
+    expect(headers["x-hookstride-delivery-key"]).toBeUndefined();
+    const scope={actor:user, workspace, project, environment:"production"};
+    const saved = drafts.get(user);
+    if (route.request().method() === "GET")
+      return route.fulfill({status:200,json:{...scope,revision:saved?.revision??null,draft:saved?.draft??null}});
+    const body=route.request().postDataJSON();
+    expect(route.request().method()).toBe("PUT");
+    if(body.revision !== (saved?.revision??null))return route.fulfill({status:409,json:{}});
+    const {revision:previous,...draft}=body;
+    expect(previous).toBe(saved?.revision??null);
+    const revision=randomUUID();
+    drafts.set(user,{revision,draft});
+    return route.fulfill({status:200,json:{...scope,revision}});
+  });
   const target = (id: string, name: string, transport = "http", active = true, signing_protocol = "hookstride_hmac") =>
     ({ id, name, url: "https://receiver.example.invalid", transport, is_active: active, signing_protocol });
   await page.route("**/api/dashboard/delivery-stream**", route => route.fulfill({ status: 204 }));
   await page.route("**/api/dashboard/live**", route => {
     const section = new URL(route.request().url()).searchParams.get("section");
     if (!section) return route.fulfill({ json: {
-      user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912", email: "fixture@example.invalid"},
+      user:{id:user,public_id:user, email: "fixture@example.invalid"},
       memberships: [{account_id: workspace, account_name: "Studio workspace", role}],
       projects: [{id: project, account_id: workspace, name: "Studio project", slug: "studio",
         role, is_active: true, environment: "production"}], capabilities: {},
@@ -259,4 +284,114 @@ test("Production source picker lists only confirmed setup providers and complete
   await expect(list.getByRole("option",{name:"Braintree",exact:true})).toHaveCount(0);
   await expect(list.getByRole("option",{name:"Medusa Cloud",exact:true})).toHaveCount(1);
   expect(catalogReads).toBe(0);
+});
+
+test("last valid Studio configuration restores across navigation, reload and a fresh signed-in context without dispatch", async ({browser,page,context}) => {
+  const drafts=new Map<string, StoredDraft>();
+  const raw='{ "amount":9007199254740993, "a":1, "a":2, "exp":1e+02 }\n';
+  const event="fixture.persist";
+  let dispatches=0;
+  await session(context);
+  await mockStudio(page,"developer",()=>true,actor,drafts);
+  await page.route("**/go-test*", route => {
+    if(route.request().method() !== "GET")dispatches++;
+    return route.fulfill({status:503,json:{}});
+  });
+  await page.goto("/dashboard?mode=production&section=test-studio");
+  await page.getByRole("combobox",{name:"Target Destination"}).selectOption(secondary);
+  await page.getByRole("textbox",{name:"Event Type"}).fill(event);
+  await page.getByRole("textbox",{name:"JSON Event Payload"}).fill(raw);
+  await expect(page.getByRole("status").filter({hasText:"Last configuration saved for this project."})).toBeVisible();
+  expect(drafts.get(actor)?.draft).toEqual({destination:secondary,event_type:event,payload_json:raw});
+  await page.getByRole("textbox",{name:"JSON Event Payload"}).fill("{invalid");
+  await expect(page.getByText("Choose an active receiver and enter valid JSON to save.")).toBeVisible();
+  await page.goto("/dashboard?mode=production&section=overview");
+  await page.getByRole("button",{name:"Send Test Event",exact:true}).last().click();
+  await expect(page.getByRole("combobox",{name:"Target Destination"})).toHaveValue(secondary);
+  await expect(page.getByRole("textbox",{name:"JSON Event Payload"})).toHaveValue(raw);
+  await page.reload();
+  await expect(page.getByRole("textbox",{name:"Event Type"})).toHaveValue(event);
+  expect(await page.evaluate(()=>JSON.stringify({...sessionStorage,...localStorage}))).not.toContain("9007199254740993");
+  for (const [user, token] of [[actor,"whrctl_fixture_new_owner_session"],[otherActor,"whrctl_fixture_other_owner"]]){
+    const fresh=await browser.newContext();
+    try{
+      await session(fresh,site,token);
+      const next=await fresh.newPage();
+      await mockStudio(next,"developer",()=>true,user,drafts);
+      await next.route("**/go-test*",route=>{
+        if(route.request().method()!=="GET")dispatches++;
+        return route.fulfill({status:503,json:{}});
+      });
+      await next.goto(site+"/dashboard?mode=production&section=test-studio");
+      const payload=next.getByRole("textbox",{name:"JSON Event Payload"});
+      if(user===actor){
+        await expect(payload).toHaveValue(raw);
+        await expect(next.getByRole("combobox",{name:"Target Destination"})).toHaveValue(secondary);
+      }else{
+        await expect(payload).toHaveValue(/"test": true/);
+        await expect(next.getByRole("combobox",{name:"Target Destination"})).toHaveValue("");
+      }
+      expect(await next.evaluate(()=>JSON.stringify({...sessionStorage,...localStorage}))).not.toContain("9007199254740993");
+    } finally{await fresh.close();}
+  }
+  expect(dispatches).toBe(0);
+});
+
+test("concurrent last configuration change is not silently overwritten by a stale editor", async ({page,context}) => {
+  const drafts=new Map<string, StoredDraft>();
+  await session(context);
+  await mockStudio(page,"developer",()=>true,actor,drafts);
+  await page.route("**/go-test*",route=>route.fulfill({status:503,json:{}}));
+  await page.goto("/dashboard?mode=production&section=test-studio");
+  const select=page.getByRole("combobox",{name:"Target Destination"});
+  await expect(select).toBeEnabled();
+  drafts.set(actor,{revision:randomUUID(),draft:{destination:primary,event_type:"other.tab",payload_json:'{"newer":true}'}});
+  await select.selectOption(secondary);
+  await page.getByRole("textbox",{name:"JSON Event Payload"}).fill('{"older":true}');
+  await expect(page.getByText(/Configuration changed elsewhere. Reload before saving/)).toBeVisible();
+  await page.getByRole("textbox",{name:"Event Type"}).fill("another.edit");
+  expect(drafts.get(actor)?.draft.payload_json).toBe('{"newer":true}');
+  await page.reload();
+  await expect(page.getByRole("textbox",{name:"JSON Event Payload"})).toHaveValue('{"newer":true}');
+});
+
+test("TLS draft BFF rejects injected credentials, wrong scope, cross-origin, stale revision and another signed-in actor", async ({browser}) => {
+  const tls="https://127.0.0.1:3215";
+  const context=await browser.newContext({ignoreHTTPSErrors:true});
+  const other=await browser.newContext({ignoreHTTPSErrors:true});
+  try{
+    const path=`${tls}/api/projects/${project}/studio-draft`;
+    const headers={Origin:tls,"Content-Type":"application/json","X-Hookstride-Studio-Actor":actor,
+      "X-Hookstride-Studio-Workspace":workspace,"X-Hookstride-Project-Environment":"v1:production"};
+    const draft={revision:null,destination:secondary,event_type:"fixture.draft",payload_json:'{"value":9007199254740993,"a":1,"a":2}'};
+    expect((await context.request.get(path,{headers})).status()).toBe(401);
+    await session(context,tls,"whrctl_studio_draft_fixture_owner_a");
+    const initial=await context.request.get(path,{headers});
+    expect(initial.status()).toBe(200);
+    expect(initial.headers()["cache-control"]).toBe("private, no-store");
+    expect((await initial.json()).draft).toBeNull();
+    expect((await context.request.put(path,{headers:{...headers,Origin:"https://foreign.example.invalid"},data:draft})).status()).toBe(403);
+    expect((await context.request.put(path,{headers:{...headers,"X-Hookstride-Delivery-Key":"fixture-never-forward"},data:draft})).status()).toBe(400);
+    expect((await context.request.put(path,{headers,data:{...draft,delivery_key:"fixture-never-forward"}})).status()).toBe(400);
+    expect((await context.request.get(path,{headers:{...headers,"X-Hookstride-Project-Environment":"v1:testing"}})).status()).toBe(400);
+    const saved=await context.request.put(path,{headers,data:draft});
+    expect(saved.status()).toBe(200);
+    expect((await saved.json()).draft).toBeUndefined();
+    await session(context,tls,"whrctl_studio_draft_fixture_owner_a2");
+    expect((await (await context.request.get(path,{headers})).json()).draft.payload_json).toBe(draft.payload_json);
+    expect((await context.request.put(path,{headers,data:draft})).status()).toBe(409);
+    await session(other,tls,"whrctl_studio_draft_fixture_owner_b");
+    expect((await other.request.get(path,{headers})).status()).toBe(403);
+    expect((await other.request.put(path,{headers,data:draft})).status()).toBe(403);
+    expect((await (await other.request.get(path,{headers:{...headers,"X-Hookstride-Studio-Actor":otherActor}})).json()).draft).toBeNull();
+    expect((await context.request.get(path.replace(project,paused),{headers})).status()).toBe(404);
+  }finally{await context.close();await other.close();}
+});
+
+test("the draft scope uses the verified dashboard Production identity, never Testing",()=>{
+  expect(studioDraftScope(JSON.stringify([actor,workspace,"Production","developer"])+":"+project,project))
+    .toEqual({actor,workspace,project,environment:"production"});
+  expect(studioDraftScope(JSON.stringify([actor,workspace,"Production","developer"])+":"+secondary,project)).toBeNull();
+  expect(studioDraftScope(JSON.stringify([actor,workspace,"Testing","developer"])+":"+project,project)).toBeNull();
+  expect(studioDraftScope(JSON.stringify([actor,workspace,"Production","viewer"])+":"+project,project)).toBeNull();
 });
