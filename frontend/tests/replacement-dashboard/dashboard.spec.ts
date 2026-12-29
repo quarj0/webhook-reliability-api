@@ -158,7 +158,7 @@ test('project IDs and masked preview signing secrets can be copied without revea
   await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(projectId);
   await navigate(page,'Destinations',true);
   const password=page.getByText('HMAC Signing Secret',{exact:true}).first().locator('../..');
-  await expect(password.getByTitle('Toggle Secret Visibility')).toBeVisible();
+  await expect(password.getByRole('button',{name:'Reveal Signing Secret',exact:true})).toBeVisible();
   await expect(password.getByTitle('Rotate Signing Secret')).toBeVisible();
   const mask=password.getByText(/^whsec_•+$/);
   await expect(mask).toBeVisible();

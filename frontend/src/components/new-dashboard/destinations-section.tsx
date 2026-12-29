@@ -17,8 +17,9 @@ export function DestinationsSection({
   isSandboxEnv, replayAccess, setActiveNav,
   setTestDestId, setTestEventType, setResourceEdit, setResourceDelete,
   handleToggleEndpoint, handleSimulateRecovery, live, revealedSecrets,
-  setLiveSecrets, activeProjectId, setRevealedSecrets,
+  activeProjectId, setRevealedSecrets,
   handleRotateEndpointSecret, handleUpdateEndpointAutoReplay, copyToClipboard, copiedId,
+  handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret, secretAction, secretReauthRequired,
   testRequestIds,
 }) {
   const [policyDrafts, setPolicyDrafts] = useState({});
@@ -32,6 +33,9 @@ export function DestinationsSection({
   const testKey = testDestination ? `${testDestination.projectId}:${testDestination.id}` : null;
   return (
                 <div className="space-y-4">
+                  {live && secretReauthRequired && <div role="status" className="rounded-lg border border-zinc-800 p-3 text-xs text-zinc-300">
+                    Sign in again to verify sensitive signing-secret actions. <a className="underline text-indigo-400" href={"/login?next=" + encodeURIComponent("/dashboard?mode=production&section=destinations")}>Sign in again</a>
+                  </div>}
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <p className="text-xs text-zinc-400">
@@ -273,61 +277,54 @@ export function DestinationsSection({
                                   }
                                   className="font-mono text-[11px] text-zinc-300 truncate block mt-0.5"
                                 >
-                                  {isRevealed
+                                  {isRevealed && hasSecret
                                     ? ep.secret
                                     : "whsec_••••••••••••••••••••"}
                                 </span>
                               </div>
-                              <div className="flex items-center gap-1 shrink-0">
+                              <div className="flex items-center gap-1 shrink-0" aria-busy={secretAction?.id === ep.id}>
+                                {secretAction?.id === ep.id && <span role="status" className="sr-only">{secretAction.action === "rotate" ? "Rotating secret" : "Retrieving secret"}</span>}
                                 <button
                                   type="button"
-                                  disabled={!hasSecret}
+                                  disabled={live ? !canDestination("reveal") : !hasSecret}
                                   onClick={() => {
-                                    if (hasSecret) void copyToClipboard(ep.secret, copyId);
+                                    if (live) void handleCopyEndpointSecret(ep.id);
+                                    else if (hasSecret) void copyToClipboard(ep.secret, copyId);
                                   }}
                                   className="inline-flex min-h-7 min-w-7 items-center justify-center rounded text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
-                                  title={hasSecret ? "Copy Signing Secret" : "Signing secret unavailable to copy"}
+                                  title={(live ? canDestination("reveal") : hasSecret) ? "Copy Signing Secret" : "Signing secret unavailable to copy"}
                                   aria-label="Copy Signing Secret"
                                 >
-                                  {copiedId === copyId && hasSecret ? <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                                  {copiedId === copyId ? <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
                                 </button>
                                 <button
-                                  disabled={live && !ep.secret}
+                                  type="button"
+                                  disabled={live && !isRevealed && !canDestination("reveal")}
                                   onClick={() => {
-                                    if (live && revealedSecrets[ep.id])
-                                      setLiveSecrets((prev) => {
-                                        const next = {
-                                          ...prev[activeProjectId],
-                                        };
-                                        delete next[ep.id];
-                                        return {
-                                          ...prev,
-                                          [activeProjectId]: next,
-                                        };
-                                      });
-                                    setRevealedSecrets((prev) => ({
-                                      ...prev,
-                                      [ep.id]: !prev[ep.id],
-                                    }));
+                                    if (live) {
+                                      if (isRevealed) hideEndpointSecret(ep.id);
+                                      else void handleRevealEndpointSecret(ep.id);
+                                      return;
+                                    }
+                                    setRevealedSecrets(prev => ({...prev,[ep.id]:!prev[ep.id]}));
                                   }}
-                                  className="p-1 text-zinc-400 hover:text-zinc-200 cursor-pointer"
-                                  title="Toggle Secret Visibility"
+                                  className="inline-flex min-h-7 min-w-7 items-center justify-center rounded text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+                                  aria-label={isRevealed ? "Hide Signing Secret" : "Reveal Signing Secret"}
+                                  title={isRevealed ? "Hide Signing Secret" : "Reveal Signing Secret"}
                                 >
-                                  {isRevealed ? (
-                                    <EyeOff className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <Eye className="w-3.5 h-3.5" />
-                                  )}
+                                  {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                                 </button>
                                 <button
-                                  disabled={!canDestination("rotate")}
+                                  type="button"
+                                  disabled={!canDestination("rotate") || (live && !ep.updatedAt)}
                                   onClick={() =>
                                     handleRotateEndpointSecret(ep.id)
                                   }
                                   className="p-1 text-zinc-400 hover:text-amber-300 cursor-pointer"
                                   title="Rotate Signing Secret"
+                                  aria-label="Rotate Signing Secret"
                                 >
-                                  <RefreshCw className="w-3.5 h-3.5" />
+                                  <RefreshCw className={"w-3.5 h-3.5 " + (secretAction?.id === ep.id && secretAction.action === "rotate" ? "animate-spin" : "")} />
                                 </button>
                               </div>
                             </div>

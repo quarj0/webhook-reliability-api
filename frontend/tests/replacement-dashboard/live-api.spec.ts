@@ -1472,3 +1472,60 @@ test('owner transfer uses exact recipient and fresh MFA; resend confirms replace
   await expect(dialog.getByLabel('Authenticator or recovery code')).toHaveValue('');
   expect(writes).toEqual([{path:root+'/invitations/'+initial+'/resend',body:{}},{path:root+'/owner/transfer',body:{member_id:member,confirm_email:'recipient@example.invalid',code:'123456'}}]);
 });
+
+test('explicit destination secret actions work without rotation and never auto-reveal', async ({page, context}) => {
+  await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  await context.grantPermissions(['clipboard-read','clipboard-write']);
+  const destinationId='33333333-3333-3333-3333-333333333333';
+  const user={id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'};
+  const writes: Record<string,unknown>[]=[];
+  let secret='whsec_synthetic_original', revision='2026-01-01T00:00:00Z', stale=false;
+  await page.route('**/api/dashboard/live**', route=>{
+    const req=route.request(), section=new URL(req.url()).searchParams.get('section');
+    if(req.method()==='POST'){
+      const body=req.postDataJSON();writes.push(body);
+      if(stale)return route.fulfill({status:403,json:{code:'DESTINATION_REAUTH_REQUIRED',detail:'Sign in again'}});
+      if(body.destination_action==='reveal')return route.fulfill({json:{id:destinationId,signing_secret:secret}});
+      if(body.destination_action==='rotate'){
+        expect(body).toEqual({destination_action:'rotate',project_id:projectId,destination_id:destinationId,confirm:true,expected_updated_at:revision});
+        secret='whsec_synthetic_rotated';revision='2026-01-01T00:00:01Z';
+        return route.fulfill({json:{id:destinationId,updated_at:revision,projection_state:'pending'}});
+      }
+      return route.fulfill({status:400,json:{}});
+    }
+    if(section==='destinations')return route.fulfill({json:{
+      results:[{id:destinationId,name:'Signed receiver',url:'https://receiver.example.invalid',transport:'http',signing_protocol:'hookstride_hmac',is_active:true,updated_at:revision,auto_replay_enabled:false,auto_replay_available:false}],
+      count:1,hasNext:false,capabilities:{create:true,edit:true,reveal:true,rotate:true},
+    }});
+    if(section)return route.fulfill({json:{allowance:{effective_plan:'free',events_remaining:37}}});
+    return route.fulfill({json:{user,memberships:[{account_id:workspaceId,account_name:'Fixture',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture',name:'Fixture Project',slug:'fixture',environment:'production',role:'owner',is_active:true}],capabilities:{}}});
+  });
+  await page.goto('/dashboard?mode=production&section=destinations');
+  const card=page.getByText('HMAC Signing Secret',{exact:true}).first().locator('../..');
+  const copy=card.getByRole('button',{name:'Copy Signing Secret',exact:true});
+  await expect(copy).toBeEnabled();
+  await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+  expect(writes).toEqual([]);
+  await copy.click();
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(secret);
+  await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+  await card.getByRole('button',{name:'Reveal Signing Secret',exact:true}).click();
+  await expect(page.getByText(secret,{exact:true})).toBeVisible();
+  await card.getByRole('button',{name:'Hide Signing Secret',exact:true}).click();
+  await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+  page.once('dialog',d=>d.dismiss());
+  await card.getByRole('button',{name:'Rotate Signing Secret',exact:true}).click();
+  expect(writes.map(x=>x.destination_action)).toEqual(['reveal','reveal']);
+  page.once('dialog',d=>d.accept());
+  await card.getByRole('button',{name:'Rotate Signing Secret',exact:true}).click();
+  await expect(page.getByText(/Update the receiving endpoint with the current signing secret/)).toBeVisible();
+  await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+  await card.getByRole('button',{name:'Reveal Signing Secret',exact:true}).click();
+  await expect(page.getByText(secret,{exact:true})).toBeVisible();
+  await card.getByRole('button',{name:'Hide Signing Secret',exact:true}).click();
+  stale=true;
+  await copy.click();
+  await expect(page.getByRole('link',{name:'Sign in again',exact:true})).toHaveAttribute('href','/login?next='+encodeURIComponent('/dashboard?mode=production&section=destinations'));
+  expect(writes.map(x=>x.destination_action)).toEqual(['reveal','reveal','rotate','reveal','reveal']);
+  await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+});

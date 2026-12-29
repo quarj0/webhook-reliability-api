@@ -2,19 +2,107 @@
 // @ts-nocheck
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { generatePreviewSigningSecret } from './use-preview-state';
 import { recoverPreviewEvents } from './replay-policy';
 
 export function useDestinationActions({
-  live, activeProjectId, scope, activeScopeRef, liveResources, liveRequest,
+  live, activeProjectId, scope, activeScopeRef, activeNav, liveResources, liveRequest,
   endpoints, isSandboxEnv, replayAccess, setEndpoints, setEvents, triggerToast,
-  setLiveSecrets, setRevealedSecrets, newDestName, newDestUrl, currentPlan,
+  setLiveSecrets, setRevealedSecrets, copyToClipboard, newDestName, newDestUrl, currentPlan,
   setShowAddDestModal, setNewDestName, setNewDestUrl,
   newDestAutoReplayEnabled, newDestAutoReplayMode, newDestAutoReplayMaxAttempts,
 }) {
   const [liveDestinationBusy, setLiveDestinationBusy] = useState(false);
   const destinationWriteRef = useRef(false);
+  const [secretReauthScope, setSecretReauthScope] = useState(null);
+  const [secretAction, setSecretAction] = useState(null);
+  const secretIdentity = useRef({scope:"", generation:0});
+  const nextSecretScope = live && activeNav === "destinations" ? scope : "";
+  if (secretIdentity.current.scope !== nextSecretScope)
+    secretIdentity.current = {scope:nextSecretScope, generation:secretIdentity.current.generation+1};
+  const revealTimers = useRef(new Map());
+  useEffect(() => {
+    const timers = revealTimers.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, [scope, activeNav, live]);
+
+  function hideEndpointSecret(epId) {
+    clearTimeout(revealTimers.current.get(epId));
+    revealTimers.current.delete(epId);
+    setLiveSecrets(prev => {
+      const next = {...prev[activeProjectId]};
+      delete next[epId];
+      return {...prev, [activeProjectId]:next};
+    });
+    setRevealedSecrets(prev => ({...prev,[epId]:false}));
+  }
+
+  async function requestSecretAction(action, epId, revision) {
+    if (!live || !canDestination(action === "rotate" ? "rotate" : "reveal") ||
+        destinationWriteRef.current || !activeProjectId || secretIdentity.current.scope !== scope) return;
+    destinationWriteRef.current = true;
+    setLiveDestinationBusy(true);
+    setSecretAction({id:epId, action});
+    const generation = secretIdentity.current.generation;
+    const current = () => activeScopeRef.current === scope && secretIdentity.current.scope === scope &&
+      secretIdentity.current.generation === generation;
+    try {
+      const result = await liveRequest("/api/dashboard/live", {
+        method:"POST",
+        body:JSON.stringify({
+          destination_action: action === "rotate" ? "rotate" : "reveal",
+          project_id:activeProjectId, destination_id:epId,
+          ...(action === "rotate" ? {confirm:true, expected_updated_at:revision} : {}),
+        }),
+      });
+      if (!current()) return;
+      setSecretReauthScope(null);
+      if (action === "rotate") {
+        if (result?.id !== epId || !["pending","not_required"].includes(result?.projection_state))
+          throw Error("Rotation outcome unavailable. Verify the current secret before trying again.");
+        triggerToast("Signing Secret Rotated",
+          "Update the receiving endpoint with the current signing secret." +
+          (result.projection_state === "pending" ? " Delivery configuration refresh is pending." : ""));
+        liveResources.refresh();
+        return;
+      }
+      if (result?.id !== epId || typeof result.signing_secret !== "string" || !result.signing_secret)
+        throw Error("Signing secret unavailable.");
+      if (action === "copy") {
+        await copyToClipboard(result.signing_secret, "destination-secret:" + epId);
+        return;
+      }
+      hideEndpointSecret(epId);
+      setLiveSecrets(prev => ({...prev,[activeProjectId]:{...prev[activeProjectId],[epId]:result.signing_secret}}));
+      setRevealedSecrets(prev => ({...prev,[epId]:true}));
+      revealTimers.current.set(epId, setTimeout(() => {
+        if (current()) hideEndpointSecret(epId);
+      }, 60000));
+    } catch (e) {
+      if (!current()) return;
+      if (e.code === "DESTINATION_REAUTH_REQUIRED") {
+        setSecretReauthScope(scope);
+        triggerToast("Fresh sign-in required", "Sign in again to verify this sensitive action.");
+      } else if (action === "rotate") {
+        triggerToast("Rotation not confirmed",
+          "Refresh and verify the current signing secret before trying again.");
+        liveResources.refresh();
+      } else {
+        triggerToast("Signing secret unavailable", e.message);
+      }
+    } finally {
+      destinationWriteRef.current = false;
+      setLiveDestinationBusy(false);
+      setSecretAction(null);
+    }
+  }
+  const handleRevealEndpointSecret = epId => requestSecretAction("reveal", epId);
+  const handleCopyEndpointSecret = epId => requestSecretAction("copy", epId);
+
   const canDestination = (action) =>
     !live ||
     (!liveDestinationBusy &&
@@ -155,24 +243,11 @@ export function useDestinationActions({
 
   const handleRotateEndpointSecret = async (epId) => {
     if (live) {
-      if (!canDestination("rotate")) return;
-      try {
-        const result = await mutateDestination("rotate", {
-          destination_id: epId,
-        });
-        if (typeof result?.signing_secret === "string") {
-          setLiveSecrets((prev) => ({
-            ...prev,
-            [activeProjectId]: {
-              ...prev[activeProjectId],
-              [epId]: result.signing_secret,
-            },
-          }));
-          setRevealedSecrets((prev) => ({ ...prev, [epId]: true }));
-        }
-      } catch (e) {
-        triggerToast("Rotation failed", e.message);
-      }
+      const ep = endpoints.find(item => item.id === epId);
+      if (!canDestination("rotate") || !ep?.updatedAt ||
+          !window.confirm("Rotate this signing secret? Update your receiving endpoint with the new secret; deliveries may fail until it is updated.")) return;
+      hideEndpointSecret(epId);
+      await requestSecretAction("rotate", epId, ep.updatedAt);
       return;
     }
     const freshSecret = generatePreviewSigningSecret();
@@ -297,5 +372,7 @@ export function useDestinationActions({
   return {
     canDestination, mutateDestination, handleToggleEndpoint,
     handleUpdateEndpointAutoReplay, handleRotateEndpointSecret, handleCreateDestination,
+    handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret,
+    secretAction, secretReauthRequired: secretReauthScope === scope,
   };
 }

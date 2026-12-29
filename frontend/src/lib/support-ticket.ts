@@ -18,7 +18,7 @@ export function supportTicketDestination(
 }
 
 export function authenticatedReturnDestination(input: string | null | undefined): string | null {
-  if(input==="/cli/authorize")return input;
+  if(input==="/cli/authorize" || input==="/dashboard?mode=production&section=destinations")return input;
   return supportTicketDestination(input) ?? billingSignInDestination(input);
 }
 
