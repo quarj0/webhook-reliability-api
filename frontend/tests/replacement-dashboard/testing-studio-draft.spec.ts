@@ -32,7 +32,8 @@ test("Testing Studio restores privately and saves default configuration only on 
         simulations++;
         const body=request.postDataJSON();
         attemptIds.push(body.fields.request_id);
-        expect(body.action).toBe("run");
+        expect(body.action).toBe("studio-run");
+        expect(body.studio_actor).toBe(owner);
         expect(body.workspace_id).toBe(workspace);
         expect(body.project_id).toBe(project);
         if(owner!==actor){
@@ -179,6 +180,12 @@ test("Testing draft BFF accepts only exact Testing session scope on real loopbac
     expect((await ctx.request.put(path,{headers:{...headers,Origin:"https://foreign.invalid"},data:draft})).status()).toBe(403);
     expect((await ctx.request.put(path,{headers,data:{...draft,request_id:randomUUID()}})).status()).toBe(400);
     expect((await ctx.request.put(path,{headers,data:{...draft,payload_json:"[]"}})).status()).toBe(400);
+    const runPath=`${tls}/api/dashboard/testing/resources`;
+    const simulation={action:"studio-run",workspace_id:workspace,project_id:project,fields:{
+      request_id:randomUUID(),destination_id:destination,event_type:"fixture.testing",payload:{},http_status:200}};
+    expect((await ctx.request.post(runPath,{headers,data:simulation})).status()).toBe(400);
+    expect((await ctx.request.post(runPath,{headers,data:{...simulation,studio_actor:source}})).status()).toBe(403);
+    expect((await ctx.request.post(runPath,{headers,data:{...simulation,studio_actor:actor}})).status()).toBe(409);
     const saved=await ctx.request.put(path,{headers,data:draft});
     expect(saved.status()).toBe(200);
     expect(saved.headers()["cache-control"]).toBe("private, no-store");

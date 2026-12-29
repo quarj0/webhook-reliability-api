@@ -13,6 +13,12 @@ export async function testingStudioDraftFixture(request,response){
   const reply=(status,body)=>{response.statusCode=status;response.end(JSON.stringify(body));return true;};
   if(request.method==="GET"&&request.url==="/control/v2/me/")
     return reply(200,{user:{id:12,public_id:user,email:"fixture@example.invalid",first_name:"Fixture",last_name:"Owner"}});
+  if(request.url===`/control/v2/testing/workspaces/${workspace}/projects/${project}/events/`&&request.method==="POST"){
+    if(request.headers["x-hookstride-studio-actor"]!==user||
+      request.headers["x-hookstride-studio-workspace"]!==workspace||
+      request.headers["x-hookstride-project-environment"]!=="v1:testing")return reply(403,{});
+    return reply(409,{}); // Fixture acknowledgement only, never simulate delivery.
+  }
   if(request.url!==`/control/v2/testing/workspaces/${workspace}/projects/${project}/studio-draft/`)return reply(404,{});
   if(request.headers["x-hookstride-studio-actor"]!==user||
     request.headers["x-hookstride-studio-workspace"]!==workspace||

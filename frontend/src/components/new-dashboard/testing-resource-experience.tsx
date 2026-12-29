@@ -266,6 +266,7 @@ function TestingEvents({scope,actor,inv,nav,role}:{scope:Scope;actor:string;inv:
   async function run(configuration:TestingConfiguration,save:()=>Promise<void>){
     const {mode,target,event_type:eventType,payload_json:data,http_status:httpStatus}=configuration;
     if(!inv.can_manage||pending.current||!(mode==="source"?inv.sources:inv.destinations).some(r=>r.id===target&&r.is_active))return;
+    if(!requestStorage){setNotice("Refresh your account before dispatching a simulation.");return;}
     let value:unknown;try{value=JSON.parse(data);if(!record(value))throw Error();}catch{setNotice("Enter a JSON object.");return;}
     pending.current=true;setBusy(true);setNotice("");setPreview([]);
     try{
@@ -288,7 +289,7 @@ function TestingEvents({scope,actor,inv,nav,role}:{scope:Scope;actor:string;inv:
       requestId.current=existing??{id:crypto.randomUUID(),draft:fingerprint};
       if(requestStorage)try{sessionStorage.setItem(requestStorage,JSON.stringify(requestId.current));}catch{}
       void save();
-      const response=await mutate(scope,{action:"run",fields:{request_id:requestId.current.id,[mode+"_id"]:target,event_type:eventType,payload:value,http_status:httpStatus}});
+      const response=await mutate(scope,{action:"studio-run",studio_actor:actor,fields:{request_id:requestId.current.id,[mode+"_id"]:target,event_type:eventType,payload:value,http_status:httpStatus}});
       const result=eventResult(response,scope.project);
       if(!result)throw Error("Unconfirmed");
       if(!alive.current)return;
