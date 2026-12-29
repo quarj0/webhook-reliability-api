@@ -12,17 +12,19 @@ from django.utils.dateparse import parse_date
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
-from apps.billing.workspace_entitlements import require_plan_feature
+from apps.billing.workspace_entitlements import effective_resource_plan, require_plan_feature
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.events import go_history
+from apps.events.dashboard_v3_scope import revalidate_scope
+from apps.webhooks.actionable_dlq import actionable_failure
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
-from apps.webhooks.models import Event
+from apps.webhooks.models import Event, Project
 from apps.webhooks.serializers import (
     EventSerializer,
     SafeEventDetailSerializer,
@@ -138,13 +140,39 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
                 "to_date",
                 "page",
                 "page_size",
+                "queue",
             )
         ],
         responses=SafeEventListSerializer(many=True),
     )
     def get(self, request, project_id):
-        project, _ = get_project_membership(request.user, project_id)
+        project, member = get_project_membership(request.user, project_id)
         paginator = EventPagination()
+        queue = request.query_params.getlist("queue")
+        if request.path.startswith("/control/v2/") and queue:
+            if queue != ["dead-letter"] or project.environment != Project.Environment.PRODUCTION:
+                raise ValidationError("Choose the Production actionable dead-letter queue.")
+            if (set(request.query_params) - {"queue", "page", "page_size"}
+                    or any(len(request.query_params.getlist(k)) != 1
+                           for k in request.query_params)):
+                raise ValidationError("The actionable queue accepts only pagination.")
+            if go_history.uses_go_history(project):
+                data = go_history.dead_letter_page(
+                    request, project, paginator.get_page_size(request),
+                )
+                revalidate_scope(request, project, member)
+                return Response(data, headers={"Cache-Control": "private, no-store"})
+            queryset = _filtered_events(request, project).filter(actionable_failure(project))
+            page = paginator.paginate_queryset(queryset, request, view=self)
+            response = paginator.get_paginated_response(
+                SafeEventListSerializer(page, many=True).data,
+            )
+            response.data["queue"] = "dead-letter"
+            for item in response.data["results"]:
+                item["transport"] = "http"
+            revalidate_scope(request, project, member)
+            response["Cache-Control"] = "private, no-store"
+            return response
         if go_history.uses_go_history(project):
             page_size = paginator.get_page_size(request)
             return Response(go_history.event_page(request, project, page_size))
@@ -332,13 +360,25 @@ class ProjectDeliveryWindowMetricsView(ControlPlaneAuthenticatedView):
         responses=OpenApiTypes.OBJECT,
     )
     def get(self, request, project_id):
-        project, _ = get_project_membership(request.user, project_id)
+        project, member = get_project_membership(request.user, project_id)
         raw_days = request.query_params.get("days", "7")
         if raw_days not in ALLOWED_METRIC_WINDOWS:
             return Response(
                 {"days": ["Choose a window of 1, 7, or 30 days."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if (request.path.startswith("/control/v2/") and project.django_admission_epoch
+                and project.environment == Project.Environment.PRODUCTION):
+            if (set(request.query_params) - {"days"}
+                    or len(request.query_params.getlist("days")) > 1):
+                raise ValidationError("Invalid dashboard metrics filters.")
+            if raw_days == "30" and effective_resource_plan(project.account_id) != "team":
+                raise PermissionDenied("Advanced analytics requires Team.")
+            data = go_history.delivery_metrics_v3(project, raw_days)
+            current, _ = revalidate_scope(request, project, member)
+            if raw_days == "30" and effective_resource_plan(current.account_id) != "team":
+                raise PermissionDenied("Advanced analytics requires Team.")
+            return Response(data, headers={"Cache-Control": "private, no-store"})
         if raw_days == "30":
             require_plan_feature(project, "advanced_analytics")
         if go_history.uses_go_history(project):

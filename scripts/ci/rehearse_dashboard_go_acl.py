@@ -200,7 +200,7 @@ def run():
     command_entry = {
         "path": COMMAND_PATH,
         "blob_sha": hashlib.sha1(
-            b"blob " + str(len(command)).encode() + b"\\0" + command, usedforsecurity=False,
+            b"blob " + str(len(command)).encode() + bytes([0]) + command, usedforsecurity=False,
         ).hexdigest(),
         "source_sha256": hashlib.sha256(command).hexdigest(),
     }

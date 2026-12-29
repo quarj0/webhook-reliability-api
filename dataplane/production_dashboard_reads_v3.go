@@ -61,8 +61,7 @@ func (s postgresStore) dashboardV3Read(ctx context.Context, digest [32]byte, pro
 		entitlement = authority
 	}
 	if err := tx.QueryRow(ctx,
-		"SELECT hookstride_data.api_dashboard_read_receipt_v3($1,$2::uuid,$3,$4::jsonb)
-AND hookstride_data.api_contract_ready_v3()",
+		"SELECT hookstride_data.api_dashboard_read_receipt_v3($1,$2::uuid,$3,$4::jsonb) AND hookstride_data.api_contract_ready_v3()",
 		digest[:], project, retention, entitlement,
 	).Scan(&current); err != nil {
 		return nil, err

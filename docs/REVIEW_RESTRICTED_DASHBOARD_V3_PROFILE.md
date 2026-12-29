@@ -30,5 +30,11 @@ old13/timing15/V3-full/partial/mixed inventory, wrong-post rollback, original
 restricted API direct table denial and actual Go mounted HTTP with scoped
 digest. Image startup uses isolated synthetic relation shapes only; full
 Django/Go data authority is tested separately in the real PG fixture.
-Django-facing scoped adapters are composed in this same review stack before
-any protected promotion.
+Django-facing canonical v2 adapters verify exact private response markers and
+fresh original bearer/member/project after the read. The scoped actionable
+queue never falls back to historical failures; current Team analytics rechecks
+the entitlement epoch; allowance observation overlays only the new committed
+usage difference without changing the legacy source billing ledger or prices.
+Existing v1/public history and plan accounting behavior remains unchanged.
+Dedicated actual Django/PG scope, plan revocation and no-write receipt tests
+complement the actual Go/PG private HTTP tests. No Custom/paid activation.
