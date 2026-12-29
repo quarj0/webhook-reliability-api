@@ -23,6 +23,7 @@ const (
 	intakeWriterQueue
 	intakeHandlerSlots
 	intakeRateLimit
+	intakeWorkspaceRate
 	intakeAuthUnconfirmed
 	intakeRateUnconfirmed
 	intakeSourceUnconfirmed
@@ -47,6 +48,7 @@ var intakeRejectionLabels = [intakeClassCount]string{
 	intakeWriterQueue: "503_writer_queue",
 	intakeHandlerSlots: "503_handler_slots",
 	intakeRateLimit: "429_project_rate",
+	intakeWorkspaceRate: "429_workspace_events",
 	intakeAuthUnconfirmed: "503_auth_lookup_unconfirmed",
 	intakeRateUnconfirmed: "503_rate_check_unconfirmed",
 	intakeSourceUnconfirmed: "503_source_lookup_unconfirmed",

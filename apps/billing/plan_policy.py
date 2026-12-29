@@ -6,6 +6,10 @@ from django.conf import settings
 
 POLICY_VERSION = 1
 
+# API intake, shared by all workspace projects. Five seconds of burst.
+# Separate from receiver dispatch capacity and purchased event units.
+WORKSPACE_EVENT_RATES = {"free": 10, "flex": 50, "team": 100, "custom": 200}
+
 # Source connections do not consume a commercial resource-count allowance.
 UNLIMITED_CONNECTION_RESOURCES = frozenset({"active_sources", "active_api_keys"})
 

@@ -184,6 +184,9 @@ func main() {
 	var admission *projectAdmission
 	if admissionEnabled {
 		admission = newDefaultRuntimeAdmission(postgresStore{ingressReader})
+		if fleet {
+			admission.eventRate = (postgresStore{writer}).takeWorkspaceEvents
+		}
 		if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
 			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
 			if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {

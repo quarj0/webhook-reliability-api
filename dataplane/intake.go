@@ -70,6 +70,9 @@ func (a api) commitIntake(w http.ResponseWriter, r *http.Request, digest [32]byt
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil, 0
 	}
+	if !admitWorkspaceEvents(w, r, len(items)) {
+		return nil, 0
+	}
 	input.Deliveries = items
 	input.AllowCreditHold = understandsCreditHold(r)
 	if input.Key != "" {
