@@ -3,7 +3,7 @@
 import { deliveryStreamLabel, type DeliveryStreamStatus } from "./use-delivery-stream";
 
 import React from "react";
-import { ArrowDownRight, ArrowUpRight, Check, Copy, Plus } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Check, Copy, Plus, RefreshCw } from "lucide-react";
 import { summarizeDeliveries } from "./delivery-telemetry";
 import { StatusPill } from "./ui-primitives";
 import { useCurrentTime } from "./use-current-time";
@@ -24,6 +24,7 @@ export interface OverviewEndpoint {
   successRate: number | string;
   avgLatency: number | string;
   secret: string;
+  transport?: "http" | "polling" | null;
   autoReplay?: { enabled?: boolean; status?: string };
 }
 
@@ -64,6 +65,10 @@ export interface DeliveryOverviewSectionProps {
   setLiveStreamActive: React.Dispatch<React.SetStateAction<boolean>>;
   copiedId: string | null;
   onCopySecret: (text: string, id: string) => void;
+  live?: boolean;
+  canCopyLiveSecret?: boolean;
+  onCopyLiveSecret?: (id: string, trigger: HTMLButtonElement) => void;
+  secretAction?: {id:string;action:string} | null;
   onToggleEndpoint: (id: string) => void;
   onOpenAddDestModal: () => void;
   onSelectEvent: (id: string) => void;
@@ -92,7 +97,7 @@ export function DeliveryOverviewSection({
   deliveryStreamStatus,
   setLiveStreamActive,
   copiedId,
-  onCopySecret,
+  onCopySecret, live = false, canCopyLiveSecret = false, onCopyLiveSecret, secretAction,
   onToggleEndpoint,
   onOpenAddDestModal,
   onSelectEvent,
@@ -469,21 +474,24 @@ export function DeliveryOverviewSection({
                     {formatSuccessLatency(ep.successRate, ep.avgLatency)}
                   </td>
                   <td className="py-3 px-4 font-mono text-[11px] text-zinc-400">
-                    <div className="flex items-center gap-2">
-                      <span>{ep.secret.slice(0, 12)}...</span>
-                      <button
+                    <div className="flex items-center gap-2" aria-busy={live && secretAction?.id===ep.id}>
+                      <span>{live ? ep.transport==="http" ? "••••••••••••" : "—" : ep.secret.slice(0,12)+"..."}</span>
+                      {(!live || ep.transport==="http") && <button
                         type="button"
-                        disabled={liveMetrics !== undefined && !ep.secret}
-                        onClick={() => onCopySecret(ep.secret, ep.id)}
-                        className="text-zinc-400 hover:text-zinc-200 cursor-pointer"
-                        title="Copy Signing Secret"
+                        disabled={live ? !canCopyLiveSecret || !onCopyLiveSecret : !ep.secret}
+                        onClick={event => live ? onCopyLiveSecret?.(ep.id,event.currentTarget) : onCopySecret(ep.secret,ep.id)}
+                        className="inline-flex min-h-7 min-w-7 items-center justify-center rounded text-zinc-400 hover:text-zinc-200 disabled:opacity-40 disabled:cursor-not-allowed"
+                        title={(live ? canCopyLiveSecret : !!ep.secret) ? "Copy Signing Secret" : "Signing secret unavailable to copy"}
+                        aria-label="Copy Signing Secret"
                       >
-                        {copiedId === ep.id ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
+                        {live && secretAction?.id===ep.id && secretAction.action==="copy" ?
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true"/> :
+                          copiedId === (live ? "destination-secret:"+ep.id : ep.id) ?
+                          <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true"/> :
+                          <Copy className="w-3.5 h-3.5" aria-hidden="true"/>}
+                      </button>}
+                      {live && secretAction?.id===ep.id && secretAction.action==="copy" &&
+                        <span role="status" className="sr-only">Retrieving signing secret</span>}
                     </div>
                   </td>
                   <td className="py-3 px-4 text-right">
