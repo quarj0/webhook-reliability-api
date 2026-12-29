@@ -1,0 +1,64 @@
+name: Customer portal domain PostgreSQL
+on:
+  push:
+    paths:
+      - 'apps/destinations/portal.py'
+      - 'tests/test_customer_portal.py'
+      - 'docs/domain-connect/**'
+      - '.github/workflows/portal-domain-postgres.yml'
+permissions:
+  contents: read
+concurrency:
+  group: portal-domain-postgres-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  portal-domain-postgres:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: fixture-only-portal-domain
+          POSTGRES_DB: hookstride_portal_ci
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_portal_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:fixture-only-portal-domain@127.0.0.1:55432/hookstride_portal_ci
+    steps:
+      - run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Verify real PostgreSQL isolated fixture
+        run: |
+          uv run python manage.py shell -c 'from django.db import connection; connection.ensure_connection(); assert connection.vendor == "postgresql"; assert connection.pg_version == 180007; assert connection.settings_dict["HOST"] == "127.0.0.1"; assert connection.settings_dict["NAME"] == "hookstride_portal_ci"'
+      - name: Verify exact ownership record, scoped session and concurrent revocation
+        run: |
+          set -euo pipefail
+          uv run pytest -q tests/test_customer_portal.py --junitxml="$RUNNER_TEMP/portal.xml"
+          python3 - "$RUNNER_TEMP/portal.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases = ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          required = {
+              "test_exact_record_and_verification_lifecycle",
+              "test_domain_change_during_dns_lookup_cannot_mark_new_domain_verified",
+              "test_current_plan_and_role_revalidated_after_dns_lookup",
+              "test_revoked_session_cannot_mark_domain_verified_after_dns_lookup",
+              "test_committed_membership_revocation_during_dns_lookup_prevents_verification",
+              "test_domain_connect_template_only_expands_current_ownership_record",
+          }
+          assert required <= {case.attrib["name"] for case in cases}
+          assert not any(case.findall("skipped") for case in cases)
+          print("Mandatory PostgreSQL portal scope and ownership tests:", len(cases))
+          PY

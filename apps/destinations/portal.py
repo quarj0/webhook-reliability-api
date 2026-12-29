@@ -46,6 +46,8 @@ from .models import PortalBrand, PortalSession
 CACHE = {"Cache-Control": "private, no-store"}
 DEFAULT = {"name": "Hookstride", "accent": "#6366f1", "logo": ""}
 LABEL = "_hookstride-portal."
+PROOF_PREFIX = "hookstride-portal="
+VERIFICATION_TTL = timedelta(days=30)
 
 
 def plan(workspace):
@@ -62,10 +64,24 @@ def require_portal(workspace):
 def domain_access(workspace, tier):
     now = timezone.now()
     return tier in ("team", "custom") or (
-        tier == "flex" and PortalDomainTerm.objects.filter(
-            workspace_id=workspace, valid_from__lte=now, valid_until__gt=now, revoked_at=None,
+        tier == "flex"
+        and PortalDomainTerm.objects.filter(
+            workspace_id=workspace,
+            valid_from__lte=now,
+            valid_until__gt=now,
+            revoked_at=None,
         ).exists()
     )
+
+
+def ownership_record(brand):
+    return {
+        "type": "TXT",
+        "name": LABEL + brand.hostname,
+        "value": PROOF_PREFIX + str(brand.challenge),
+        # The resolver validates name and value; no TTL is required.
+        "ttl": None,
+    }
 
 
 def branding(workspace, tier):
@@ -74,10 +90,14 @@ def branding(workspace, tier):
     if brand and tier in CUSTOMER_PORTAL_PLANS:
         data.update(name=brand.name, accent=brand.accent, logo=brand.logo)
         if brand.hostname and domain_access(workspace, tier):
+            record = ownership_record(brand)
             data.update(
                 hostname=brand.hostname,
-                proof="hookstride-portal=" + str(brand.challenge),
+                proof=record["value"],
+                dns_records=[record],
                 verified=bool(brand.verified_until and brand.verified_until > timezone.now()),
+                verification_expires_at=brand.verified_until,
+                routing_status="merchant_proxy_required",
             )
     return data
 
@@ -120,7 +140,7 @@ def verified(host, challenge):
     name = dns.name.from_text(LABEL + host + ".")
     try:
         answer = dns.resolver.Resolver().resolve(name, "TXT", lifetime=3, search=False)
-        expected = f"hookstride-portal={challenge}".encode()
+        expected = (PROOF_PREFIX + str(challenge)).encode()
         return (
             answer.canonical_name == name
             and answer.rrset.name == name
@@ -279,11 +299,30 @@ class PortalAdmin(ControlPlaneAuthenticatedView):
                 raise PermissionDenied()
             if not verified(brand.hostname, brand.challenge):
                 raise ValidationError({"detail": "TXT proof not found. Check DNS and retry."})
-            if not PortalBrand.objects.filter(pk=brand.pk, challenge=brand.challenge).update(
-                verified_until=timezone.now() + timedelta(days=30)
-            ):
-                raise ValidationError("Domain changed. Refresh the portal.")
-            return Response({"verified": True}, headers=CACHE)
+            # The bounded DNS lookup runs outside locks. Recheck live scope,
+            # role, session, billing and the exact saved challenge before the
+            # positive observation can mutate the current branding.
+            with transaction.atomic():
+                current_project = authorize(request, project_id, lock=True)
+                if current_project.account_id != project.account_id:
+                    raise PermissionDenied()
+                if not domain_access(current_project.account_id, plan(current_project.account_id)):
+                    raise PermissionDenied()
+                expires = timezone.now() + VERIFICATION_TTL
+                if not PortalBrand.objects.filter(
+                    pk=brand.pk,
+                    workspace_id=current_project.account_id,
+                    hostname=brand.hostname,
+                    challenge=brand.challenge,
+                ).update(verified_until=expires):
+                    raise ValidationError("Domain changed. Refresh the portal.")
+            return Response(
+                {
+                    "verified": True,
+                    "verification_expires_at": expires,
+                },
+                headers=CACHE,
+            )
         with transaction.atomic():
             project = authorize(request, project_id, lock=True)
             pk = serializers.UUIDField().run_validation(request.data.get("destination"))

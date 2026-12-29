@@ -68,12 +68,12 @@ class TestingWorkspaceView(ControlPlaneAuthenticatedView):
         return response
 
 
-def _workspace(request, workspace_id, roles=None):
+def _workspace(request, workspace_id, roles=None, *, nowait=False):
     # Serialize workspace project budgets and revalidate actor and membership
     # under lock. No raw workspace or role value from the body is trusted.
     user = (
         get_user_model()
-        .objects.select_for_update()
+        .objects.select_for_update(nowait=nowait)
         .filter(
             pk=request.user.pk,
             is_active=True,
@@ -83,7 +83,7 @@ def _workspace(request, workspace_id, roles=None):
     if user is None:
         raise NotFound()
     workspace = (
-        Account.objects.select_for_update(no_key=True)
+        Account.objects.select_for_update(no_key=True, nowait=nowait)
         .filter(
             pk=workspace_id,
             is_active=True,
@@ -93,7 +93,7 @@ def _workspace(request, workspace_id, roles=None):
     if workspace is None:
         raise NotFound()
     member = (
-        AccountMembership.objects.select_for_update()
+        AccountMembership.objects.select_for_update(nowait=nowait)
         .filter(
             user_id=user.pk,
             account=workspace,
@@ -106,7 +106,7 @@ def _workspace(request, workspace_id, roles=None):
     if roles is not None and member.role not in roles:
         raise PermissionDenied()
     token = (
-        ControlToken.objects.select_for_update()
+        ControlToken.objects.select_for_update(nowait=nowait)
         .filter(
             pk=request.auth.pk,
             user_id=user.pk,
@@ -120,9 +120,9 @@ def _workspace(request, workspace_id, roles=None):
     return workspace, member.role
 
 
-def _project(workspace, project_id):
+def _project(workspace, project_id, *, nowait=False):
     project = (
-        TestingWorkspaceProject.objects.select_for_update()
+        TestingWorkspaceProject.objects.select_for_update(nowait=nowait)
         .filter(
             account=workspace,
             pk=project_id,

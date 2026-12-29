@@ -40,15 +40,26 @@ def recent(project, limit):
 CHOOSE_EVENT = "Which event from that list? Tell me its position, such as first or second."
 
 
+_EVENT_ID_PREFIX = re.compile(
+    r"(?:hey|please|pls|just|can you|could you|would you|give me|gimme|show me|"
+    r"send me|share|tell me|copy|paste|what(?: is|['’]s|s)?|which|remind me of|"
+    r"the|its|that|this|my|same|of|for|one|was|is|event['’]?s?|delivery|webhook)"
+    r"[\s,]+"
+)
+_EVENT_ID_SUFFIX = re.compile(
+    r"(?:event[_-]?)?(?:id|uuid|identifier)"
+    r"(?: (?:please|pls|again|only|of (?:that|the) event|for (?:that|it|this)))?[?.! ]*"
+)
+
+
 def asks_for_event_id(text):
-    return re.fullmatch(
-        r"(?:(?:hey|please|pls|just|can you|could you|would you|give me|gimme|show me|"
-        r"send me|share|tell me|copy|paste|what(?: is|['’]s|s)?|which|remind me of|"
-        r"the|its|that|this|my|same|of|for|one|was|is|event['’]?s?|delivery|webhook)"
-        r"[\s,]+)*(?:event[_-]?)?(?:id|uuid|identifier)"
-        r"(?: (?:please|pls|again|only|of (?:that|the) event|for (?:that|it|this)))?[?.! ]*",
-        text,
-    )
+    # Consume each complete filler phrase exactly once. Repeating an
+    # ambiguous alternation (e.g. "what is" vs. "what" + "is") allows
+    # exponential backtracking on a long rejected question.
+    pos = 0
+    while prefix := _EVENT_ID_PREFIX.match(text, pos):
+        pos = prefix.end()
+    return _EVENT_ID_SUFFIX.fullmatch(text, pos) is not None
 
 
 def follow_event(text, previous):
