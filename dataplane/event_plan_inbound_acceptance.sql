@@ -142,7 +142,7 @@ REVOKE ALL ON FUNCTION hookstride_data.versioned_full_body_inbound_identity(text
 CREATE OR REPLACE FUNCTION hookstride_data.versioned_chargeable_inbound_provider(provider text)
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $batch$
  SELECT hookstride_data.versioned_full_body_inbound_provider(provider)
-     OR provider IN('gocardless','hubspot')
+     OR provider IN('gocardless','hubspot','telegram','chargebee')
 $batch$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_chargeable_inbound_provider(text) FROM PUBLIC;
 
@@ -200,7 +200,12 @@ BEGIN
     OR jsonb_typeof(original) IS DISTINCT FROM 'object'
     OR octet_length(raw_json) NOT BETWEEN 1 AND 262144
  THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid measured inbound notification'; END IF;
- IF provider NOT IN('gocardless','hubspot') THEN
+ IF provider IN('telegram','chargebee') THEN
+   IF to_regprocedure('hookstride_data.versioned_bearer_notification_identity(text,text)') IS NULL
+   THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='bearer notification authority unavailable'; END IF;
+   EXECUTE 'SELECT event_key,event_type,fingerprint FROM hookstride_data.versioned_bearer_notification_identity($1,$2)'
+      INTO event_key,event_type,fingerprint USING provider,raw_json;
+ ELSIF provider NOT IN('gocardless','hubspot') THEN
    fingerprint:=sha256(convert_to(raw_json,'UTF8'));
    SELECT s.event_key,s.event_type INTO event_key,event_type
      FROM hookstride_data.versioned_full_body_inbound_identity(provider,original,fingerprint,external_key) s;
@@ -647,6 +652,9 @@ BEGIN
     source_scope:=hookstride_data.event_plan_inbound_identity_scope(
         requested_source,expected_project,pin.target_id,pin.runtime_manifest_digest);
     IF source_scope.source_id IS NULL THEN RETURN; END IF;
+    IF source_scope.provider IN('telegram','chargebee') THEN
+        RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='dedicated bearer source authority required';
+    END IF;
     IF hookstride_data.event_plan_inbound_pin() IS DISTINCT FROM pin
        OR hookstride_data.event_plan_inbound_identity_scope(
            requested_source,expected_project,pin.target_id,pin.runtime_manifest_digest
@@ -855,12 +863,28 @@ REVOKE ALL ON FUNCTION hookstride_data.versioned_inbound_reference_destination(
  hookstride_data.event_plan_inbound_source_projection,jsonb
 ) FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION hookstride_data.event_plan_accept_inbound(
+-- The owner-only common transaction never infers a provider's trust mode
+-- from a client-selected field. Existing public signed writer always false.
+CREATE FUNCTION hookstride_data.event_plan_inbound_mode_pin(bearer_mode boolean)
+RETURNS hookstride_data.event_plan_inbound_runtime LANGUAGE plpgsql SET search_path=pg_catalog AS $inbound$
+DECLARE pin hookstride_data.event_plan_inbound_runtime%ROWTYPE;
+BEGIN
+ IF bearer_mode IS FALSE THEN RETURN hookstride_data.event_plan_inbound_pin(); END IF;
+ IF bearer_mode IS DISTINCT FROM true OR
+    to_regprocedure('hookstride_data.versioned_bearer_inbound_runtime()') IS NULL
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound mode unavailable'; END IF;
+ EXECUTE 'SELECT * FROM hookstride_data.versioned_bearer_inbound_runtime()' INTO pin;
+ RETURN pin;
+END;
+$inbound$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_inbound_mode_pin(boolean) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_accept_inbound_core(
     requested_source uuid, requested_project uuid, requested_activation uuid,
     encrypted_snapshot_digest bytea, raw_json text, external_key text,
-    requested_type text, requested_destinations text[]
+    requested_type text, requested_destinations text[], bearer_mode boolean
 ) RETURNS TABLE(result jsonb)
-LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $inbound$
+LANGUAGE plpgsql SET search_path=pg_catalog AS $inbound$
 DECLARE
     pin hookstride_data.event_plan_inbound_runtime%ROWTYPE;
     source_scope hookstride_data.event_plan_inbound_source_projection%ROWTYPE;
@@ -880,10 +904,12 @@ DECLARE
     held_result jsonb;
     reference_mode boolean; reference_destination uuid;
 BEGIN
-    pin:=hookstride_data.event_plan_inbound_pin();
+    pin:=hookstride_data.event_plan_inbound_mode_pin(bearer_mode);
     source_scope:=hookstride_data.event_plan_inbound_identity_scope(
         requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest);
-    IF source_scope.source_id IS NULL OR source_scope.activation_id IS DISTINCT FROM requested_activation
+    IF source_scope.source_id IS NULL OR bearer_mode IS NULL
+       OR (source_scope.provider IN('telegram','chargebee')) IS DISTINCT FROM bearer_mode
+       OR source_scope.activation_id IS DISTINCT FROM requested_activation
        OR source_scope.snapshot_sha256 IS DISTINCT FROM encrypted_snapshot_digest
     THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound source changed';
     END IF;
@@ -934,7 +960,7 @@ BEGIN
         IF NOT FOUND OR prior.fingerprint IS DISTINCT FROM body_digest THEN
             RAISE EXCEPTION USING ERRCODE='HS409',MESSAGE='inbound receipt differs';
         END IF;
-        IF hookstride_data.event_plan_inbound_pin() IS DISTINCT FROM pin
+        IF hookstride_data.event_plan_inbound_mode_pin(bearer_mode) IS DISTINCT FROM pin
            OR hookstride_data.event_plan_inbound_identity_scope(
                requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest
            ) IS DISTINCT FROM source_scope
@@ -1025,7 +1051,7 @@ BEGIN
         PERFORM hookstride_data.event_plan_debit_inbound(
             requested_project,receipt,body_digest,octet_length(raw_json));
     END IF;
-    IF hookstride_data.event_plan_inbound_pin() IS DISTINCT FROM pin
+    IF hookstride_data.event_plan_inbound_mode_pin(bearer_mode) IS DISTINCT FROM pin
        OR hookstride_data.event_plan_inbound_scope(
            requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest
        ) IS DISTINCT FROM source_scope
@@ -1042,7 +1068,7 @@ BEGIN
         held_result:=hookstride_data.event_plan_hold_inbound(
            requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest,receipt,
            body_digest,raw_json,external_key,verified_type,expected_destinations,older_waiting);
-        IF hookstride_data.event_plan_inbound_pin() IS DISTINCT FROM pin
+        IF hookstride_data.event_plan_inbound_mode_pin(bearer_mode) IS DISTINCT FROM pin
            OR hookstride_data.event_plan_inbound_scope(
                requested_source,requested_project,pin.target_id,pin.runtime_manifest_digest
            ) IS DISTINCT FROM source_scope
@@ -1056,8 +1082,20 @@ EXCEPTION WHEN lock_not_available THEN
     RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned inbound scope busy; retry';
 END;
 $inbound$;
-REVOKE ALL ON FUNCTION hookstride_data.event_plan_accept_inbound(uuid,uuid,uuid,bytea,text,text,text,text[])
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_accept_inbound_core(uuid,uuid,uuid,bytea,text,text,text,text[],boolean)
     FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION hookstride_data.event_plan_accept_inbound(
+    requested_source uuid, requested_project uuid, requested_activation uuid,
+    encrypted_snapshot_digest bytea, raw_json text, external_key text,
+    requested_type text, requested_destinations text[]
+) RETURNS TABLE(result jsonb)
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS $inbound$
+ SELECT * FROM hookstride_data.event_plan_accept_inbound_core(
+   requested_source,requested_project,requested_activation,encrypted_snapshot_digest,
+   raw_json,external_key,requested_type,requested_destinations,false)
+$inbound$;
+REVOKE ALL ON FUNCTION hookstride_data.event_plan_accept_inbound(uuid,uuid,uuid,bytea,text,text,text,text[]) FROM PUBLIC;
 
 -- The installer cannot grant or inherit authority accidentally. Exact
 -- restricted lookup/accept EXECUTE comes only from later commissioning.
@@ -1115,6 +1153,8 @@ BEGIN
         'hookstride_data.require_consumed_versioned_inbound_witness()'::regprocedure::oid,
         'hookstride_data.event_plan_debit_inbound(uuid,uuid,bytea,integer)'::regprocedure::oid,
         'hookstride_data.event_plan_inbound_pin()'::regprocedure::oid,
+        'hookstride_data.event_plan_inbound_mode_pin(boolean)'::regprocedure::oid,
+        'hookstride_data.event_plan_accept_inbound_core(uuid,uuid,uuid,bytea,text,text,text,text[],boolean)'::regprocedure::oid,
         'hookstride_data.event_plan_inbound_scope(uuid,uuid,uuid,text)'::regprocedure::oid,
         'hookstride_data.event_plan_inbound_identity_scope(uuid,uuid,uuid,text)'::regprocedure::oid,
         'hookstride_data.event_plan_inbound_snapshot(uuid,uuid)'::regprocedure::oid,

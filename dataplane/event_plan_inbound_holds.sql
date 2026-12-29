@@ -131,6 +131,7 @@ CREATE OR REPLACE FUNCTION hookstride_data.event_plan_inbound_hold_eligible(requ
 RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
 DECLARE h hookstride_data.event_plan_holds%ROWTYPE;
  source_scope hookstride_data.event_plan_inbound_source_projection%ROWTYPE;
+ bearer_origin boolean:=false;
 BEGIN
  SELECT * INTO h FROM hookstride_data.event_plan_holds WHERE id=requested_hold
    AND hold_kind='inbound' AND state='held' AND expires_at>clock_timestamp();
@@ -138,6 +139,12 @@ BEGIN
  source_scope:=hookstride_data.event_plan_inbound_scope(
    h.inbound_source_id,h.project_id,h.target_id,h.runtime_manifest_digest);
  IF source_scope.source_id IS NULL OR source_scope.workspace_id<>h.workspace_id THEN RETURN false; END IF;
+ IF to_regprocedure('hookstride_data.versioned_bearer_held_origin_matches(uuid,text,uuid,bytea)') IS NOT NULL THEN
+   EXECUTE 'SELECT hookstride_data.versioned_bearer_held_origin_matches($1,$2,$3,$4)'
+     INTO bearer_origin USING h.id,source_scope.provider,source_scope.activation_id,source_scope.snapshot_sha256;
+   IF NOT bearer_origin THEN RETURN false; END IF;
+ ELSIF source_scope.provider IN('telegram','chargebee') THEN RETURN false;
+ END IF;
  IF hookstride_data.versioned_inbound_reference_mode(source_scope) THEN
    RETURN NOT EXISTS(SELECT FROM hookstride_data.event_plan_hold_items i
      LEFT JOIN hookstride_data.events e ON e.id=i.event_id AND e.project_id=h.project_id

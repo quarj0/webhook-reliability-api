@@ -225,6 +225,7 @@ CREATE FUNCTION hookstride_data.versioned_billing_source_shape_supported(
  provider text,managed boolean,routing text,reference_path text
 ) RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $source$
  SELECT coalesce(hookstride_data.versioned_chargeable_inbound_provider(provider)
+   AND provider NOT IN('telegram','chargebee')
    AND (managed OR provider='shopify')
    AND ((routing='rules' AND reference_path='') OR
         (routing='reference' AND provider='custom' AND managed
@@ -232,6 +233,44 @@ CREATE FUNCTION hookstride_data.versioned_billing_source_shape_supported(
                AND reference_path COLLATE "C"~'^[A-Za-z_][A-Za-z0-9_]*([.][A-Za-z_][A-Za-z0-9_]*)*$')))),false)
 $source$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_billing_source_shape_supported(text,boolean,text,text) FROM PUBLIC;
+
+-- The public catalog stays conservative until the complete bearer route is
+-- commissioned. Source-owner mutations and paid adoption separately prove
+-- actual protocol shape, current dedicated role and exact credential row.
+CREATE FUNCTION hookstride_data.versioned_billing_bearer_shape_ready(
+ provider text,managed boolean,routing text,reference_path text
+) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $source$
+DECLARE ready boolean:=false;
+BEGIN
+ IF provider NOT IN('telegram','chargebee') OR provider IS NULL
+    OR managed IS DISTINCT FROM true OR routing IS DISTINCT FROM 'rules'
+    OR reference_path IS DISTINCT FROM ''
+    OR to_regprocedure('hookstride_data.versioned_bearer_admission_role_commissioned(boolean)') IS NULL
+ THEN RETURN false; END IF;
+ EXECUTE 'SELECT hookstride_data.versioned_bearer_admission_role_commissioned(true)' INTO ready;
+ RETURN coalesce(ready,false);
+END;
+$source$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_billing_bearer_shape_ready(text,boolean,text,text) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.versioned_billing_source_row_supported(
+ source_id uuid,project_id uuid,workspace_id uuid,provider text,managed boolean,routing text,reference_path text
+) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $source$
+DECLARE target uuid; valid boolean:=false;
+BEGIN
+ IF hookstride_data.versioned_billing_source_shape_supported(provider,managed,routing,reference_path)
+ THEN RETURN true; END IF;
+ IF NOT hookstride_data.versioned_billing_bearer_shape_ready(provider,managed,routing,reference_path)
+    OR to_regprocedure('hookstride_data.versioned_bearer_source_profile_current(uuid,uuid,uuid,uuid)') IS NULL
+ THEN RETURN false; END IF;
+ SELECT id INTO target FROM hookstride_data.workspace_escrow_authority WHERE singleton;
+ IF target IS NULL THEN RETURN false; END IF;
+ EXECUTE 'SELECT hookstride_data.versioned_bearer_source_profile_current($1,$2,$3,$4)'
+   INTO valid USING source_id,project_id,workspace_id,target;
+ RETURN coalesce(valid,false);
+END;
+$source$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_billing_source_row_supported(uuid,uuid,uuid,text,boolean,text,text) FROM PUBLIC;
 
 CREATE FUNCTION hookstride_data.versioned_workspace_source_admission_fenced(workspace uuid)
 RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog AS $source$
@@ -277,7 +316,8 @@ BEGIN
  IF NOT FOUND THEN RETURN false; END IF;
  IF scope.environment<>'production' OR NOT scope.is_active THEN RETURN true; END IF;
  RETURN NOT hookstride_data.versioned_workspace_source_admission_fenced(scope.account_id)
-   OR hookstride_data.versioned_billing_source_shape_supported(provider,managed,routing,reference_path);
+   OR hookstride_data.versioned_billing_source_shape_supported(provider,managed,routing,reference_path)
+   OR hookstride_data.versioned_billing_bearer_shape_ready(provider,managed,routing,reference_path);
 EXCEPTION WHEN lock_not_available THEN RETURN false;
 END;
 $source$;
@@ -312,8 +352,8 @@ BEGIN
    PERFORM 1 FROM public.webhooks_account a WHERE a.id=NEW.account_id AND a.is_active FOR SHARE NOWAIT;
    IF NOT FOUND OR (hookstride_data.versioned_workspace_source_admission_fenced(NEW.account_id)
       AND EXISTS(SELECT FROM public.ingress_incomingsource r WHERE r.project_id=NEW.id AND r.is_active
-         AND NOT hookstride_data.versioned_billing_source_shape_supported(
-             r.provider,r.go_managed,r.routing,r.reference_path)))
+         AND NOT hookstride_data.versioned_billing_source_row_supported(
+             r.id,r.project_id,NEW.account_id,r.provider,r.go_managed,r.routing,r.reference_path)))
    THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='project source activation unavailable'; END IF;
  END IF;
  RETURN NEW;
@@ -341,8 +381,8 @@ BEGIN
    AND NOT EXISTS(SELECT FROM public.ingress_incomingsource r
        JOIN public.webhooks_project s ON s.id=r.project_id
        WHERE s.account_id=requested_workspace AND s.is_active AND s.environment='production'
-         AND r.is_active AND NOT hookstride_data.versioned_billing_source_shape_supported(
-             r.provider,r.go_managed,r.routing,r.reference_path))
+         AND r.is_active AND NOT hookstride_data.versioned_billing_source_row_supported(
+             r.id,r.project_id,requested_workspace,r.provider,r.go_managed,r.routing,r.reference_path))
    AND NOT EXISTS(SELECT FROM public.webhooks_endpoint e JOIN public.webhooks_project s ON s.id=e.project_id
        WHERE s.account_id=requested_workspace AND s.environment='production' AND s.is_active
          AND e.is_active AND e.transport NOT IN('http','polling'));
@@ -360,6 +400,8 @@ BEGIN
   'hookstride_data.versioned_billing_operational_status(uuid,text)'::regprocedure::oid,
   'hookstride_data.versioned_billing_workspace_source_compatible(uuid)'::regprocedure::oid,
   'hookstride_data.versioned_billing_source_shape_supported(text,boolean,text,text)'::regprocedure::oid,
+  'hookstride_data.versioned_billing_bearer_shape_ready(text,boolean,text,text)'::regprocedure::oid,
+  'hookstride_data.versioned_billing_source_row_supported(uuid,uuid,uuid,text,boolean,text,text)'::regprocedure::oid,
   'hookstride_data.versioned_workspace_source_admission_fenced(uuid)'::regprocedure::oid,
   'hookstride_data.versioned_billing_source_change_allowed(uuid,text,boolean,text,text)'::regprocedure::oid,
   'hookstride_data.guard_versioned_billing_source_change()'::regprocedure::oid,

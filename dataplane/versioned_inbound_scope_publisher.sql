@@ -14,6 +14,7 @@ DECLARE pin hookstride_data.versioned_billing_role_commission%ROWTYPE;
  owner_id uuid; src record; previous hookstride_data.event_plan_inbound_source_projection%ROWTYPE;
  selected_lot uuid; selected_period uuid; current_financial boolean:=false;
  deadline timestamptz; result hookstride_data.event_plan_inbound_source_projection%ROWTYPE;
+ bearer_projection boolean:=false;
  caller oid:=session_user::regrole::oid;
 BEGIN
  SELECT * INTO pin FROM hookstride_data.versioned_billing_role_commission
@@ -60,6 +61,14 @@ BEGIN
    AND hookstride_data.versioned_delivery_configuration_fresh(p.id,false)
  FOR SHARE OF r,s,a,p,b,own,c NOWAIT;
  IF NOT FOUND THEN RETURN false; END IF;
+ IF src.provider IN('telegram','chargebee') THEN
+   IF to_regprocedure('hookstride_data.versioned_bearer_projection_matches(uuid,uuid,uuid,uuid,uuid,bytea,boolean)') IS NULL
+   THEN RETURN false; END IF;
+   EXECUTE 'SELECT hookstride_data.versioned_bearer_projection_matches($1,$2,$3,$4,$5,$6,true)'
+     INTO bearer_projection USING requested_source,requested_project,owner_id,requested_target,
+          src.activation_id,sha256(src.config);
+   IF NOT bearer_projection THEN RETURN false; END IF;
+ END IF;
  SELECT l.lot_id INTO selected_lot FROM hookstride_data.event_plan_meter_lots l
  JOIN hookstride_data.event_plan_meter_current_projects p ON p.lot_id=l.lot_id AND p.workspace_id=l.workspace_id
  WHERE l.workspace_id=owner_id AND p.project_id=requested_project
@@ -109,6 +118,12 @@ BEGIN
    AND event_plan_inbound_source_projection.workspace_id=EXCLUDED.workspace_id
    AND event_plan_inbound_source_projection.target_id=EXCLUDED.target_id
  RETURNING * INTO result;
+ IF src.provider IN('telegram','chargebee') THEN
+   EXECUTE 'SELECT hookstride_data.versioned_bearer_projection_matches($1,$2,$3,$4,$5,$6,true)'
+     INTO bearer_projection USING requested_source,requested_project,owner_id,requested_target,
+          src.activation_id,sha256(src.config);
+   IF NOT bearer_projection THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer projection changed'; END IF;
+ END IF;
  IF NOT FOUND OR NOT hookstride_data.versioned_delivery_configuration_fresh(requested_project,false)
     OR hookstride_data.event_plan_inbound_identity_scope(
         requested_source,requested_project,requested_target,requested_manifest) IS DISTINCT FROM result

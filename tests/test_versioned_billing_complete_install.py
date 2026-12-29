@@ -194,7 +194,221 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 self._exercise_full_paid_family(
                     qa,manifest,plan,selection,usd_cents,provider_id,
                 )
+            self._exercise_bearer_atomic_admission(qa,manifest)
 
+
+    def _exercise_bearer_atomic_admission(self,qa,manifest):
+        import base64
+        from uuid import uuid4
+
+        from django.db import DatabaseError
+        from django.test import override_settings
+        from psycopg import Error, connect
+
+        from apps.billing.models import EventPlanFreePeriod
+        from apps.controlplane.go_versioned_project_commission import (
+            _prepare_versioned_workspace_configuration_locked,
+            bootstrap_pristine_versioned_free,
+        )
+        from apps.controlplane.passwordless import verified_user
+        from apps.ingress.models import EventRoute, IncomingSource
+        from apps.webhooks.models import Endpoint
+        from tests.project_fixtures import create_test_project
+        from tests.versioned_billing_qa_fixture import PASSWORD
+
+        # Move only the disposable proof pin from the historical-bind test
+        # role to the distinct actual admission role. No live role/grant.
+        login = "billing_full_qa_bearer_admission"
+        profile = "e"*64
+        admission_signature = (
+            "versioned_bearer_accept_inbound("
+            "uuid,uuid,uuid,bytea,text,text,text,text,text[],uuid,bytea,timestamptz,text,text)"
+        )
+        historical_signature = (
+            "versioned_bearer_bind_receipt("
+            "uuid,uuid,uuid,bytea,text,text,text,text,uuid,boolean,uuid,bytea,"
+            "timestamptz,text,text)"
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"REVOKE EXECUTE ON FUNCTION hookstride_data.{historical_signature} "
+                "FROM billing_full_qa_bearer_proof",
+            )
+            cursor.execute(
+                "DELETE FROM hookstride_data.versioned_bearer_proof_runtime WHERE singleton",
+            )
+            cursor.execute(f"CREATE ROLE {login} LOGIN NOINHERIT PASSWORD '{PASSWORD}'")
+            qa.created.append(login)
+            cursor.execute(f"GRANT USAGE ON SCHEMA hookstride_data TO {login}")
+            for signature in (
+                admission_signature,"versioned_bearer_inbound_snapshot(uuid,uuid)",
+                "versioned_bearer_admission_heartbeat(uuid,text)",
+                "versioned_billing_connection_identity()",
+            ):
+                cursor.execute(f"GRANT EXECUTE ON FUNCTION hookstride_data.{signature} TO {login}")
+            cursor.execute(
+                """INSERT INTO hookstride_data.versioned_billing_role_commission
+                   VALUES('bearer_inbound',%s::regrole::oid,%s,%s,
+                          clock_timestamp()+interval '1 hour')""",
+                (login,qa.target,manifest),
+            )
+            cursor.execute(
+                """INSERT INTO hookstride_data.versioned_bearer_proof_runtime
+                   VALUES(true,%s::regrole::oid,%s,%s,'api-qa.example.com',%s,
+                          clock_timestamp()-interval '1 second')""",
+                (login,qa.target,manifest,profile),
+            )
+        cfg=connection.settings_dict
+        dsn=make_conninfo(
+            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],user=login,password=PASSWORD,
+            sslmode="verify-full",sslrootcert=os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"],
+        )
+        owner_dsn=make_conninfo(
+            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+            user=cfg["USER"],password=cfg["PASSWORD"],sslmode="disable",
+        )
+        with connect(dsn,autocommit=True) as role:
+            role.execute(
+                "SELECT hookstride_data.versioned_bearer_admission_heartbeat(%s,%s)",
+                (qa.target,manifest),
+            )
+            with self.assertRaises(Error) as denied:
+                role.execute("SELECT * FROM hookstride_data.versioned_bearer_proof_runtime")
+            self.assertEqual(denied.exception.sqlstate,"42501")
+        owner=verified_user(
+            email="bearer-atomic-admission@example.invalid",workspace_name="Bearer atomic fixture",
+        )
+        project=create_test_project(owner)
+        workspace=project.account_id
+        endpoint=Endpoint.objects.create(
+            project=project,name="Synthetic bearer funded receiver",
+            url="https://example.com/bearer-atomic",
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.projects
+                   (id,active,environment,monthly_limit,config_expires_at)
+                   VALUES(%s,false,'production',0,TIMESTAMPTZ '1970-01-01 00:00:00+00')""",
+                (project.pk,),
+            )
+        qa.observe_roles()
+        qa.observe_private_wire()
+        qa.observe_hold_notice()
+        role_args={
+            "worker_login":qa.roles["replay_worker"],"legacy_login":qa.legacy,
+            "publisher_login":qa.roles["replay_publisher"],
+            "delivery_key":b"d"*32,"inbound_key":b"i"*32,
+        }
+        with (
+            qa.observed_mtls_edge(),
+            override_settings(GO_INBOUND_ORIGIN="https://api-dev.hookstride.com"),
+            connect(owner_dsn,autocommit=True) as target,
+        ):
+            self.assertEqual(bootstrap_pristine_versioned_free(
+                target,workspace_id=workspace,expected_target_id=qa.target,
+                runtime_manifest_digest=manifest,**role_args,
+            ),"activated")
+            free=EventPlanFreePeriod.objects.get(workspace_id=workspace)
+            sources=[]
+            for provider,secret,event_type in (
+                ("telegram","synthetic-atomic-telegram-token_123","telegram.update"),
+                ("chargebee","Basic "+base64.b64encode(b"synthetic:atomic-secret").decode(),
+                 "subscription_created"),
+            ):
+                source=IncomingSource.objects.create(
+                    project=project,provider=provider,go_managed=True,signing_secret=secret,
+                    name=f"Synthetic {provider} funded admission",
+                )
+                EventRoute.objects.create(source=source,endpoint=endpoint,event_pattern=event_type)
+                sources.append(source)
+                with self.assertRaises(DatabaseError) as stale,transaction.atomic():
+                    IncomingSource.objects.filter(pk=source.pk).update(
+                        signing_secret="synthetic-invalid-ciphertext",
+                    )
+                self.assertEqual(stale.exception.__cause__.sqlstate,"HSB02")
+            with transaction.atomic():
+                self.assertEqual(_prepare_versioned_workspace_configuration_locked(
+                    target,workspace_id=workspace,expected_target_id=qa.target,**role_args,
+                ),"refreshed")
+            with connect(qa.dsn("inbound_scope"),autocommit=True) as publisher:
+                for source in sources:
+                    self.assertEqual(publisher.execute(
+                        "SELECT hookstride_data.publish_versioned_inbound_source(%s,%s,%s,%s)",
+                        (qa.target,manifest,project.pk,source.pk),
+                    ).fetchone(),(True,))
+            for source in sources:
+                with connect(dsn,autocommit=True) as bearer:
+                    self.assertEqual(bearer.execute(
+                        "SELECT count(*) FROM hookstride_data.versioned_bearer_inbound_snapshot"
+                        "(%s,%s)",
+                        (source.pk,uuid4()),
+                    ).fetchone(),(0,))
+                    with self.assertRaises(Error) as wrong_audience:
+                        bearer.execute(
+                            "SELECT * FROM hookstride_data.event_plan_inbound_snapshot(%s,%s)",
+                            (source.pk,project.pk),
+                        )
+                    self.assertEqual(wrong_audience.exception.sqlstate,"42501")
+                with (
+                    connect(qa.dsn("inbound"),autocommit=True) as ordinary,
+                    self.assertRaises(Error) as wrong_role,
+                ):
+                    ordinary.execute(
+                        "SELECT * FROM hookstride_data.event_plan_inbound_snapshot(%s,%s)",
+                        (source.pk,project.pk),
+                    )
+                self.assertEqual(wrong_role.exception.sqlstate,"HSB02")
+                qa.go_test("TestVersionedBearerAtomicAdmissionHTTPS",{
+                    "HOOKSTRIDE_BEARER_ADMISSION_DSN":dsn,
+                    "HOOKSTRIDE_BEARER_ADMISSION_SOURCE":str(source.pk),
+                    "HOOKSTRIDE_BEARER_ADMISSION_PROJECT":str(project.pk),
+                    "HOOKSTRIDE_BEARER_ADMISSION_TARGET":str(qa.target),
+                    "HOOKSTRIDE_BEARER_ADMISSION_MANIFEST":manifest,
+                    "HOOKSTRIDE_BEARER_ADMISSION_PROVIDER":source.provider,
+                    "HOOKSTRIDE_BEARER_ADMISSION_PROFILE":profile,
+                })
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT count(*),sum(units),
+                              sum(CASE WHEN payload_bytes>65536 THEN units ELSE 0 END),
+                              bool_and(policy='payload-64kib-v1')
+                       FROM hookstride_data.event_plan_meter_receipts
+                       WHERE project_id=%s AND kind='inbound'""",
+                    (project.pk,),
+                )
+                self.assertEqual(cursor.fetchone(),(3,5,4,True))
+                cursor.execute(
+                    "SELECT consumed FROM hookstride_data.event_plan_meter_lots "
+                    "WHERE free_period_id=%s",
+                    (free.pk,),
+                )
+                self.assertEqual(cursor.fetchone(),(5,))
+                for table,column in (
+                    ("inbound_receipts","project_id"),("events","project_id"),
+                    ("delivery_outbox","scope_project"),
+                    ("versioned_bearer_receipt_origins","project_id"),
+                    ("versioned_bearer_edge_nonces","project_id"),
+                ):
+                    cursor.execute(
+                        f"SELECT count(*) FROM hookstride_data.{table} WHERE {column}=%s",
+                        (project.pk,),
+                    )
+                    expected={
+                        "inbound_receipts":3,"events":2,"delivery_outbox":2,
+                        "versioned_bearer_receipt_origins":3,"versioned_bearer_edge_nonces":5,
+                    }[table]
+                    self.assertEqual(cursor.fetchone(),(expected,))
+                cursor.execute(
+                    """SELECT bool_and(r.versioned_acceptance_xid=o.acceptance_xid
+                                   AND o.acceptance_xid=m.versioned_acceptance_xid
+                                   AND r.versioned_bearer_provider=o.provider)
+                       FROM hookstride_data.inbound_receipts r
+                       JOIN hookstride_data.versioned_bearer_receipt_origins o ON o.receipt_id=r.id
+                       JOIN hookstride_data.event_plan_meter_receipts m ON m.receipt_id=r.id
+                         AND m.project_id=r.project_id
+                       WHERE r.project_id=%s""",(project.pk,),
+                )
+                self.assertEqual(cursor.fetchone(),(True,))
 
     def _exercise_bearer_projection_preparation(self, qa):
         import base64

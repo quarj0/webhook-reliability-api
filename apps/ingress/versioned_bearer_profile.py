@@ -65,7 +65,14 @@ def attest_bearer_source_profile(source_id):
             "'hookstride_data.attest_versioned_bearer_source_profile("
             "uuid,uuid,uuid,text,text,timestamp with time zone,bytea)')",
         )
-        if cursor.fetchone()[0] is None:
+        signature = cursor.fetchone()[0]
+        if signature is None:
+            return False
+        cursor.execute(
+            "SELECT has_function_privilege(session_user,%s::regprocedure::oid,'EXECUTE')",
+            (signature,),
+        )
+        if cursor.fetchone() != (True,):
             return False
         cursor.execute(
             "SELECT pg_try_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||%s,0))",
@@ -95,3 +102,37 @@ def attest_bearer_source_profile(source_id):
              profile, source.updated_at, digest),
         )
         return cursor.fetchone() == (True,)
+
+
+def attest_saved_bearer_source(source):
+    """A saved source's actual credential must be profiled before versioned use."""
+    if source.provider not in {"telegram", "chargebee"} or connection.vendor != "postgresql":
+        return True
+    from apps.ingress.models import IncomingSource
+
+    workspace_id = IncomingSource.objects.filter(
+        pk=source.pk, is_active=True, project__environment="production", project__is_active=True,
+    ).values_list("project__account_id", flat=True).first()
+    if workspace_id is None:
+        return True
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT to_regprocedure("
+            "'hookstride_data.versioned_workspace_source_admission_fenced(uuid)')",
+        )
+        signature = cursor.fetchone()[0]
+        if signature is None:
+            return True
+        cursor.execute(
+            "SELECT has_function_privilege(session_user,%s::regprocedure::oid,'EXECUTE')",
+            (signature,),
+        )
+        if cursor.fetchone() != (True,):
+            return True  # Installed deferred source guard still fails closed.
+        cursor.execute(
+            "SELECT hookstride_data.versioned_workspace_source_admission_fenced(%s)",
+            (workspace_id,),
+        )
+        fenced = cursor.fetchone() == (True,)
+    attested = attest_bearer_source_profile(source.pk)
+    return attested or not fenced

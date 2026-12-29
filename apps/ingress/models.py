@@ -105,6 +105,11 @@ class IncomingSource(models.Model):
         super().save(*args, **kwargs)
         if writes_secret:
             self._loaded_signing_secret = self.signing_secret
+        if self.provider in {"telegram", "chargebee"}:
+            from .versioned_bearer_profile import attest_saved_bearer_source
+
+            if not attest_saved_bearer_source(self):
+                raise ValidationError("Current bearer credential profile is unavailable.")
 
     def get_signing_secret(self):
         return decrypt_secret(self.signing_secret, self.pk)

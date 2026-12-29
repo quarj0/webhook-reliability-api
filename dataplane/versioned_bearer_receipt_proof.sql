@@ -383,6 +383,36 @@ END;
 $publish$;
 REVOKE ALL ON FUNCTION hookstride_data.record_versioned_bearer_projections(uuid,uuid,uuid,bigint,jsonb) FROM PUBLIC;
 
+-- Normal source creation/rotation must commit the exact current profile
+-- before the source can enter a versioned workspace. A direct owner ORM/SQL
+-- write without its independently validated profile is refused, including
+-- same-revision ciphertext changes. Existing legacy workspaces are unchanged.
+CREATE FUNCTION hookstride_data.require_versioned_bearer_source_profile()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $source$
+DECLARE current_source record; target uuid;
+BEGIN
+ SELECT r.id,r.project_id,r.provider,r.is_active,s.account_id,s.is_active project_active,s.environment
+ INTO current_source FROM public.ingress_incomingsource r
+ JOIN public.webhooks_project s ON s.id=r.project_id
+ WHERE r.id=NEW.id;
+ IF NOT FOUND OR current_source.provider NOT IN('telegram','chargebee')
+    OR NOT current_source.is_active OR NOT current_source.project_active
+    OR current_source.environment<>'production'
+    OR NOT hookstride_data.versioned_workspace_source_admission_fenced(current_source.account_id)
+ THEN RETURN NULL; END IF;
+ SELECT id INTO target FROM hookstride_data.workspace_escrow_authority WHERE singleton;
+ IF target IS NULL OR NOT hookstride_data.versioned_bearer_source_profile_current(
+       current_source.id,current_source.project_id,current_source.account_id,target)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned bearer source lacks credential profile'; END IF;
+ RETURN NULL;
+END;
+$source$;
+REVOKE ALL ON FUNCTION hookstride_data.require_versioned_bearer_source_profile() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER require_versioned_bearer_source_profile
+ AFTER INSERT OR UPDATE ON public.ingress_incomingsource
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+ EXECUTE FUNCTION hookstride_data.require_versioned_bearer_source_profile();
+
 CREATE FUNCTION hookstride_data.versioned_bearer_json_unambiguous(value json,depth integer)
 RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $json$
 DECLARE child json;
@@ -688,6 +718,7 @@ CREATE CONSTRAINT TRIGGER require_versioned_bearer_receipt_origin
 CREATE FUNCTION hookstride_data.versioned_bearer_proof_tables_private()
 RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $acl$
 DECLARE owner_oid oid; relation oid; fn oid; caller oid; wrapper oid; source_owner oid; attest oid;
+ admission_wrappers oid[];
 BEGIN
  SELECT nspowner INTO owner_oid FROM pg_namespace WHERE nspname='hookstride_data';
  IF owner_oid IS NULL OR NOT hookstride_data.versioned_billing_connection_pins_private()
@@ -721,9 +752,14 @@ BEGIN
  wrapper:=to_regprocedure('hookstride_data.versioned_bearer_bind_receipt(uuid,uuid,uuid,bytea,text,text,text,text,uuid,boolean,uuid,bytea,timestamptz,text,text)')::oid;
  SELECT relowner INTO source_owner FROM pg_class WHERE oid='public.ingress_incomingsource'::regclass;
  attest:=to_regprocedure('hookstride_data.attest_versioned_bearer_source_profile(uuid,uuid,uuid,text,text,timestamptz,bytea)')::oid;
+ admission_wrappers:=ARRAY[
+   'hookstride_data.versioned_bearer_inbound_snapshot(uuid,uuid)'::regprocedure::oid,
+   'hookstride_data.versioned_bearer_accept_inbound(uuid,uuid,uuid,bytea,text,text,text,text,text[],uuid,bytea,timestamptz,text,text)'::regprocedure::oid,
+   'hookstride_data.versioned_bearer_admission_heartbeat(uuid,text)'::regprocedure::oid];
  IF wrapper IS NULL OR attest IS NULL OR source_owner IS NULL THEN RETURN false; END IF;
  FOREACH fn IN ARRAY ARRAY[
    'hookstride_data.guard_versioned_bearer_source_profile()'::regprocedure::oid,
+   'hookstride_data.require_versioned_bearer_source_profile()'::regprocedure::oid,
    'hookstride_data.erase_versioned_bearer_source_profile()'::regprocedure::oid,
    'hookstride_data.versioned_bearer_source_profile_current(uuid,uuid,uuid,uuid)'::regprocedure::oid,
    'hookstride_data.guard_versioned_bearer_projection_proof()'::regprocedure::oid,
@@ -742,20 +778,24 @@ BEGIN
    'hookstride_data.versioned_bearer_proof_tables_private()'::regprocedure::oid,
    'hookstride_data.bind_versioned_bearer_receipt(uuid,uuid,uuid,bytea,text,text,text,text,uuid,boolean,uuid,bytea,timestamptz,text,text)'::regprocedure::oid,
    'hookstride_data.versioned_bearer_proof_role()'::regprocedure::oid,
+   'hookstride_data.versioned_bearer_admission_role_commissioned(boolean)'::regprocedure::oid,
+   'hookstride_data.versioned_bearer_admission_pin()'::regprocedure::oid,
+   'hookstride_data.versioned_bearer_inbound_runtime()'::regprocedure::oid,
+   'hookstride_data.versioned_bearer_held_origin_matches(uuid,text,uuid,bytea)'::regprocedure::oid,
    'hookstride_data.prune_versioned_bearer_nonces(integer)'::regprocedure::oid,
    wrapper
- ] LOOP
+ ]||admission_wrappers LOOP
    IF NOT EXISTS(SELECT FROM pg_proc p WHERE p.oid=fn AND p.proowner=owner_oid)
       OR EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL
           aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
           WHERE p.oid=fn AND a.grantee<>owner_oid
-            AND (a.is_grantable OR NOT ((fn=wrapper AND a.grantee IS NOT DISTINCT FROM caller)
+            AND (a.is_grantable OR NOT (((fn=wrapper OR fn=ANY(admission_wrappers)) AND a.grantee IS NOT DISTINCT FROM caller)
               OR (fn=attest AND a.grantee=source_owner))))
       OR EXISTS(SELECT FROM pg_roles r WHERE r.oid<>owner_oid AND NOT r.rolsuper
         AND r.rolname NOT IN('pg_read_all_data','pg_write_all_data')
         AND (has_function_privilege(r.oid,fn,'EXECUTE WITH GRANT OPTION')
           OR (has_function_privilege(r.oid,fn,'EXECUTE')
-              AND NOT ((fn=wrapper AND r.oid IS NOT DISTINCT FROM caller) OR (fn=attest AND r.oid=source_owner)))))
+              AND NOT (((fn=wrapper OR fn=ANY(admission_wrappers)) AND r.oid IS NOT DISTINCT FROM caller) OR (fn=attest AND r.oid=source_owner)))))
    THEN RETURN false; END IF;
  END LOOP;
  RETURN true;
@@ -899,6 +939,233 @@ END;
 $bind$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_bearer_bind_receipt(
  uuid,uuid,uuid,bytea,text,text,text,text,uuid,boolean,uuid,bytea,timestamptz,text,text) FROM PUBLIC;
+
+-- The actual bearer admission role is distinct from the historical
+-- receipt-only proof role and ordinary signed inbound writer. No roles,
+-- grants or runtime rows are created by installation.
+ALTER TABLE hookstride_data.versioned_billing_role_commission
+ DROP CONSTRAINT versioned_billing_role_commission_kind_check;
+ALTER TABLE hookstride_data.versioned_billing_role_commission
+ ADD CONSTRAINT versioned_billing_role_commission_kind_check CHECK(kind IN(
+ 'outbound','inbound','event_scope','custom_scope','replay_worker','replay_publisher',
+ 'polling_runtime','polling_publisher','polling_control','inbound_scope','mtls_publisher',
+ 'mtls_inbound_publisher','mtls_listener','mtls_writer','hold_worker',
+ 'private_control_listener','private_control_writer','bearer_inbound'));
+
+CREATE FUNCTION hookstride_data.versioned_bearer_admission_role_commissioned(require_fresh boolean)
+RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $role$
+DECLARE pin hookstride_data.versioned_bearer_proof_runtime%ROWTYPE;
+ commission hookstride_data.versioned_billing_role_commission%ROWTYPE;
+BEGIN
+ IF require_fresh IS NULL THEN RETURN false; END IF;
+ SELECT * INTO pin FROM hookstride_data.versioned_bearer_proof_runtime WHERE singleton FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RETURN false; END IF;
+ SELECT * INTO commission FROM hookstride_data.versioned_billing_role_commission
+ WHERE kind='bearer_inbound' AND login_oid=pin.login_oid
+     AND target_id=pin.target_id AND runtime_manifest_digest=pin.runtime_manifest_digest
+ FOR SHARE NOWAIT;
+ IF NOT FOUND OR commission.commissioning_until<=clock_timestamp()
+    OR (require_fresh AND (pin.authority_until<=clock_timestamp()
+       OR pin.authority_until>least(commission.commissioning_until,clock_timestamp()+interval '120 seconds')))
+    OR NOT hookstride_data.versioned_bearer_proof_tables_private()
+    OR NOT hookstride_data.versioned_mtls_source_physical_pin_matches()
+    OR NOT EXISTS(SELECT FROM hookstride_data.versioned_billing_connection_pin p
+        WHERE singleton AND p.target_id=pin.target_id AND p.runtime_manifest_digest=pin.runtime_manifest_digest
+          AND p.commissioning_until>clock_timestamp())
+    OR NOT hookstride_data.versioned_billing_exact_role(pin.login_oid,ARRAY[
+       'hookstride_data.versioned_bearer_inbound_snapshot(uuid,uuid)'::regprocedure::oid,
+       'hookstride_data.versioned_bearer_accept_inbound(uuid,uuid,uuid,bytea,text,text,text,text,text[],uuid,bytea,timestamptz,text,text)'::regprocedure::oid,
+       'hookstride_data.versioned_bearer_admission_heartbeat(uuid,text)'::regprocedure::oid,
+       'hookstride_data.versioned_billing_connection_identity()'::regprocedure::oid])
+ THEN RETURN false; END IF;
+ RETURN true;
+EXCEPTION WHEN lock_not_available THEN RETURN false;
+END;
+$role$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_bearer_admission_role_commissioned(boolean) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.versioned_bearer_admission_pin()
+RETURNS hookstride_data.versioned_bearer_proof_runtime
+LANGUAGE plpgsql SET search_path=pg_catalog AS $role$
+DECLARE pin hookstride_data.versioned_bearer_proof_runtime%ROWTYPE;
+BEGIN
+ SELECT * INTO pin FROM hookstride_data.versioned_bearer_proof_runtime WHERE singleton FOR SHARE NOWAIT;
+ IF NOT FOUND OR pin.login_oid IS DISTINCT FROM session_user::regrole::oid
+    OR current_setting('role',true) IS DISTINCT FROM 'none'
+    OR NOT hookstride_data.versioned_bearer_admission_role_commissioned(true)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer admission role unavailable'; END IF;
+ PERFORM 1 FROM hookstride_data.versioned_billing_connection_identity();
+ RETURN pin;
+END;
+$role$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_bearer_admission_pin() FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.versioned_bearer_admission_heartbeat(requested_target uuid,requested_manifest text)
+RETURNS timestamptz LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $role$
+DECLARE pin hookstride_data.versioned_bearer_proof_runtime%ROWTYPE;
+ deadline timestamptz;
+BEGIN
+ SELECT * INTO pin FROM hookstride_data.versioned_bearer_proof_runtime WHERE singleton FOR UPDATE NOWAIT;
+ IF NOT FOUND OR pin.login_oid IS DISTINCT FROM session_user::regrole::oid
+    OR current_setting('role',true) IS DISTINCT FROM 'none'
+    OR pin.target_id IS DISTINCT FROM requested_target
+    OR pin.runtime_manifest_digest IS DISTINCT FROM requested_manifest
+    OR NOT hookstride_data.versioned_bearer_admission_role_commissioned(false)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer admission heartbeat unavailable'; END IF;
+ PERFORM 1 FROM hookstride_data.versioned_billing_connection_identity();
+ SELECT least(c.commissioning_until,p.commissioning_until,clock_timestamp()+interval '90 seconds')
+ INTO deadline FROM hookstride_data.versioned_billing_role_commission c
+ JOIN hookstride_data.versioned_billing_connection_pin p ON p.singleton
+ WHERE c.kind='bearer_inbound' AND c.login_oid=pin.login_oid
+   AND c.target_id=requested_target AND p.target_id=c.target_id
+   AND c.runtime_manifest_digest=requested_manifest AND p.runtime_manifest_digest=c.runtime_manifest_digest;
+ IF deadline IS NULL OR deadline<=clock_timestamp()
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer admission heartbeat expired'; END IF;
+ UPDATE hookstride_data.versioned_bearer_proof_runtime SET authority_until=deadline
+ WHERE singleton AND login_oid=pin.login_oid AND target_id=requested_target
+   AND runtime_manifest_digest=requested_manifest;
+ IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer admission heartbeat differs'; END IF;
+ RETURN deadline;
+END;
+$role$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_bearer_admission_heartbeat(uuid,text) FROM PUBLIC;
+
+-- Private common runtime row; no independent ordinary inbound role or
+-- credential is synthesized. The result derives exclusively from the exact
+-- bearer proof role and its physical database pin.
+CREATE FUNCTION hookstride_data.versioned_bearer_inbound_runtime()
+RETURNS hookstride_data.event_plan_inbound_runtime
+LANGUAGE plpgsql SET search_path=pg_catalog AS $role$
+DECLARE pin hookstride_data.versioned_bearer_proof_runtime%ROWTYPE;
+ result hookstride_data.event_plan_inbound_runtime%ROWTYPE;
+BEGIN
+ pin:=hookstride_data.versioned_bearer_admission_pin();
+ result.singleton:=pin.singleton; result.login_oid:=pin.login_oid;
+ result.target_id:=pin.target_id; result.runtime_manifest_digest:=pin.runtime_manifest_digest;
+ result.authority_until:=pin.authority_until;
+ RETURN result;
+END;
+$role$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_bearer_inbound_runtime() FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.versioned_bearer_inbound_snapshot(
+ requested_source uuid, expected_project uuid
+) RETURNS TABLE(project_id text, activation_id text, config bytea)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $snapshot$
+DECLARE pin hookstride_data.versioned_bearer_proof_runtime%ROWTYPE;
+ source_scope hookstride_data.event_plan_inbound_source_projection%ROWTYPE;
+BEGIN
+ pin:=hookstride_data.versioned_bearer_admission_pin();
+ source_scope:=hookstride_data.event_plan_inbound_identity_scope(
+   requested_source,expected_project,pin.target_id,pin.runtime_manifest_digest);
+ IF source_scope.source_id IS NULL OR source_scope.provider NOT IN('telegram','chargebee')
+ THEN RETURN; END IF;
+ IF hookstride_data.versioned_bearer_source_scope(requested_source,source_scope.project_id,
+      source_scope.activation_id,source_scope.snapshot_sha256,pin.target_id,source_scope.provider)
+       IS DISTINCT FROM source_scope.workspace_id
+    OR hookstride_data.versioned_bearer_admission_pin() IS DISTINCT FROM pin
+    OR hookstride_data.event_plan_inbound_identity_scope(
+      requested_source,expected_project,pin.target_id,pin.runtime_manifest_digest)
+       IS DISTINCT FROM source_scope
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer snapshot unavailable'; END IF;
+ RETURN QUERY SELECT source_scope.project_id::text,source_scope.activation_id::text,c.config
+ FROM hookstride_data.inbound_source_configs c
+ WHERE c.id=source_scope.source_id AND c.project_id=source_scope.project_id
+   AND c.expires_at>clock_timestamp() AND pin.authority_until>clock_timestamp()
+   AND sha256(c.config)=source_scope.snapshot_sha256;
+END;
+$snapshot$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_bearer_inbound_snapshot(uuid,uuid) FROM PUBLIC;
+
+-- One outer transaction, one canonical receipt. A repeated edge nonce or
+-- provenance mismatch rolls back every new event/hold/debit created by core.
+CREATE FUNCTION hookstride_data.versioned_bearer_accept_inbound(
+ p_source uuid,p_project uuid,p_activation uuid,p_snapshot bytea,p_provider text,
+ p_raw text,p_key text,p_type text,p_destinations text[],
+ p_nonce uuid,p_proof bytea,p_issued timestamptz,p_host text,p_profile text
+) RETURNS TABLE(result jsonb)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $accept$
+DECLARE pin hookstride_data.versioned_bearer_proof_runtime%ROWTYPE;
+ workspace uuid; source_scope hookstride_data.event_plan_inbound_source_projection%ROWTYPE;
+ canonical record; accepted jsonb;
+BEGIN
+ pin:=hookstride_data.versioned_bearer_admission_pin();
+ IF pin.external_host IS DISTINCT FROM p_host OR pin.edge_profile_sha256 IS DISTINCT FROM p_profile
+    OR NOT hookstride_data.versioned_bearer_proof_fresh(p_issued)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer proof unavailable'; END IF;
+ workspace:=hookstride_data.versioned_bearer_source_scope(
+   p_source,p_project,p_activation,p_snapshot,pin.target_id,p_provider);
+ source_scope:=hookstride_data.event_plan_inbound_identity_scope(
+   p_source,p_project,pin.target_id,pin.runtime_manifest_digest);
+ IF source_scope.source_id IS DISTINCT FROM p_source OR source_scope.provider IS DISTINCT FROM p_provider
+    OR source_scope.workspace_id IS DISTINCT FROM workspace
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer source scope unavailable'; END IF;
+ SELECT * INTO canonical FROM hookstride_data.versioned_bearer_notification_identity(p_provider,p_raw);
+ IF canonical.event_key IS DISTINCT FROM p_key OR canonical.event_type IS DISTINCT FROM p_type
+ THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='bearer identity differs'; END IF;
+ SELECT r.result INTO STRICT accepted FROM hookstride_data.event_plan_accept_inbound_core(
+   p_source,p_project,p_activation,p_snapshot,p_raw,p_key,p_type,p_destinations,true) r;
+ IF jsonb_typeof(accepted->'id') IS DISTINCT FROM 'string'
+    OR jsonb_typeof(accepted->'duplicate') IS DISTINCT FROM 'boolean'
+    OR NOT hookstride_data.bind_versioned_bearer_receipt(
+       p_source,p_project,p_activation,p_snapshot,p_provider,p_raw,p_key,p_type,
+       (accepted->>'id')::uuid,(accepted->>'duplicate')::boolean,
+       p_nonce,p_proof,p_issued,p_host,p_profile)
+    OR hookstride_data.versioned_bearer_admission_pin() IS DISTINCT FROM pin
+    OR NOT hookstride_data.versioned_bearer_proof_fresh(p_issued)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer final authority unavailable'; END IF;
+ RETURN QUERY SELECT accepted;
+END;
+$accept$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_bearer_accept_inbound(
+ uuid,uuid,uuid,bytea,text,text,text,text,text[],uuid,bytea,timestamptz,text,text) FROM PUBLIC;
+
+
+-- A replenished hold relies on the original authenticated notification
+-- and current paid source scope, not a new edge request or a live edge lease.
+CREATE FUNCTION hookstride_data.versioned_bearer_held_origin_matches(
+ requested_hold uuid,current_provider text,current_activation uuid,current_snapshot bytea
+) RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $hold$
+DECLARE h hookstride_data.event_plan_holds%ROWTYPE; receipt hookstride_data.inbound_receipts%ROWTYPE;
+BEGIN
+ SELECT * INTO h FROM hookstride_data.event_plan_holds
+ WHERE id=requested_hold AND hold_kind='inbound' AND state='held' AND expires_at>clock_timestamp();
+ IF NOT FOUND THEN RETURN false; END IF;
+ SELECT * INTO receipt FROM hookstride_data.inbound_receipts r
+ WHERE r.id=h.inbound_receipt_id AND r.project_id=h.project_id AND r.source_id=h.inbound_source_id
+   AND r.external_id=h.receipt_key AND r.fingerprint=h.fingerprint
+   AND r.versioned_hold_id=h.id AND r.credit_hold_status='held_for_credits'
+ FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RETURN false; END IF;
+ IF receipt.versioned_bearer_provider IS NULL AND current_provider NOT IN('telegram','chargebee')
+ THEN RETURN true; END IF;
+ IF current_provider IS DISTINCT FROM receipt.versioned_bearer_provider
+    OR current_provider NOT IN('telegram','chargebee')
+    OR NOT hookstride_data.versioned_bearer_projection_matches(
+         h.inbound_source_id,h.project_id,h.workspace_id,h.target_id,current_activation,current_snapshot,true)
+ THEN RETURN false; END IF;
+ -- New hold construction precedes the outer bearer wrapper's origin bind.
+ -- Only that exact current admission role/xid may use provisional state;
+ -- the deferred receipt→origin witness still independently gates commit.
+ IF h.creation_xid=pg_current_xact_id()
+    AND receipt.versioned_acceptance_xid=h.creation_xid
+    AND EXISTS(SELECT FROM hookstride_data.versioned_bearer_proof_runtime p
+       WHERE singleton AND p.login_oid=session_user::regrole::oid)
+    AND hookstride_data.versioned_bearer_admission_role_commissioned(true)
+ THEN RETURN true; END IF;
+ RETURN EXISTS(SELECT FROM hookstride_data.versioned_bearer_receipt_origins o
+   JOIN hookstride_data.versioned_bearer_edge_nonces n ON n.nonce=o.first_nonce
+   WHERE o.receipt_id=receipt.id AND o.project_id=h.project_id AND o.source_id=h.inbound_source_id
+     AND o.workspace_id=h.workspace_id AND o.target_id=h.target_id AND o.provider=current_provider
+     AND o.external_key=h.receipt_key AND o.event_type=h.inbound_event_type
+     AND o.fingerprint=h.fingerprint AND o.raw_bytes=h.inbound_raw_bytes
+     AND o.acceptance_xid=receipt.versioned_acceptance_xid
+     AND n.receipt_id=o.receipt_id AND n.proof_digest=o.first_proof_digest
+     AND n.proof_xid=o.acceptance_xid AND NOT n.duplicate);
+EXCEPTION WHEN lock_not_available THEN RETURN false;
+END;
+$hold$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_bearer_held_origin_matches(uuid,text,uuid,bytea) FROM PUBLIC;
 
 CREATE FUNCTION hookstride_data.prune_versioned_bearer_nonces(batch_size integer)
 RETURNS integer LANGUAGE plpgsql SET search_path=pg_catalog AS $prune$
