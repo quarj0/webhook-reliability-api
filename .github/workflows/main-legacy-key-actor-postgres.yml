@@ -1,0 +1,74 @@
+name: Main legacy key actor PostgreSQL
+on:
+  push:
+    branches: [main, review/main-legacy-key-actor-20261229]
+    paths:
+      - apps/api_keys/api_views.py
+      - apps/controlplane/access.py
+      - tests/test_main_legacy_key_actor_scope.py
+      - tests/test_api_key_capacity.py
+      - .github/workflows/main-legacy-key-actor-postgres.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - apps/api_keys/api_views.py
+      - apps/controlplane/access.py
+      - tests/test_main_legacy_key_actor_scope.py
+      - tests/test_api_key_capacity.py
+      - .github/workflows/main-legacy-key-actor-postgres.yml
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: fixture-only-main-key
+          POSTGRES_DB: hookstride_dashboard_fixture
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_dashboard_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:fixture-only-main-key@127.0.0.1:55432/hookstride_dashboard_fixture
+    steps:
+      - run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Verify existing schema and disposable PostgreSQL
+        run: |
+          uv run python manage.py shell -c 'from django.db import connection; connection.ensure_connection(); assert connection.vendor == "postgresql"; assert connection.pg_version == 180007; assert connection.settings_dict["HOST"] == "127.0.0.1"; assert connection.settings_dict["NAME"] == "hookstride_dashboard_fixture"'
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Verify current project actor, bounded key creation and exact legacy scope
+        run: |
+          set -euo pipefail
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/ingress-scope.xml" \
+            tests/test_main_legacy_key_actor_scope.py tests/test_api_key_capacity.py \
+            tests/test_api_key_scope_foundation.py tests/test_go_key_scope_projection.py
+          python3 - "$RUNNER_TEMP/ingress-scope.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases=ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          scoped=[case for case in cases if "test_main_legacy_key_actor_scope" in case.attrib["classname"]]
+          names={case.attrib["name"].split(" (",1)[0] for case in scoped}
+          assert {
+              "test_legacy_key_create_edit_rotate_revoke_preserves_exact_scope",
+              "test_explicit_scope_issuance_and_foreign_project_remain_refused",
+              "test_current_member_downgrade_after_initial_scope_refuses_key_mutation",
+              "test_key_creation_throttle_is_user_scoped_and_not_read_throttle",
+              "test_late_original_token_expiry_refuses_key_creation_without_legacy_fallback",
+              "test_rotation_rejects_member_removed_during_actual_workspace_lock_wait",
+          } == names
+          assert not any(case.findall("skipped") for case in scoped)
+          PY

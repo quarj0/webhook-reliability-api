@@ -177,6 +177,9 @@ urlpatterns = [
         "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
     ),
     *legacy_webhook_urlpatterns(),
+    path("", include("config.testing_workspace_urls")),
+    path("", include("config.studio_draft_urls")),
+    path("", include("config.destination_secret_urls")),
     path("", include("config.dashboard_v3_urls")),
     *control_urlpatterns(),
 ]

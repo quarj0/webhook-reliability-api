@@ -4,7 +4,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -126,14 +126,19 @@ class ConsoleResourcesTests(TestCase):
         self.assertEqual(updated.data["name"], "Updated")
         self.assertNotIn("signing_secret", str(updated.data))
         self.assertEqual(validate.call_count, 1)
-        rotated = self.client.post(self.path(f"destinations/{new_id}/rotate-secret/"))
+        rotation_path = self.path(f"destinations/{new_id}/rotate-secret/")
+        with override_settings(DEBUG=False):
+            self.assertEqual(self.client.post(rotation_path).status_code, 400)
+            self.assertEqual(Endpoint.objects.get(pk=new_id).signing_secret,
+                             created.data["signing_secret"])
+            rotated = self.client.post(rotation_path, secure=True)
         self.assertEqual(rotated.status_code, 200, rotated.data)
         self.assertNotEqual(
             rotated.data["signing_secret"], created.data["signing_secret"]
         )
         self.assertEqual(
             self.client.post(
-                self.path(f"destinations/{self.staging_endpoint.pk}/rotate-secret/")
+                self.path(f"destinations/{self.staging_endpoint.pk}/rotate-secret/"), secure=True
             ).status_code,
             404,
         )
@@ -154,7 +159,7 @@ class ConsoleResourcesTests(TestCase):
         )
         self.assertEqual(
             self.client.post(
-                self.path(f"destinations/{new_id}/rotate-secret/")
+                rotation_path, secure=True
             ).status_code,
             403,
         )

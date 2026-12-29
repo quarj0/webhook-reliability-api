@@ -1,4 +1,6 @@
 """Policy checks for explicit full-stack scope and unsafe change refusal."""
+import base64
+import hashlib
 import tempfile
 import unittest
 from contextlib import nullcontext
@@ -9,12 +11,20 @@ from production_full_stack_docker import MANAGED
 from production_full_stack_host import (
     CURRENT_RETAINED_DJANGO_GATEWAY,
     LEGACY_RETAINED_DJANGO_GATEWAY,
+    SETTINGS_PATH,
+    TESTING_SCHEDULE_ADDITION,
+    TESTING_SCHEDULE_ANCHOR,
+    TESTING_SCHEDULE_NEW,
+    TESTING_SCHEDULE_OLD,
+    TESTING_SCHEDULE_TASKS,
     RuntimeFullStackHost,
     RuntimeProductionHost,
+    _settings_schedule_delta,
     cleanup_retired_runtime,
     current_host,
     new_migration_files,
     retained_django_gateway_compatible,
+    reviewed_testing_schedule,
     run_runtime,
     superseded_runtime_plan,
     supported_paths,
@@ -137,6 +147,57 @@ class ScopeTests(unittest.TestCase):
             ):
                 new_migration_files(None, "a", "b", {path})
 
+
+    def test_exact_reviewed_testing_cleanup_schedule_only(self):
+        current = (Path(__file__).resolve().parents[2] / SETTINGS_PATH).read_bytes()
+        old = current.replace(TESTING_SCHEDULE_ADDITION, b"", 1)
+        new = old.replace(
+            TESTING_SCHEDULE_ANCHOR,
+            TESTING_SCHEDULE_ANCHOR + TESTING_SCHEDULE_ADDITION,
+            1,
+        )
+        self.assertEqual(hashlib.sha256(old).hexdigest(),
+                         "6bbc6197a68ac5d5b5a1b71f16998da00a1241f53197f8f2bd4d08a4e3aa4dcf")
+        self.assertEqual(hashlib.sha256(new).hexdigest(),
+                         "ec01081caa60d18ede05e9554f065edb3ef478b13ae646a001061743dfde7dfa")
+        self.assertTrue(_settings_schedule_delta(old,new))
+        old_tree = {SETTINGS_PATH: TESTING_SCHEDULE_OLD}
+        new_tree = {SETTINGS_PATH: TESTING_SCHEDULE_NEW, **TESTING_SCHEDULE_TASKS}
+
+        def blob(entry, raw):
+            return {"sha":entry[2], "encoding":"base64", "size":len(raw),
+                    "content":base64.b64encode(raw).decode()}
+
+        client=Mock()
+        client.metadata.side_effect=[blob(TESTING_SCHEDULE_OLD,old),blob(TESTING_SCHEDULE_NEW,new)]
+        paths={SETTINGS_PATH,*TESTING_SCHEDULE_TASKS}
+        with patch("production_full_stack_host._revision_tree",side_effect=[old_tree,new_tree]):
+            self.assertTrue(reviewed_testing_schedule(client,"a","b",paths))
+        self.assertTrue(supported_runtime_paths(paths,testing_schedule=True))
+        self.assertFalse(supported_runtime_paths(paths))
+        self.assertFalse(reviewed_testing_schedule(client,"a","b",{"README.md"}))
+        for invalid in (
+            old, new.replace(b"60.0,",b"61.0,",1),
+            new.replace(b'"expires": 55',b'"expires": 54',1),
+            new.replace(b"prune_testing_simulations",b"another_task",1),
+            new+b"DEBUG = True\n",
+        ):
+            self.assertFalse(_settings_schedule_delta(old,invalid))
+        for bad in (
+            {**new_tree, SETTINGS_PATH:("blob","120000",TESTING_SCHEDULE_NEW[2])},
+            {**new_tree, SETTINGS_PATH:("blob","100644","a"*40)},
+            {SETTINGS_PATH:TESTING_SCHEDULE_NEW},
+        ):
+            with (patch("production_full_stack_host._revision_tree",side_effect=[old_tree,bad]),
+                  self.assertRaises(ValueError)):
+                reviewed_testing_schedule(client,"a","b",paths)
+        with self.assertRaises(ValueError):
+            reviewed_testing_schedule(client,"a","b",paths|{"apps/ingress/migrations/9999.py"})
+        client.metadata.side_effect=[blob(TESTING_SCHEDULE_OLD,old),
+                                     blob(TESTING_SCHEDULE_NEW,new+b"DEBUG=True")]
+        with (patch("production_full_stack_host._revision_tree",side_effect=[old_tree,new_tree]),
+              self.assertRaises(ValueError)):
+            reviewed_testing_schedule(client,"a","b",paths)
 
     def test_exact_new_security_migration_package_marker_only_with_initial_node(self):
         marker = "apps/security/migrations/__init__.py"
