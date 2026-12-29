@@ -33,11 +33,11 @@ from apps.billing.control_api import (
 )
 from apps.billing.usd_checkout_api import UsdCheckoutView, UsdQuoteView
 from apps.destinations.api_views import (
+    DestinationDashboardRevealSecretView,
+    DestinationDashboardRotateSecretView,
     DestinationDeliveryContractView,
     DestinationDetailView,
     DestinationListView,
-    DestinationDashboardRevealSecretView,
-    DestinationDashboardRotateSecretView,
     DestinationRotateSecretView,
 )
 from apps.destinations.go_test import GoDestinationTestView
