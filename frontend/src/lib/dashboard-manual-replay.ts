@@ -73,3 +73,10 @@ export function replayReadinessMessage(
     return "Bulk replay is included on your plan, but the service is currently unavailable. Try again later.";
   return null;
 }
+
+// Accepted source IDs are a browser-tab duplicate-charge guard, not a claim
+// that the events are delivered or no longer present in the authoritative DLQ.
+export function canonicalAcceptedReplayIDs(value: unknown): string[] | null {
+  if(!Array.isArray(value)||value.length>10_000||new Set(value).size!==value.length||!value.every(isDeliveryID))return null;
+  return [...value];
+}

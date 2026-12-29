@@ -649,7 +649,7 @@ const resourceSets = Object.freeze({
   alerts: ["destinations", "usage"],
   overview: ["overview", "destinations", "recovery-settings", "logs"],
   logs: ["logs", "replay-capabilities", "destinations", "usage"],
-  dlq: ["logs", "replay-capabilities", "destinations", "recovery-settings", "usage"],
+  dlq: ["replay-capabilities", "destinations", "recovery-settings", "usage"],
   sources: ["sources", "destinations", "usage"], // Native source setup needs active receiver choices.
   destinations: ["destinations", "recovery-settings", "usage"],
   "test-studio": ["destinations", "usage"],
@@ -660,7 +660,7 @@ const resourceSets = Object.freeze({
 });
 const quotaOnly = Object.freeze(["usage"]);
 const primaryResource = Object.freeze({
-  overview: "overview", logs: "logs", dlq: "logs",
+  overview: "overview", logs: "logs",
   sources: "sources", destinations: "destinations", "test-studio": "destinations",
 });
 const softExpiryMs = 30_000;
