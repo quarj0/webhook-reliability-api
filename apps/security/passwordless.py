@@ -56,11 +56,15 @@ def throttle(key, *, seconds):
     return cache.add(key, "1", timeout=seconds)
 
 
-def _mail(to, subject, body, *, html=None):
+def _mail(to, subject, body, *, html=None, invitation=False):
     """Send HTML alongside a plain-text fallback; never log code or response body."""
     key = getattr(settings, "RESEND_API_KEY", "")
     sender = getattr(settings, "AUTH_EMAIL_FROM", "")
     if not key or not sender:
+        if invitation:
+            raise ValidationError({
+                "detail": "Invitation email service unavailable. Try again later.",
+            })
         raise ImproperlyConfigured("RESEND_API_KEY and AUTH_EMAIL_FROM are required.")
     payload = {"from": sender, "to": [to], "subject": subject, "text": body}
     if html is not None:
@@ -73,7 +77,24 @@ def _mail(to, subject, body, *, html=None):
             timeout=10.0,
         )
         response.raise_for_status()
-    except httpx.HTTPError as exc:
+        if invitation:
+            # A successful HTTP exchange alone is not a provider acceptance receipt.
+            receipt = response.json()
+            message_id = receipt.get("id") if isinstance(receipt, dict) else None
+            if not isinstance(message_id, str):
+                raise ValueError("Missing invitation email acceptance receipt")
+            parsed_id = uuid.UUID(message_id)
+            if str(parsed_id) != message_id or parsed_id.int == 0:
+                raise ValueError("Invalid invitation email acceptance receipt")
+    except (httpx.HTTPError, ValueError) as exc:
+        if invitation:
+            logger.warning("Invitation email acceptance not confirmed (%s)", type(exc).__name__)
+            raise ValidationError({
+                "detail": "Invitation email acceptance could not be confirmed. "
+                "Refresh the roster before retrying.",
+            }) from None
+        if not isinstance(exc, httpx.HTTPError):
+            raise
         logger.warning("Authentication email delivery failed (%s)", type(exc).__name__)
         raise ValidationError("Could not send verification email. Try again.") from None
 
@@ -330,6 +351,7 @@ def send_invitation(*, account, email, role, invited_by, base_url):
                 "emails/invitation.html",
                 {"workspace_name": account.name, "role": role, "invitation_url": invitation_url},
             ),
+            invitation=True,
         )
     except Exception:
         invitation.delete()
