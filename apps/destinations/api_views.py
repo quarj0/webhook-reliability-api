@@ -3,20 +3,25 @@
 Existing delivery API-key endpoints remain unchanged. All lookups are project-scoped.
 """
 
+from datetime import timedelta
+
 from django.conf import settings
-from django.db import transaction
+from django.core.exceptions import ImproperlyConfigured
+from django.db import DatabaseError, transaction
 from django.db.models.deletion import ProtectedError
 from django.http import Http404
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from apps.billing.destination_capacity import destination_capacity
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, WorkspaceAuditEvent
 from apps.destinations.capabilities import (
     atomic_destination_contract_available,
     go_destination_payload_available,
@@ -31,7 +36,9 @@ from apps.destinations.reachability import require_reachable_destination
 from apps.events.go_history import uses_go_history
 from apps.ingress.models import EndpointDeliveryContract
 from apps.ingress.serializers import EndpointDeliveryContractSerializer
-from apps.webhooks.models import Endpoint, generate_signing_secret
+from apps.security.mfa_policy import deferred_enrollment
+from apps.security.saml_scope import _validated_saml_scope
+from apps.webhooks.models import Account, Endpoint, Project, generate_signing_secret
 from apps.webhooks.serializers import (
     EndpointCreateSerializer,
     EndpointSecretRotationSerializer,
@@ -216,6 +223,159 @@ class DestinationRotateSecretView(ControlPlaneAuthenticatedView):
             {"endpoint": str(endpoint.pk), "signing_secret": endpoint.signing_secret},
             headers={"Cache-Control": "private, no-store"},
         )
+
+
+class DashboardDestinationSecretRotationSerializer(serializers.Serializer):
+    confirm = serializers.BooleanField()
+    expected_updated_at = serializers.DateTimeField()
+
+    def validate_confirm(self, value):
+        if value is not True:
+            raise serializers.ValidationError("Confirm rotation before continuing.")
+        return value
+
+
+class DashboardDestinationSecretView(ControlPlaneAuthenticatedView):
+    """Explicit current browser-session authority, never a list/key API."""
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = "private, no-store"
+        response["Pragma"] = "no-cache"
+        return response
+
+    def locked_destination(self, request, project_id, destination_id):
+        if not request.path.startswith("/control/v2/"):
+            raise Http404
+        first, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.DEVELOPER)
+        if first.environment != Project.Environment.PRODUCTION:
+            raise Http404
+        if not isinstance(request.auth, ControlToken):
+            raise PermissionDenied("A current dashboard session is required.")
+        try:
+            with transaction.atomic():
+                get_object_or_404(
+                    Account.objects.select_for_update(nowait=True, no_key=True),
+                    pk=first.account_id, is_active=True,
+                )
+                project = get_object_or_404(
+                    Project.objects.select_for_update(nowait=True),
+                    pk=project_id, account_id=first.account_id, is_active=True,
+                    environment=Project.Environment.PRODUCTION,
+                )
+                member = get_object_or_404(
+                    AccountMembership.objects.select_for_update(nowait=True),
+                    account_id=project.account_id, user_id=request.user.pk, is_active=True,
+                )
+                require_role(member, AccountMembership.Role.DEVELOPER)
+                token = (
+                    ControlToken.objects.select_related("user")
+                    .select_for_update(nowait=True)
+                    .filter(
+                        pk=request.auth.pk, user_id=request.user.pk,
+                        name="Dashboard session", purpose="",
+                    ).first()
+                )
+                now = timezone.now()
+                recent = now - timedelta(minutes=15)
+                if (
+                    token is None or not token.is_usable()
+                    or token.login_method not in ControlToken.LoginMethod.values
+                    or token.created_at < recent or token.created_at > now
+                ):
+                    raise PermissionDenied({
+                        "detail": "Sign in again to verify this sensitive action.",
+                        "code": "DESTINATION_REAUTH_REQUIRED",
+                    })
+                mfa = UserMFA.objects.select_for_update(nowait=True).filter(user=token.user).first()
+                if token.dashboard_without_mfa:
+                    verified = mfa is not None and deferred_enrollment(token.user)
+                else:
+                    verified = (
+                        mfa is not None and mfa.confirmed_at is not None
+                        and token.mfa_verified_at is not None
+                        and recent <= token.mfa_verified_at <= now
+                        and mfa.confirmed_at <= token.mfa_verified_at
+                    )
+                if not verified:
+                    raise PermissionDenied({
+                        "detail": "Sign in again to verify this sensitive action.",
+                        "code": "DESTINATION_REAUTH_REQUIRED",
+                    })
+                if token.login_method == ControlToken.LoginMethod.SAML:
+                    if getattr(request.auth, "saml_account_id", None) != project.account_id:
+                        raise PermissionDenied("This workspace is outside the SAML session.")
+                    _validated_saml_scope(
+                        token, lock=True, account_id=project.account_id, membership_id=member.pk,
+                    )
+                endpoint = get_object_or_404(
+                    Endpoint.objects.select_for_update(nowait=True),
+                    pk=destination_id, project=project, transport=Endpoint.Transport.HTTP,
+                )
+                return project, endpoint
+        except DatabaseError:
+            raise PermissionDenied("The current dashboard session is unavailable.") from None
+
+    @staticmethod
+    def audit(request, project, endpoint, action):
+        WorkspaceAuditEvent.objects.create(
+            account_id=project.account_id, actor=request.user, action=action,
+            subject=str(endpoint.pk), metadata={"project_id": str(project.pk)},
+        )
+
+
+class DestinationDashboardRevealSecretView(DashboardDestinationSecretView):
+    @extend_schema(request=None, responses={200: EndpointSecretRotationSerializer})
+    @transaction.atomic
+    def post(self, request, project_id, destination_id):
+        if not isinstance(request.data, dict) or request.data:
+            raise serializers.ValidationError("An empty request is required.")
+        project, endpoint = self.locked_destination(request, project_id, destination_id)
+        try:
+            secret = endpoint.signing_secret
+        except (ValueError, ImproperlyConfigured):
+            return Response(
+                {"detail": "The destination signing secret is unavailable."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        self.audit(request, project, endpoint, "destination_signing_secret_revealed")
+        return Response({"endpoint": str(endpoint.pk), "signing_secret": secret})
+
+
+class DestinationDashboardRotateSecretView(DashboardDestinationSecretView):
+    @extend_schema(request=DashboardDestinationSecretRotationSerializer, responses={200: dict})
+    @transaction.atomic
+    def post(self, request, project_id, destination_id):
+        if not isinstance(request.data, dict) or set(request.data) != {
+            "confirm", "expected_updated_at",
+        }:
+            raise serializers.ValidationError("Exact rotation confirmation is required.")
+        serializer = DashboardDestinationSecretRotationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        project, endpoint = self.locked_destination(request, project_id, destination_id)
+        if endpoint.updated_at != serializer.validated_data["expected_updated_at"]:
+            return Response(
+                {"detail": "Destination changed. Refresh and verify its current secret."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        try:
+            endpoint.signing_secret = generate_signing_secret(endpoint.signing_protocol)
+            endpoint.save(update_fields=["signing_secret", "updated_at"])
+        except (ValueError, ImproperlyConfigured):
+            transaction.set_rollback(True)
+            return Response(
+                {"detail": "The destination signing secret could not be rotated."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        self.audit(request, project, endpoint, "destination_signing_secret_rotated")
+        return Response({
+            "endpoint": str(endpoint.pk),
+            "updated_at": endpoint.updated_at,
+            # Source commit is not proof that the asynchronous Go projection
+            # has consumed the new signing configuration.
+            "projection_state": "pending" if project.django_admission_epoch else "not_required",
+        })
 
 
 class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
