@@ -317,13 +317,29 @@ export function useDestinationActions({
     }
     if (live) {
       if (!canDestination("create")) return;
-      const standard = new FormData(e.currentTarget).get("signing_protocol") === "standard_webhooks";
+      const form = new FormData(e.currentTarget);
+      const standard = form.get("signing_protocol") === "standard_webhooks";
       if (standard && !canDestination("standardWebhooks")) return;
+      const replayChoice = form.get("auto_replay_enabled");
+      const recovery = liveResources.registrationRecovery;
+      const trigger = form.get("auto_replay_trigger");
+      const cap = Number(form.get("auto_replay_max_replays"));
+      if (replayChoice !== null && (!recovery?.available || !recovery.configurable ||
+          !["true", "false"].includes(replayChoice) || (replayChoice === "true" &&
+            (!recovery.available_triggers.includes(trigger) || !Number.isSafeInteger(cap) ||
+              cap < 1 || cap > recovery.plan_max_replays_per_event)))) {
+        triggerToast("Automatic replay unavailable", "Choose a permitted recovery policy or reopen registration.");
+        return;
+      }
+      const replay = replayChoice === "true" ? {
+        auto_replay_enabled: true, auto_replay_trigger: trigger, auto_replay_max_replays: cap,
+      } : replayChoice === "false" ? {auto_replay_enabled: false} : {};
       try {
         await mutateDestination("create", {
           name: newDestName.trim(),
           url: newDestUrl.trim(),
           ...(standard ? { signing_protocol: "standard_webhooks" } : {}),
+          ...replay,
         });
         setNewDestName("");
         setNewDestUrl("");

@@ -1,0 +1,154 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  matchedStudioDraft, studioDraftScope, studioScopeHeaders, validStudioConfiguration,
+  fetchStudioPreference, type StudioConfiguration,
+} from "@/lib/studio-draft";
+
+export const initialStudioConfiguration: StudioConfiguration = {
+  destination: "", event_type: "webhook.test",
+  payload_json: '{\n  "test": true,\n  "source": "hookstride_test_studio"\n}',
+};
+type Phase = "loading" | "ready" | "saving" | "unavailable" | "conflict" | "uncertain" | "credential";
+type Cursor = { revision: string | null; saved: string | null; scope: string; rejectedVersion?: number };
+const delay = 850;
+
+export function useStudioDraft(identity: string, project: string, canManage: boolean, eligibleIds: string[]) {
+  const scope = useMemo(() => studioDraftScope(identity, project), [identity, project]);
+  const scopeKey = scope ? JSON.stringify(scope) : "";
+  const [draft, setDraft] = useState(initialStudioConfiguration);
+  const [edited, setEdited] = useState(false);
+  const [editVersion, setEditVersion] = useState(0);
+  const [rejectedVersion, setRejectedVersion] = useState<number | null>(null);
+  const [phase, setPhase] = useState<Phase>("loading");
+  const cursor = useRef<Cursor | null>(null);
+  const lifetime = useRef<AbortController | null>(null);
+  const pending = useRef<Promise<void> | null>(null);
+  const url = `/api/projects/${project}/studio-draft`;
+  const [saved, setSaved] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!scope || !canManage) return;
+    const controller = new AbortController();
+    lifetime.current = controller;
+    cursor.current = null;
+    const restore = async () => {
+      try {
+        const response = await fetchStudioPreference(url, {
+          cache:"no-store", credentials:"same-origin", headers:studioScopeHeaders(scope),
+          signal:AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        });
+        const result = response.status === 200
+          ? matchedStudioDraft(await response.json(), scope, false) : null;
+        if (controller.signal.aborted) return;
+        if (!result) { setPhase("unavailable"); return; }
+        const configuration = result.draft ?? initialStudioConfiguration;
+        const serialized = result.draft ? JSON.stringify(configuration) : null;
+        cursor.current = {revision:result.revision, saved:serialized, scope:scopeKey};
+        setDraft(configuration);
+        setSaved(serialized);
+        setEdited(false);
+        setEditVersion(0);
+        setRejectedVersion(null);
+        setPhase("ready");
+      } catch {
+        if (!controller.signal.aborted) setPhase("unavailable");
+      }
+    };
+    void restore();
+    return () => {
+      controller.abort();
+      if (lifetime.current === controller) {
+        cursor.current = null;
+        lifetime.current = null;
+      }
+    };
+  }, [scope, scopeKey, canManage, url]);
+
+  const edit = (field: keyof StudioConfiguration, value: string) => {
+    setDraft(current => ({...current, [field]:value}));
+    setEdited(true);
+    setEditVersion(version => version + 1);
+  };
+  const serialized = useMemo(() => JSON.stringify(draft), [draft]);
+  const validDraft = useMemo(() => validStudioConfiguration(draft), [draft]);
+  const valid = eligibleIds.includes(draft.destination) && validDraft;
+  const dirty = edited && serialized !== saved;
+  const save = useCallback(async (explicitDispatch = false) => {
+    if (!scope || !valid || (!dirty && !explicitDispatch)) return;
+    // One in-flight save per page scope. A later edit waits for the current
+    // confirmed revision rather than racing the original write.
+    if (pending.current) await pending.current;
+    const controller = lifetime.current;
+    const current = cursor.current;
+    if (!controller || controller.signal.aborted || !current || current.scope !== scopeKey ||
+        current.saved === serialized || current.rejectedVersion === editVersion || pending.current) return;
+    const write = async () => {
+      setPhase("saving");
+      try {
+        const response = await fetchStudioPreference(url, {
+          method:"PUT", cache:"no-store", credentials:"same-origin",
+          headers:{...studioScopeHeaders(scope), "Content-Type":"application/json"},
+          body:JSON.stringify({revision:current.revision, ...draft}),
+          signal:AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        });
+        const body = response.status === 200 || response.status === 400
+          ? await response.json().catch(() => null) : null;
+        const receipt = response.status === 200
+          ? matchedStudioDraft(body, scope, true) : null;
+        if (controller.signal.aborted) return;
+        if (!receipt) {
+          if (response.status === 400 && body?.code === "STUDIO_CREDENTIAL_NOT_SAVED") {
+            // This known rejection did not commit. Retain its revision and
+            // only retry after an explicit edit; keep no extra rejected payload.
+            cursor.current = {...current, rejectedVersion:editVersion};
+            setRejectedVersion(editVersion);
+            setPhase("credential");
+            return;
+          }
+          // Do not retry or fetch-and-overwrite after any uncertain write.
+          // The request may have committed or another tab may own the revision.
+          cursor.current = null;
+          setPhase(response.status === 409 ? "conflict" : "uncertain");
+          return;
+        }
+        cursor.current = {revision:receipt.revision, saved:serialized, scope:scopeKey};
+        setSaved(serialized);
+        setRejectedVersion(null);
+        setPhase("ready");
+      } catch {
+        if (!controller.signal.aborted) {
+          cursor.current = null;
+          setPhase("uncertain");
+        }
+      }
+    };
+    const promise = write();
+    pending.current = promise;
+    try { await promise; }
+    finally { if (pending.current === promise) pending.current = null; }
+  }, [scope, scopeKey, url, valid, dirty, serialized, draft, editVersion]);
+
+  const maySave = phase === "ready" || (phase === "credential" && rejectedVersion !== editVersion);
+  useEffect(() => {
+    if (!maySave || !dirty || !valid) return;
+    const timer = setTimeout(() => { void save(); }, delay);
+    return () => clearTimeout(timer);
+  }, [maySave, dirty, valid, save]);
+
+  const loading = Boolean(scope && canManage && phase === "loading");
+  let message = "";
+  if (scope && canManage) {
+    if (phase === "loading") message = "Loading your saved configuration…";
+    else if (phase === "saving") message = "Saving configuration…";
+    else if (phase === "conflict") message = "Configuration changed elsewhere. Reload before saving. Your unsaved edits are not stored.";
+    else if (phase === "credential" && rejectedVersion === editVersion) message = "Remove Hookstride credentials from the configuration before saving.";
+    else if (phase === "uncertain") message = "Save could not be confirmed. Reload to check your last saved configuration before saving again.";
+    else if (phase === "unavailable") message = "Saved configuration could not be loaded. Test access is checked separately. Reload before saving edits.";
+    else if (dirty) message = valid ? "Configuration not saved yet." : "Choose an active receiver and enter valid JSON to save.";
+    else if (saved) message = "Last configuration saved for this project.";
+    else message = "Your last valid configuration will be saved here.";
+  }
+  return {draft, edit, save, loading, message, canSave:maySave && dirty && valid};
+}

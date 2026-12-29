@@ -24,7 +24,7 @@ const card = "rounded-xl bg-[#111113] border border-zinc-800/90 p-4 sm:p-5 space
 const input = "rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs";
 const primary = "rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium disabled:opacity-50";
 
-export function useManagedTesting(enabled: boolean, memberships: Workspace[]) {
+export function useManagedTesting(enabled: boolean, memberships: Workspace[], actor: string) {
   const [workspaceId, setWorkspace] = useState("");
   const workspace = enabled && (memberships.find(row => row.account_id === workspaceId) ?? memberships[0]) || null;
   const key = workspace?.account_id;
@@ -68,7 +68,7 @@ export function useManagedTesting(enabled: boolean, memberships: Workspace[]) {
   const projects = snapshot?.scope === key ? snapshot?.projects ?? [] : [];
   const project = projects.find(row => selected && selected.scope === key && row.id === selected.id) ?? projects[0] ?? null;
   return {
-    workspace, memberships, setWorkspace, projects, project, select,
+    actor, workspace, memberships, setWorkspace, projects, project, select,
     limit: snapshot?.scope === key ? snapshot?.limit ?? null : null,
     status: !key ? "empty" : snapshot && snapshot.scope === key ? snapshot.status : "loading",
     refresh: () => setVersion(value => value + 1),
@@ -277,16 +277,17 @@ export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, 
         {state.workspace && <button type="button" className="text-xs text-indigo-300" onClick={state.refresh}>Retry</button>}
       </div> :
       nav === "projects" ? <ProjectEditor key={state.workspace?.account_id} state={state}/> :
-      state.project && state.workspace ? <TestingResourceExperience key={state.workspace.account_id+":"+state.project.id+":"+state.project.role}
-        workspace={state.workspace.account_id} project={state.project.id} role={state.project.role} nav={nav}
-        fallback={["overview", "logs", "test-studio"].includes(nav) ?
+      state.project && state.workspace ? <TestingResourceExperience key={state.actor+":"+state.workspace.account_id+":"+state.project.id+":"+state.project.role}
+        actor={state.actor} workspace={state.workspace.account_id} project={state.project.id} role={state.project.role} nav={nav}
+        fallback={["overview", "logs"].includes(nav) ?
           <Simulations key={state.project.id} workspace={state.workspace.account_id}
             project={state.project} studio={nav === "test-studio"}/> :
           <section className={card}><h2 className="text-sm font-semibold">{navTitle}</h2>
             <p className="text-xs text-zinc-400">This feature is unavailable in Testing.</p></section>}
       /> :
       <section className={card}><p>No Testing projects yet.</p>
-        <button type="button" className={primary} onClick={() => onNavigate("projects")}>Open Projects Settings</button>
+        {nav === "test-studio" ? <p className="text-xs text-zinc-400">A managed Testing project is required to save and dispatch configurations.</p> :
+          <button type="button" className={primary} onClick={() => onNavigate("projects")}>Open Projects Settings</button>}
       </section>)}
   </>;
 }

@@ -10,6 +10,7 @@ export default defineConfig({
     "mtls-destination.spec.ts",
     "cli-device.spec.ts",
     "dashboard-test-studio.spec.ts",
+    "testing-studio-draft.spec.ts",
     "dashboard-toast.spec.ts",
     "delivery-stream.spec.ts",
     "delivery-payload-display.spec.ts",
