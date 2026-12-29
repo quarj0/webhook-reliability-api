@@ -9,6 +9,9 @@ import { request as httpRequest } from "node:http";
 import { billingFixture } from "./billing-upstream-fixture.mjs";
 import { analyticsFixture } from "./advanced-analytics-fixture.mjs";
 import { workspaceAllowanceFixture } from "./workspace-allowance-fixture.mjs";
+import { destinationRegistrationReplayFixture } from "./destination-registration-replay-fixture.mjs";
+import { studioDraftFixture } from "./studio-draft-fixture.mjs";
+import { testingStudioDraftFixture } from "./testing-studio-draft-fixture.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "hookstride-dashboard-auth-"));
 const key = join(dir, "key.pem"), cert = join(dir, "cert.pem");
@@ -26,6 +29,8 @@ const fixtureTokens = new Set([
 const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, async (request, response) => {
   response.setHeader("Content-Type", "application/json");
   response.setHeader("Cache-Control", "private, no-store");
+  if (await studioDraftFixture(request,response)) return;
+  if (await testingStudioDraftFixture(request,response)) return;
   // Only synthetic signed session credentials may exercise canonical test routes.
   if (request.headers.authorization === "Bearer whrctl_studio_session_fixture_only") {
     const project = "11111111-1111-1111-1111-111111111111";
@@ -69,6 +74,7 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
   if (analyticsFixture(request, response)) return;
   if (workspaceAllowanceFixture(request, response)) return;
   if (await billingFixture(request, response)) return;
+  if (await destinationRegistrationReplayFixture(request, response)) return;
   if (request.method === "POST" && request.url === "/control/v2/support/contact/") {
     // Isolated contact endpoint used to verify actual relay admission.
     let raw = "";

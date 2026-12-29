@@ -598,7 +598,8 @@ async function destinationMutation(token: string, body: Row) {
   if (typeof projectId !== "string" || !uuid.test(projectId) ||
       !["create", "edit", "status", "auto_replay", "delete", "rotate", "reveal"].includes(String(action))) return failure(400);
   const common = ["destination_action", "project_id"];
-  const allowed = action === "create" ? [...common, "name", "url", "signing_protocol", "transport"] :
+  const replayFields = ["auto_replay_enabled", "auto_replay_trigger", "auto_replay_max_replays"];
+  const allowed = action === "create" ? [...common, "name", "url", "signing_protocol", "transport", ...replayFields] :
     [...common, "destination_id", ...(action === "edit" ? ["name", "url"] :
       action === "status" ? ["is_active"] : action === "auto_replay" ? ["auto_replay_enabled"] :
       action === "delete" ? ["confirmation_name"] : action === "rotate" ? ["confirm", "expected_updated_at"] : [])];
@@ -645,7 +646,13 @@ async function destinationMutation(token: string, body: Row) {
   if (action === "create" && body.transport !== undefined && body.transport !== "http" && body.transport !== "polling")
     return failure(400);
   let polling = action === "create" && body.transport === "polling";
-  if (polling && ("url" in body || "signing_protocol" in body)) return failure(400);
+  const registrationReplay = action === "create" && replayFields.some(field => field in body);
+  if (polling && ("url" in body || "signing_protocol" in body || registrationReplay)) return failure(400);
+  if (registrationReplay && (typeof body.auto_replay_enabled !== "boolean" ||
+      (body.auto_replay_enabled === true
+        ? typeof body.auto_replay_trigger !== "string" || typeof body.auto_replay_max_replays !== "number" ||
+          !Number.isSafeInteger(body.auto_replay_max_replays) || body.auto_replay_max_replays < 1
+        : "auto_replay_trigger" in body || "auto_replay_max_replays" in body))) return failure(400);
   if (action === "create" && !polling && !destinationUrl(body.url))
     return reply({detail:"A valid HTTPS receiver URL is required."}, 400);
   if (action === "create" && body.signing_protocol !== undefined &&
@@ -663,6 +670,15 @@ async function destinationMutation(token: string, body: Row) {
   if (!["owner", "admin", "developer"].includes(String(project.role))) return failure(403);
   const root = "/control/v2/projects/" + projectId + "/destinations/";
   const detail = root + id + "/";
+  if (registrationReplay && body.auto_replay_enabled === true) {
+    const recovery = await read(token, "/control/v2/projects/" + projectId + "/recovery-settings/");
+    if (recovery.status !== 200) return failure(recovery.status);
+    const policy = parseDashboardRecoverySettings(recovery.data);
+    if (!policy?.available || !policy.configurable) return reply({detail:"Automatic replay is unavailable for this project."},409);
+    if (!policy.available_triggers.some(trigger => trigger === body.auto_replay_trigger) ||
+        (body.auto_replay_max_replays as number) > policy.plan_max_replays_per_event)
+      return reply({detail:"Choose a recovery trigger and replay cap included in your plan."},400);
+  }
   let standard = body.signing_protocol === "standard_webhooks";
   if (action === "create" && (standard || polling)) {
     const available = await read(token, root);
@@ -689,6 +705,10 @@ async function destinationMutation(token: string, body: Row) {
     name: (body.name as string).trim(),
     ...(polling ? (action === "create" ? {transport:"polling"} : {}) : {url:body.url}),
     ...(action === "create" && standard ? {signing_protocol:"standard_webhooks"} : {}),
+    ...(registrationReplay ? body.auto_replay_enabled === true ? {
+      auto_replay_enabled:true, auto_replay_trigger:body.auto_replay_trigger,
+      auto_replay_max_replays:body.auto_replay_max_replays,
+    } : {auto_replay_enabled:false} : {}),
   } :
     action === "status" ? {is_active: body.is_active} : action === "auto_replay" ? {auto_replay_enabled: body.auto_replay_enabled} : {};
   try {
