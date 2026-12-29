@@ -784,6 +784,7 @@ function projectResourceDisplay(projectId, entries) {
     usage: entries.usage && (!entries.overview || entries.usage.fetchedAt >= entries.overview.fetchedAt)
       ? entries.usage.data : overview?.usage,
     destinationCapabilities: d?.capabilities ?? {},
+    registrationRecovery: entries["recovery-settings"]?.failed ? null : recoveryPolicy,
     replayCapabilities: replay?.project === projectId ? parseReplayCapabilities(replay.capabilities) : null,
     sourceCapabilities: ingress?.capabilities ?? {},
     shopifyAvailable: ingress?.capabilities?.createSource === true && ingress.shopifyAvailable === true,

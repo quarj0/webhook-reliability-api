@@ -9,6 +9,7 @@ import { request as httpRequest } from "node:http";
 import { billingFixture } from "./billing-upstream-fixture.mjs";
 import { analyticsFixture } from "./advanced-analytics-fixture.mjs";
 import { workspaceAllowanceFixture } from "./workspace-allowance-fixture.mjs";
+import { destinationRegistrationReplayFixture } from "./destination-registration-replay-fixture.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "hookstride-dashboard-auth-"));
 const key = join(dir, "key.pem"), cert = join(dir, "cert.pem");
@@ -69,6 +70,7 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
   if (analyticsFixture(request, response)) return;
   if (workspaceAllowanceFixture(request, response)) return;
   if (await billingFixture(request, response)) return;
+  if (await destinationRegistrationReplayFixture(request, response)) return;
   if (request.method === "POST" && request.url === "/control/v2/support/contact/") {
     // Isolated contact endpoint used to verify actual relay admission.
     let raw = "";
