@@ -298,7 +298,8 @@ function EnvironmentDashboard({
     toast,
     setToast,
   } = useDashboardState({ inventory, resourceCache, activeEnvironment, authenticated, live, activeNav, previewBilling, productionProject, setProductionProject });
-  const testing = useManagedTesting(managedTesting, liveInventory.memberships);
+  const testing = useManagedTesting(managedTesting, liveInventory.memberships,
+    liveInventory.status === "ready" ? (publicAccountId(liveInventory.account) ?? "") : "");
   const sourceCatalog = useSourceCatalog(!managedTesting && isSandboxEnv && (activeNav === "sources" || activeNav === "test-studio"));
   const previewProviders = useMemo(() => buildPreviewProviders(sourceCatalog.groups), [sourceCatalog.groups]);
   const newSourceProvider = previewProviders.names.includes(selectedNewSourceProvider)

@@ -10,6 +10,7 @@ import { billingFixture } from "./billing-upstream-fixture.mjs";
 import { analyticsFixture } from "./advanced-analytics-fixture.mjs";
 import { workspaceAllowanceFixture } from "./workspace-allowance-fixture.mjs";
 import { studioDraftFixture } from "./studio-draft-fixture.mjs";
+import { testingStudioDraftFixture } from "./testing-studio-draft-fixture.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "hookstride-dashboard-auth-"));
 const key = join(dir, "key.pem"), cert = join(dir, "cert.pem");
@@ -28,6 +29,7 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
   response.setHeader("Content-Type", "application/json");
   response.setHeader("Cache-Control", "private, no-store");
   if (await studioDraftFixture(request,response)) return;
+  if (await testingStudioDraftFixture(request,response)) return;
   // Only synthetic signed session credentials may exercise canonical test routes.
   if (request.headers.authorization === "Bearer whrctl_studio_session_fixture_only") {
     const project = "11111111-1111-1111-1111-111111111111";
