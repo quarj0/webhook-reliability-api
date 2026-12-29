@@ -109,3 +109,18 @@ under representative load before production activation.
 
 No held event can reserve a new ledger, generate a surprise payment, bypass a
 signed ingress verification, or reset capacity by creating another project.
+
+## DEV refresh diagnostics
+
+The staging loop starts core refreshes on a 60-second cadence. The credit
+sweep has at most 30 seconds including Django startup, bounded by the remaining
+cycle time minus two seconds for termination. A late core refresh can leave
+less time or defer the sweep. A sweep failure never renews a worker lease by
+itself. Keep checking actual lease freshness and the independent contract.
+
+- A sweep exit of 124 indicates a timeout. Compare its logged budget with
+  Django startup duration. Exit 137 can also indicate an external kill.
+- “Existing holds swept” means the command completed. Inspect reconciliation,
+  notice evidence and contract separately before diagnosing admission.
+- Contract version zero prevents new holds even with current provider evidence.
+  Do not change the contract as a workaround for a worker timeout.

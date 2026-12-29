@@ -203,6 +203,7 @@ def test_hold_sweep_failure_never_makes_funded_runtime_unhealthy(refresh):
     result, calls = refresh(HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, SWEEP_EXIT="1")
     assert result.returncode == 0, result.stderr
     assert "existing funded delivery is unaffected" in result.stderr
+    assert "Sweep exit=1 budget=0s" in result.stderr
     assert calls == [
         f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
         f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
@@ -241,20 +242,32 @@ def test_recurring_failed_core_removes_prior_success_marker_before_sweep(refresh
     assert not ready
 
 
+def test_sweep_can_finish_after_slow_django_startup(refresh):
+    result, markers, ready, delays, completed = refresh(
+        recurring=True, timing=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET,
+        SWEEP_DELAY="14",
+    )
+    assert markers == ["ready"] and ready
+    assert completed == ["finished"], result.stderr
+    assert len(delays) == 1 and 0 < int(delays[0]) <= 46
+    assert "Credit hold admission unavailable" not in result.stderr
+
+
 def test_slow_commission_and_hung_sweep_do_not_add_sixty_seconds_or_overlap(refresh):
     result, markers, ready, delays, completed_sweeps = refresh(
         recurring=True, timing=True, HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET,
-        PREPARE_DELAY="2", SWEEP_DELAY="20", FAIL_SECOND_CHECK="1",
+        PREPARE_DELAY="2", SWEEP_DELAY="40", FAIL_SECOND_CHECK="1",
     )
-    # The first real sweep is killed after at most ten seconds. The next core
+    # The first real sweep is killed after at most thirty seconds. The next core
     # check actually runs serially, fails, and removes the preceding marker.
     assert markers == ["ready", "absent"], result.stderr
     assert completed_sweeps == ["finished"]
     assert not ready
     assert len(delays) == 2
-    assert 0 < int(delays[0]) <= 48
+    assert 0 < int(delays[0]) <= 28
     assert 0 < int(delays[1]) <= 60
     assert "Credit hold admission unavailable" in result.stderr
+    assert "Sweep exit=124 budget=30s" in result.stderr
 
 
 def test_core_past_refresh_deadline_skips_sweep_and_retries_without_sleep(refresh):
