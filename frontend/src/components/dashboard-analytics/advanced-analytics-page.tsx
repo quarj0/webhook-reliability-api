@@ -4,7 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { parseAnalyticsInventory, type AnalyticsInventory, type AnalyticsProject } from '@/lib/analytics-projects';
 import { historyRanges } from "@/lib/delivery-throughput";
-import { parseAdvancedAnalytics, type AnalyticsSnapshot, type AnalyticsWindow } from '@/lib/advanced-analytics';
+import { parseAdvancedAnalytics, analyticsContractHeader, analyticsHistogramContract, type AnalyticsSnapshot, type AnalyticsWindow } from '@/lib/advanced-analytics';
 import { AnalyticsReport } from './analytics-report';
 
 const card = 'rounded-xl bg-[#111113] border border-zinc-800 p-4 sm:p-5 min-w-0';
@@ -21,7 +21,7 @@ type ApiResult = { status: number; body: unknown };
 async function requestAnalytics(query: URLSearchParams, controller: AbortController): Promise<ApiResult> {
   const response = await fetch('/api/dashboard/live' + (query.size ? '?' + query : ''), {
     method: 'GET', credentials: 'same-origin', cache: 'no-store',
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json', ...(query.get('section')==='advanced-analytics' ? {[analyticsContractHeader]:analyticsHistogramContract}: {}) },
     signal: AbortSignal.any([controller.signal, AbortSignal.timeout(query.size ? 30_000 : 15_000)]),
   });
   return { status: response.status, body: await response.json().catch(() => null) };

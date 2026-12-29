@@ -58,7 +58,7 @@ export function analyticsSnapshot(project = analyticsProject, window = '7d', emp
 }
 const send = (response, status, value, headers={}) => { response.writeHead(status, headers); response.end(JSON.stringify(value)); };
 export function analyticsFixture(request, response) {
-  const match = /^Bearer whrctl_fixture_analytics_(team|free|flex|custom|customfree|denied|legacy|foreign|testing|malformed|wrongscope|unavailable|bounded|viewer|contributor|norole|empty|oversized|streamoversized|percentileonly|multi)$/.exec(request.headers.authorization ?? '');
+  const match = /^Bearer whrctl_fixture_analytics_(team|free|flex|custom|customfree|denied|legacy|foreign|testing|malformed|malformedhistogram|wrongscope|unavailable|bounded|viewer|contributor|norole|empty|oversized|streamoversized|percentileonly|multi)$/.exec(request.headers.authorization ?? '');
   if (!match) return false;
   const scenario = match[1], url = new URL(request.url, 'https://fixture.invalid');
   const plan = scenario === 'customfree' ? 'free' : ['free','flex','custom'].includes(scenario) ? scenario : 'team';
@@ -89,6 +89,7 @@ export function analyticsFixture(request, response) {
       data.coverage.destination_groups=2;data.coverage.source_groups=2;
     }
     if (scenario === 'malformed') data.current.latency.end_to_end_ms.p99 = -1;
+    if (scenario === 'malformedhistogram') data.current.latency.end_to_end_ms.histogram[0].count = 1;
     if (scenario === 'wrongscope') data.project = analyticsOtherProject;
     send(response, 200, data); return true;
   }
