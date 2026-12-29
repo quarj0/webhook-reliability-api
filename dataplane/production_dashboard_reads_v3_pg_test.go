@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -137,6 +140,56 @@ func TestDashboardReadV3RestrictedPG(t *testing.T) {
 	if hist[2].Count != 1 || hist[3].Count != 1 {
 		t.Fatal("histogram fabricated or wrong actual boundaries")
 	}
+	var target string
+	if err := pool.QueryRow(ctx, "SELECT id::text FROM hookstride_data.workspace_escrow_authority WHERE singleton").Scan(&target); err != nil {
+		t.Fatal(err)
+	}
+	makeScope := func(suffix int) dashboardAllowanceScopeV3 {
+		id := func(prefix string) string { return fmt.Sprintf("%s000000-0000-4000-8000-%012d", prefix, suffix) }
+		project := id("11")
+		sum := sha256.Sum256([]byte(project))
+		return dashboardAllowanceScopeV3{
+			project: project, workspace: id("44"), allocation: id("55"), target: target,
+			handoff: id("66"), scopeHash: hex.EncodeToString(sum[:]), epoch: 1,
+		}
+	}
+	for _, fixture := range []struct{ suffix, units int }{{1, 13}, {2, 2}, {6, 6}} {
+		scope := makeScope(fixture.suffix)
+		for i := 0; i < 2; i++ {
+			allowance, err := s.dashboardAllowanceV3(ctx, key(byte(fixture.suffix*17)), scope)
+			if err != nil || allowance.Allocated != 1000 || allowance.Consumed != int64(fixture.units) ||
+				allowance.ScopeHash != scope.scopeHash || allowance.ObservedAt.IsZero() {
+				t.Fatalf("committed allowance mismatch or read mutated counter: %d %v", fixture.suffix, err)
+			}
+		}
+		if _, err := s.dashboardAllowanceV3(ctx, key(1), scope); !errors.Is(err, errAuthorization) {
+			t.Fatal("customer digest received workspace allowance")
+		}
+	}
+	baseScope := makeScope(1)
+	for _, mutate := range []func(*dashboardAllowanceScopeV3){
+		func(a *dashboardAllowanceScopeV3) { a.workspace = makeScope(2).workspace },
+		func(a *dashboardAllowanceScopeV3) { a.target = makeScope(2).workspace },
+		func(a *dashboardAllowanceScopeV3) { a.handoff = makeScope(2).handoff },
+		func(a *dashboardAllowanceScopeV3) { a.epoch = 2 },
+		func(a *dashboardAllowanceScopeV3) { a.scopeHash = makeScope(2).scopeHash },
+	} {
+		wrong := baseScope
+		mutate(&wrong)
+		if _, err := s.dashboardAllowanceV3(ctx, digest, wrong); !errors.Is(err, errAuthorization) {
+			t.Fatal("foreign/stale allowance authority accepted")
+		}
+	}
+	posture, err := s.dashboardPostureV3(ctx, digest, own, baseScope.handoff)
+	if err != nil || posture.RuntimeVerification != "not_attested" || posture.ObservedAt != nil {
+		t.Fatal("no worker observation was fabricated")
+	}
+	if _, err := s.dashboardPostureV3(ctx, digest, own, makeScope(2).handoff); !errors.Is(err, errAuthorization) {
+		t.Fatal("wrong handoff received posture")
+	}
+	if _, err := s.dashboardPostureV3(ctx, key(1), own, baseScope.handoff); !errors.Is(err, errAuthorization) {
+		t.Fatal("customer digest received private posture")
+	}
 	var direct int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.events").Scan(&direct); err == nil {
 		t.Fatal("restricted reader acquired direct event access")
@@ -156,6 +209,23 @@ func TestDashboardReadV3RestrictedPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer adminPool.Close()
+	var targetConsumed int64
+	var sourceObserved *int64
+	if err := adminPool.QueryRow(ctx, "SELECT consumed FROM hookstride_data.workspace_intake_grants WHERE allocation_id=$1::uuid", baseScope.allocation).Scan(&targetConsumed); err != nil || targetConsumed != 13 {
+		t.Fatal("workspace allowance read changed target accounting")
+	}
+	if err := adminPool.QueryRow(ctx, "SELECT observed_consumed FROM public.billing_workspacegoallocation WHERE id=$1::uuid", baseScope.allocation).Scan(&sourceObserved); err != nil || sourceObserved != nil {
+		t.Fatal("workspace allowance read wrote source accounting")
+	}
+	if _, err := adminPool.Exec(ctx, "UPDATE public.billing_workspacegoallocation SET project_ids=jsonb_build_array($1::text) WHERE id=$2::uuid", foreign, baseScope.allocation); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.dashboardAllowanceV3(ctx, digest, baseScope); !errors.Is(err, errAuthorization) {
+		t.Fatal("changed source roster accepted")
+	}
+	if _, err := adminPool.Exec(ctx, "UPDATE public.billing_workspacegoallocation SET project_ids=jsonb_build_array($1::text) WHERE id=$2::uuid", own, baseScope.allocation); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := adminPool.Exec(ctx, "UPDATE public.controlplane_projectsubscription SET plan_code='free' WHERE id='88000000-0000-4000-8000-000000000001'"); err != nil {
 		t.Fatal(err)
 	}

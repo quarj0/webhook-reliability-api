@@ -22,6 +22,12 @@ The isolated PostgreSQL fixture tests exact old readiness before grants, then
 test-only scoped execute authority for these functions and verifies actual Go
 adapter behavior, same-project/destination lineage, unrelated/customer/duplicate
 digest denial, direct table denial, historical counts, real histogram bins and
-late credential revocation. This is not live commissioning proof. Production
-workspace allowance and security observation/worker readiness need their own
-exact restricted authority integration before this complete read cohort activates.
+late credential revocation. This is not live commissioning proof. Workspace allowance additionally requires the exact source reservation, target,
+project/workspace/handoff/allocation epoch and complete matching roster, then
+reads committed counters without any source or target write. Isolated Free,
+Flex and Team fixtures prove exact counters and repeat-read nonmutation.
+Security posture wraps only the previously reviewed actual worker observation
+contract: a missing receipt is not_attested, never proof of enforcement.
+An actual commissioned worker observation and exact complete read-role
+inventory/readiness plus protected controller proof remain required before
+any production route activation.

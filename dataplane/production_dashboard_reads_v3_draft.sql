@@ -202,6 +202,7 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
    ON gp.allocation_id=g.allocation_id AND gp.project_id=p.id
  JOIN public.billing_workspacegoallocation a ON a.id=g.allocation_id AND a.workspace_id=acc.id
    AND a.epoch=g.allocation_epoch AND a.month=g.month AND a.units=g.allocated
+   AND a.expires_at=g.expires_at
  JOIN hookstride_data.workspace_escrow_authority target ON target.singleton AND target.id=a.target_id
  JOIN public.controlplane_projectsubscription sub ON sub.id=a.subscription_id
  JOIN public.webhooks_project payer ON payer.id=sub.project_id AND payer.account_id=acc.id
@@ -486,3 +487,80 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog 
  ELSE false END
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer,jsonb) FROM PUBLIC;
+
+-- Read-only committed allowance; never a source reservation or debit writer.
+CREATE FUNCTION hookstride_data.api_workspace_allowance_v3(bytea,uuid,uuid,uuid,bigint,uuid,uuid)
+RETURNS TABLE(project text,workspace text,allocation text,target text,handoff text,
+ epoch bigint,allocated bigint,consumed bigint,month text,expires_at timestamptz,
+ observed_at timestamptz,ids text[])
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+WITH scope AS MATERIALIZED (
+ SELECT p.id project, b.workspace_id workspace, g.allocation_id allocation,
+        g.allocation_epoch epoch, g.allocated, g.consumed, g.month, g.expires_at,
+        p.delivery_authority_handoff_epoch handoff, a.id target,
+        source.project_ids source_ids
+ FROM hookstride_data.dashboard_read_scope_v3($1,$2) allowed(id)
+ JOIN hookstride_data.projects p ON p.id=allowed.id
+ JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
+ JOIN hookstride_data.workspace_intake_grants g ON
+   (g.workspace_id,g.allocation_id,g.allocation_epoch)=(b.workspace_id,p.delivery_authority_allocation_id,p.delivery_authority_grant_epoch)
+ JOIN hookstride_data.workspace_intake_grant_projects gp ON
+   (gp.allocation_id,gp.project_id)=(g.allocation_id,p.id)
+ JOIN public.webhooks_project dp ON dp.id=p.id AND dp.account_id=b.workspace_id
+   AND dp.is_active AND dp.environment='production'
+ JOIN public.webhooks_account account ON account.id=dp.account_id AND account.is_active
+ JOIN public.billing_workspacegoallocation source ON source.id=g.allocation_id
+   AND source.workspace_id=b.workspace_id AND source.epoch=g.allocation_epoch
+   AND source.month=g.month AND source.units=g.allocated AND source.expires_at=g.expires_at
+ CROSS JOIN hookstride_data.workspace_escrow_authority a
+ WHERE p.id=$2 AND b.workspace_id=$3
+  AND source.target_id=a.id AND source.source IN ('free','flex','team')
+  AND source.consumed IS NULL AND source.refund_seal_requested_at IS NULL
+  AND isfinite(source.expires_at) AND source.expires_at>statement_timestamp()
+  AND p.delivery_authority_handoff_epoch=dp.django_admission_epoch
+  AND p.delivery_authority_epoch=1
+  AND p.delivery_authority_login=to_regrole('hookstride_prod_go_worker')::oid
+  AND p.delivery_publisher_login=to_regrole('hookstride_prod_go_publisher')::oid
+  AND (SELECT count(*) FROM pg_roles r
+     WHERE r.oid IN (p.delivery_authority_login,p.delivery_publisher_login)
+       AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb
+           OR r.rolreplication OR r.rolbypassrls OR r.rolinherit)
+       AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil>statement_timestamp())
+       AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid))=2
+  AND g.allocation_id=$4::uuid AND g.allocation_epoch=$5
+  AND a.singleton AND a.id=$6::uuid AND p.delivery_authority_handoff_epoch=$7::uuid
+  AND p.active AND p.environment='production' AND p.delivery_authority_epoch>0
+  AND isfinite(p.config_expires_at) AND p.config_expires_at>statement_timestamp()
+  AND g.month=date_trunc('month',statement_timestamp() AT TIME ZONE 'UTC')::date
+  AND g.sealed_at IS NULL AND isfinite(g.expires_at) AND g.expires_at>statement_timestamp()
+  AND (SELECT count(*) FROM hookstride_data.scoped_history_keys h WHERE h.digest=$1)=1
+), members AS MATERIALIZED (
+ SELECT gp.project_id::text project_id, coalesce(u.accepted,0) accepted,
+        (p.environment='production' AND b.workspace_id=s.workspace) AS bound
+ FROM scope s JOIN hookstride_data.workspace_intake_grant_projects gp ON gp.allocation_id=s.allocation
+ JOIN hookstride_data.projects p ON p.id=gp.project_id
+ LEFT JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id
+ LEFT JOIN hookstride_data.monthly_usage u ON (u.project_id,u.month)=(gp.project_id,s.month)
+ ORDER BY gp.project_id LIMIT 201
+), totals AS (
+ SELECT array_agg(project_id ORDER BY project_id) ids,
+        coalesce(sum(accepted),0) consumed, count(*) n,
+        bool_and(coalesce(bound,false)) bound FROM members
+)
+SELECT s.project::text,s.workspace::text,s.allocation::text,s.target::text,s.handoff::text,
+       s.epoch,s.allocated,s.consumed,s.month::text,s.expires_at,statement_timestamp(),t.ids
+FROM scope s CROSS JOIN totals t
+WHERE t.n BETWEEN 1 AND 200 AND t.bound AND t.consumed=s.consumed
+ AND CASE WHEN jsonb_typeof(s.source_ids)='array' THEN
+      jsonb_array_length(s.source_ids)=t.n AND s.source_ids @> to_jsonb(t.ids)
+      AND to_jsonb(t.ids) @> s.source_ids ELSE false END
+$$;
+REVOKE ALL ON FUNCTION hookstride_data.api_workspace_allowance_v3(bytea,uuid,uuid,uuid,bigint,uuid,uuid) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.api_dashboard_security_posture_v3(bytea,uuid,uuid)
+RETURNS TABLE(project text,environment text,runtime_verification text,observed_at timestamptz)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
+ SELECT receipt.* FROM hookstride_data.dashboard_read_scope_v3($1,$2) p(id)
+ CROSS JOIN LATERAL hookstride_data.api_delivery_security_posture($1,p.id,$3) receipt
+$$;
+REVOKE ALL ON FUNCTION hookstride_data.api_dashboard_security_posture_v3(bytea,uuid,uuid) FROM PUBLIC;

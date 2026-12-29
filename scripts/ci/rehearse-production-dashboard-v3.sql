@@ -12,6 +12,10 @@ DO $$ BEGIN
      'hookstride_data.api_advanced_analytics_v3(bytea,uuid,text)','EXECUTE')
  OR has_function_privilege('hookstride_prod_go_api',
      'hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer,jsonb)','EXECUTE')
+ OR has_function_privilege('hookstride_prod_go_api',
+     'hookstride_data.api_workspace_allowance_v3(bytea,uuid,uuid,uuid,bigint,uuid,uuid)','EXECUTE')
+ OR has_function_privilege('hookstride_prod_go_api',
+     'hookstride_data.api_dashboard_security_posture_v3(bytea,uuid,uuid)','EXECUTE')
  THEN RAISE EXCEPTION 'Dormant read SQL granted runtime authority'; END IF;
 END $$;
 SET SESSION AUTHORIZATION hookstride_prod_go_api;
@@ -26,7 +30,9 @@ GRANT EXECUTE ON FUNCTION
  hookstride_data.api_actionable_dead_letters_v3(bytea,uuid,integer,bigint),
  hookstride_data.api_dashboard_metrics_v3(bytea,uuid,integer),
  hookstride_data.api_advanced_analytics_v3(bytea,uuid,text),
- hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer,jsonb)
+ hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer,jsonb),
+ hookstride_data.api_workspace_allowance_v3(bytea,uuid,uuid,uuid,bigint,uuid,uuid),
+ hookstride_data.api_dashboard_security_posture_v3(bytea,uuid,uuid)
  TO hookstride_prod_go_api;
 INSERT INTO hookstride_data.destinations(project_id,id)
 VALUES ('11000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000002');

@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -149,4 +152,132 @@ SELECT snapshot,invalid_state,authority FROM hookstride_data.api_advanced_analyt
 			}
 			return data, receipt.Coverage.RetentionDays, authority, nil
 		})
+}
+
+type dashboardAllowanceScopeV3 struct {
+	project, workspace, allocation, target, handoff, scopeHash string
+	epoch                                                      int64
+}
+
+type dashboardAllowanceReceiptV3 struct {
+	Project    string    `json:"project"`
+	Workspace  string    `json:"workspace"`
+	Allocation string    `json:"allocation"`
+	Target     string    `json:"target"`
+	Handoff    string    `json:"handoff"`
+	Epoch      int64     `json:"epoch"`
+	Allocated  int64     `json:"allocated"`
+	Consumed   int64     `json:"consumed"`
+	Month      string    `json:"month"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	ObservedAt time.Time `json:"observed_at"`
+	ScopeHash  string    `json:"scope_hash"`
+}
+
+func (s postgresStore) dashboardAllowanceV3(ctx context.Context, digest [32]byte,
+	scope dashboardAllowanceScopeV3) (dashboardAllowanceReceiptV3, error) {
+	for _, id := range []string{scope.project, scope.workspace, scope.allocation, scope.target, scope.handoff} {
+		if !uuidPattern.MatchString(id) {
+			return dashboardAllowanceReceiptV3{}, errAuthorization
+		}
+	}
+	if hash, err := hex.DecodeString(scope.scopeHash); err != nil || len(hash) != 32 || scope.epoch <= 0 {
+		return dashboardAllowanceReceiptV3{}, errAuthorization
+	}
+	read := func(ctx context.Context, tx pgx.Tx) (dashboardAllowanceReceiptV3, error) {
+		var result dashboardAllowanceReceiptV3
+		var ids []string
+		err := tx.QueryRow(ctx, `
+SELECT project,workspace,allocation,target,handoff,epoch,allocated,consumed,month,expires_at,observed_at,ids
+FROM hookstride_data.api_workspace_allowance_v3($1,$2::uuid,$3::uuid,$4::uuid,$5,$6::uuid,$7::uuid)`,
+			digest[:], scope.project, scope.workspace, scope.allocation, scope.epoch, scope.target, scope.handoff).
+			Scan(&result.Project, &result.Workspace, &result.Allocation, &result.Target, &result.Handoff, &result.Epoch,
+				&result.Allocated, &result.Consumed, &result.Month, &result.ExpiresAt, &result.ObservedAt, &ids)
+		if err != nil {
+			return dashboardAllowanceReceiptV3{}, err
+		}
+		sum := sha256.Sum256([]byte(strings.Join(ids, "\n")))
+		result.ScopeHash = hex.EncodeToString(sum[:])
+		if result.ScopeHash != scope.scopeHash || result.Project != scope.project || result.Workspace != scope.workspace ||
+			result.Allocation != scope.allocation || result.Target != scope.target || result.Handoff != scope.handoff ||
+			result.Epoch != scope.epoch || len(ids) < 1 || len(ids) > 200 ||
+			result.Consumed < 0 || result.Consumed > result.Allocated {
+			return dashboardAllowanceReceiptV3{}, errAuthorization
+		}
+		return result, nil
+	}
+	var receipt dashboardAllowanceReceiptV3
+	raw, err := s.dashboardV3Read(ctx, digest, scope.project, 2*time.Second,
+		func(ctx context.Context, tx pgx.Tx) (json.RawMessage, int, json.RawMessage, error) {
+			first, err := read(ctx, tx)
+			if err != nil {
+				return nil, 0, nil, err
+			}
+			current, err := read(ctx, tx)
+			if err != nil {
+				return nil, 0, nil, err
+			}
+			if current.Allocated != first.Allocated || current.Month != first.Month ||
+				!current.ExpiresAt.Equal(first.ExpiresAt) || current.Consumed < first.Consumed {
+				return nil, 0, nil, errAuthorization
+			}
+			// Return a real transaction snapshot, never synthesize usage.
+			data, err := json.Marshal(current)
+			return data, 0, nil, err
+		})
+	if err != nil {
+		return receipt, err
+	}
+	if err = json.Unmarshal(raw, &receipt); err != nil {
+		return dashboardAllowanceReceiptV3{}, err
+	}
+	return receipt, nil
+}
+
+type dashboardSecurityPostureV3 struct {
+	Project             string     `json:"project"`
+	Environment         string     `json:"environment"`
+	RuntimeVerification string     `json:"runtime_verification"`
+	ObservedAt          *time.Time `json:"observed_at"`
+}
+
+func (s postgresStore) dashboardPostureV3(ctx context.Context, digest [32]byte, project, handoff string) (dashboardSecurityPostureV3, error) {
+	if !uuidPattern.MatchString(handoff) {
+		return dashboardSecurityPostureV3{}, errAuthorization
+	}
+	read := func(ctx context.Context, tx pgx.Tx) (dashboardSecurityPostureV3, error) {
+		var result dashboardSecurityPostureV3
+		err := tx.QueryRow(ctx, `SELECT project,environment,runtime_verification,observed_at
+FROM hookstride_data.api_dashboard_security_posture_v3($1,$2::uuid,$3::uuid)`, digest[:], project, handoff).
+			Scan(&result.Project, &result.Environment, &result.RuntimeVerification, &result.ObservedAt)
+		if err != nil {
+			return dashboardSecurityPostureV3{}, err
+		}
+		if result.Project != project || result.Environment != "production" ||
+			(result.RuntimeVerification != "not_attested" && result.RuntimeVerification != "recent_worker_observation") ||
+			(result.RuntimeVerification == "not_attested") != (result.ObservedAt == nil) {
+			return dashboardSecurityPostureV3{}, errAuthorization
+		}
+		return result, nil
+	}
+	var result dashboardSecurityPostureV3
+	raw, err := s.dashboardV3Read(ctx, digest, project, 2*time.Second,
+		func(ctx context.Context, tx pgx.Tx) (json.RawMessage, int, json.RawMessage, error) {
+			if _, err := read(ctx, tx); err != nil {
+				return nil, 0, nil, err
+			}
+			current, err := read(ctx, tx)
+			if err != nil {
+				return nil, 0, nil, err
+			}
+			data, err := json.Marshal(current)
+			return data, 0, nil, err
+		})
+	if err != nil {
+		return result, err
+	}
+	if err = json.Unmarshal(raw, &result); err != nil {
+		return dashboardSecurityPostureV3{}, err
+	}
+	return result, nil
 }
