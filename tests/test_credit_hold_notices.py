@@ -49,6 +49,29 @@ class CreditHoldNoticeTests(TestCase):
             expired_routed_items=7,
         )
 
+    @patch("apps.alerts.tasks._safe_message", return_value={})
+    @patch("apps.alerts.tasks.httpx.post")
+    def test_existing_alert_can_restore_provider_evidence_without_a_probe(self, post, message):
+        from types import SimpleNamespace
+
+        from apps.alerts.tasks import _send_email
+
+        _record_tick(timezone.now(), identity=_provider_identity())
+        self.assertFalse(worker_evidence_ready())
+        alert = SimpleNamespace(id=uuid4(), attempts=1)
+        post.return_value = accepted_response()
+        _send_email(alert)
+        self.assertTrue(worker_evidence_ready())
+        post.side_effect = httpx.ConnectError("fixture")
+        with self.assertRaises(httpx.ConnectError):
+            _send_email(SimpleNamespace(id=uuid4(), attempts=1))
+        self.assertFalse(worker_evidence_ready())
+        post.side_effect = None
+        alert.attempts = 2
+        _send_email(alert)
+        self.assertFalse(worker_evidence_ready())
+        self.assertEqual(post.call_count, 3)
+
     def test_alert_receipt_does_not_impersonate_worker_or_override_newer_failure(self):
         now = timezone.now()
         identity = _provider_identity()
@@ -176,7 +199,8 @@ class CreditHoldNoticeTests(TestCase):
         self.assertFalse(notification_ready())
         _record_tick(now + timedelta(seconds=1), identity=identity, provider_outage=False)
         _record_tick(now - timedelta(seconds=2), identity=identity, provider_outage=True)
-        self.assertTrue(notification_ready())
+        self.assertFalse(notification_ready(now))
+        self.assertTrue(notification_ready(now + timedelta(seconds=1)))
         self.assertFalse(notification_ready(now + timedelta(minutes=4)))
 
     @patch("apps.billing.credit_hold_notices.httpx.post")

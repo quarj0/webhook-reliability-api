@@ -59,8 +59,10 @@ def worker_evidence_ready(now=None, *, expected=None):
         rows = rows.filter(worker_identity=expected)
     return rows.filter(
         pk=1,
+        ready_at__lte=now,
         ready_at__gte=now - HEARTBEAT_LIFETIME,
         provider_identity=F("worker_identity"),
+        provider_observed_at__lte=now,
         provider_observed_at__gte=now - PROVIDER_EVIDENCE_LIFETIME,
         provider_outage=False,
     ).exists()

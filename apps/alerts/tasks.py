@@ -133,16 +133,27 @@ def _safe_message(outbox):
 def _send_email(outbox):
     if not settings.RESEND_API_KEY or not (settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM):
         raise RuntimeError("email_not_configured")
-    response = httpx.post(
-        "https://api.resend.com/emails",
-        headers={
-            "Authorization": "Bearer " + settings.RESEND_API_KEY,
-            "Idempotency-Key": "hookstride-terminal-failure-" + str(outbox.id),
-        },
-        json=_safe_message(outbox),
-        timeout=10,
-    )
-    require_email_acceptance(response)
+    from apps.billing.credit_hold_notices import observe_alert_delivery
+
+    started = timezone.now()
+    try:
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": "Bearer " + settings.RESEND_API_KEY,
+                "Idempotency-Key": "hookstride-terminal-failure-" + str(outbox.id),
+            },
+            json=_safe_message(outbox),
+            timeout=10,
+        )
+        require_email_acceptance(response)
+    except (httpx.HTTPError, RuntimeError) as exc:
+        observe_alert_delivery(started, error=exc)
+        raise
+    # A provider may replay an old acceptance on a retry. Only a first
+    # attempt supplies fresh evidence. Never initiate a separate probe.
+    if outbox.attempts == 1:
+        observe_alert_delivery(started, response=response)
 
 
 def _legacy_failure_send_authorized(outbox, preference):
