@@ -1,5 +1,6 @@
 import { createCipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { studioDraftScope } from "../../src/lib/studio-draft";
 import { MANAGED_SOURCE_OPTIONS } from "../../src/lib/native-source-setup";
 
 const site = "http://127.0.0.1:3213";
@@ -385,4 +386,11 @@ test("TLS draft BFF rejects injected credentials, wrong scope, cross-origin, sta
     expect((await (await other.request.get(path,{headers:{...headers,"X-Hookstride-Studio-Actor":otherActor}})).json()).draft).toBeNull();
     expect((await context.request.get(path.replace(project,paused),{headers})).status()).toBe(404);
   }finally{await context.close();await other.close();}
+});
+
+test("the draft scope uses the verified dashboard Production identity, never Testing",()=>{
+  expect(studioDraftScope(JSON.stringify([actor,workspace,"Production","developer"]),project))
+    .toEqual({actor,workspace,project,environment:"production"});
+  expect(studioDraftScope(JSON.stringify([actor,workspace,"Testing","developer"]),project)).toBeNull();
+  expect(studioDraftScope(JSON.stringify([actor,workspace,"Production","viewer"]),project)).toBeNull();
 });
