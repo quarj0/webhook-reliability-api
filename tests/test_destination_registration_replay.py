@@ -20,7 +20,9 @@ from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
 from apps.destinations.models import ProjectReplayRuntime
 from apps.security.models import (
-    WorkspaceSAMLBinding, WorkspaceSAMLConfiguration, WorkspaceSAMLSession,
+    WorkspaceSAMLBinding,
+    WorkspaceSAMLConfiguration,
+    WorkspaceSAMLSession,
 )
 from apps.webhooks.models import Account, Endpoint, Project
 
