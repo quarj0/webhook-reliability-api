@@ -68,6 +68,7 @@ jobs:
               "test_current_member_downgrade_after_initial_scope_refuses_key_mutation",
               "test_key_creation_throttle_is_user_scoped_and_not_read_throttle",
               "test_late_original_token_expiry_refuses_key_creation_without_legacy_fallback",
+              "test_rotation_rejects_member_removed_during_actual_workspace_lock_wait",
           } == names
           assert not any(case.findall("skipped") for case in scoped)
           PY

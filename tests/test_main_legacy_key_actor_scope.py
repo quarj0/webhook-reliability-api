@@ -1,12 +1,13 @@
 """Actual legacy key lifecycle and current project actor scope; no scoped issuance."""
 from datetime import timedelta
-from threading import Thread
+from threading import Event, Thread
+from time import monotonic, sleep
 from unittest.mock import patch
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.db import close_old_connections
+from django.db import close_old_connections, connection, transaction
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -132,3 +133,69 @@ def test_late_original_token_expiry_refuses_key_creation_without_legacy_fallback
     assert result.status_code==401
     assert "key" not in result.json()
     assert APIKey.objects.filter(project=scope[0]).count()==1
+
+
+def test_rotation_rejects_member_removed_during_actual_workspace_lock_wait(scope):
+    project,member,key=scope[0],scope[2],scope[5]
+    if connection.vendor!="postgresql":
+        original=api_views.lock_project_control_actor
+        def deactivate(request,project):
+            AccountMembership.objects.filter(pk=member.pk).update(is_active=False)
+            return original(request,project)
+        with patch.object(api_views,"lock_project_control_actor",side_effect=deactivate):
+            result=scope[4].post(path(scope,f"{key.pk}/rotate/"),{},format="json")
+        assert result.status_code in (403,404),result.data
+    else:
+        locked,release,ready=Event(),Event(),Event()
+        faults,pids,outcomes=[],[],[]
+        def holder():
+            try:
+                with transaction.atomic():
+                    Account.objects.select_for_update(no_key=True).get(pk=project.account_id)
+                    locked.set()
+                    if not release.wait(8):
+                        raise AssertionError("fixture release deadline")
+                    AccountMembership.objects.filter(pk=member.pk).update(is_active=False)
+            except Exception as exc:
+                faults.append(type(exc).__name__)
+            finally:
+                close_old_connections()
+        def rotate():
+            try:
+                connection.ensure_connection()
+                pids.append(connection.connection.info.backend_pid)
+                ready.set()
+                outcomes.append(scope[4].post(path(scope,f"{key.pk}/rotate/"),{},format="json"))
+            except Exception as exc:
+                faults.append(type(exc).__name__)
+            finally:
+                close_old_connections()
+        hold,attempt=Thread(target=holder),Thread(target=rotate)
+        hold.start()
+        try:
+            assert locked.wait(5)
+            attempt.start()
+            assert ready.wait(5)
+            deadline=monotonic()+5
+            waiting=False
+            while monotonic()<deadline:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT wait_event_type='Lock' FROM pg_stat_activity WHERE pid=%s",
+                        [pids[0]],
+                    )
+                    waiting=cursor.fetchone()==(True,)
+                if waiting:
+                    break
+                sleep(0.025)
+            assert waiting,"actual PostgreSQL workspace lock wait was not observed"
+        finally:
+            release.set()
+            hold.join(8)
+            if attempt.ident is not None:
+                attempt.join(8)
+        assert not hold.is_alive() and not attempt.is_alive() and not faults
+        assert len(outcomes)==1 and outcomes[0].status_code in (403,404),outcomes
+        assert not AccountMembership.objects.get(pk=member.pk).is_active
+    key.refresh_from_db()
+    assert key.is_usable() and APIKey.objects.filter(project=project).count()==1
