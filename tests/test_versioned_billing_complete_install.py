@@ -732,8 +732,10 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                         "(%s,%s,%s,%s)",
                         (source.pk,project.pk,project.account_id,qa.target),
                     )
-                    self.assertEqual(cursor.fetchone(),(False,))
-                self.assertTrue(attest_bearer_source_profile(source.pk))
+                    # Normal source save now atomically attests the new
+                    # credential; the separate stale-projection test still
+                    # requires rejection until target config is republished.
+                    self.assertEqual(cursor.fetchone(),(True,))
                 with connection.cursor() as cursor:
                     cursor.execute(
                         "SELECT source_revision,ciphertext_sha256 "
