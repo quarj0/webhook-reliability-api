@@ -7,6 +7,7 @@ import { sourceProviderDisplayName } from './native-source-catalog';
 import { ShieldAlert, X } from 'lucide-react';
 import { CompactSelect } from './compact-select';
 import { DestinationRegistrationDialog } from './destination-registration-dialog';
+import { DestinationRegistrationReplayFields } from './destination-registration-replay-fields';
 import { EventInspectorDrawer } from './event-inspector-drawer';
 import { ResourceEditDialog } from './resource-edit-dialog';
 import { TeamRemovalDialog } from './workspace-team-section';
@@ -20,7 +21,7 @@ export function DashboardOverlays({
   showAddSourceModal, handleCreateSource, setShowAddSourceModal, newSourceProvider,
   setNewSourceProvider, newSourceName, setNewSourceName, showAddDestModal,
   handleCreateDestination, setShowAddDestModal, newDestName, setNewDestName,
-  newDestUrl, setNewDestUrl, replayAccess, newDestAutoReplayEnabled,
+  newDestUrl, setNewDestUrl, replayAccess, registrationRecovery, newDestAutoReplayEnabled,
   setNewDestAutoReplayEnabled, newDestAutoReplayMode, setNewDestAutoReplayMode,
   newDestAutoReplayMaxAttempts, setNewDestAutoReplayMaxAttempts, showCreateProjectModal,
   handleCreateProject, projectSaving, setShowCreateProjectModal, newProjectName,
@@ -178,6 +179,7 @@ export function DashboardOverlays({
       {/* ===================================================================== */}
       {showAddDestModal && (
         <DestinationRegistrationDialog
+          key={scope}
           canCreate={canDestination("create") && !destinationCapacityFeature}
           capacityNotice={destinationCapacityFeature && <PlanUpgradeNotice feature={destinationCapacityFeature} onBeforeBilling={() => setShowAddDestModal(false)} />}
           pollingAvailable={live && canDestination("pollingCreate")}
@@ -237,19 +239,27 @@ export function DashboardOverlays({
             )}
 
             {/* Replace a confirmed plan-locked control with its upgrade path. */}
-            {automaticReplayLocked ? <PlanUpgradeNotice feature="automatic_replay" onBeforeBilling={() => setShowAddDestModal(false)} /> : <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2.5">
+            {automaticReplayLocked ? <PlanUpgradeNotice feature="automatic_replay" onBeforeBilling={() => setShowAddDestModal(false)} /> : live ? (
+              <DestinationRegistrationReplayFields
+                key={JSON.stringify([scope, registrationRecovery?.available, registrationRecovery?.configurable,
+                  registrationRecovery?.default_enabled, registrationRecovery?.trigger,
+                  registrationRecovery?.max_replays_per_event, registrationRecovery?.plan_max_replays_per_event,
+                  registrationRecovery?.available_triggers])}
+                policy={registrationRecovery}
+              />
+            ) : <div className="p-3 rounded-lg bg-[#09090b] border border-zinc-800 space-y-2.5">
               <div className="flex items-center justify-between">
                 <div>
                   <span className="font-medium text-zinc-100 block">
                     Automatic Outage Replay (Optional)
                   </span>
                   <span className="text-[11px] text-zinc-500">
-                    {live ? "Uses the server's plan default; adjust after registration." : "Drain DLQ automatically when receiver recovers"}
+                    Drain DLQ automatically when receiver recovers
                   </span>
                 </div>
                 <button
                   type="button"
-                  disabled={live || !replayAccess.automatic}
+                  disabled={!replayAccess.automatic}
                   onClick={() => setNewDestAutoReplayEnabled((v) => !v)}
                   className={`px-2.5 py-1 rounded font-mono text-[11px] border cursor-pointer ${
                     newDestAutoReplayEnabled
@@ -257,7 +267,7 @@ export function DashboardOverlays({
                       : "bg-zinc-900 text-zinc-400 border-zinc-700"
                   }`}
                 >
-                  {live ? "Plan default" : !replayAccess.automatic
+                  {!replayAccess.automatic
                     ? "Unavailable"
                     : newDestAutoReplayEnabled
                       ? "Enabled"
@@ -265,8 +275,7 @@ export function DashboardOverlays({
                 </button>
               </div>
 
-              {!live &&
-                replayAccess.automatic &&
+              {replayAccess.automatic &&
                 newDestAutoReplayEnabled && (
                   <div className="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px]">
                     <select

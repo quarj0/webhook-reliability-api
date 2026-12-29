@@ -1705,12 +1705,17 @@ const ProductionDelivery = dynamic(
   { loading: () => <div role="status" className="hs-dashboard min-h-screen bg-[#09090b] p-6 text-xs text-zinc-400"><div className="h-12 rounded-xl bg-zinc-900 motion-safe:animate-pulse" /></div> },
 );
 
+const TestingStudioDelivery = dynamic(
+  () => import('../new-dashboard/dashboard').then(module => module.TestingStudioDelivery),
+  { loading: () => <div role="status" className="hs-dashboard min-h-screen bg-[#09090b] p-6 text-xs text-zinc-400">Loading Testing Studio…</div> },
+);
+
 // Persistent preview storage can only be read after hydration. An external
 // snapshot models the server/client boundary without an extra state effect.
 const subscribeToHydration = () => () => {};
 const getClientHydrationSnapshot = () => true;
 const getServerHydrationSnapshot = () => false;
-export default function App({ initialEnvironment = 'Testing', initialProfile }) {
+export default function App({ initialEnvironment = 'Testing', initialProfile, previewStudio = false }) {
   const ready = useSyncExternalStore(subscribeToHydration, getClientHydrationSnapshot, getServerHydrationSnapshot);
   const [productionProject, setProductionProject] = useState('');
   const [entry] = useState(() => {
@@ -1782,6 +1787,10 @@ export default function App({ initialEnvironment = 'Testing', initialProfile }) 
   if (account.identityDenied && profile) setProfile(null);
   const previewBilling = usePreviewBillingState(activeEnvironment, INITIAL_BILLING_RECORDS);
   if (!ready) return <div className="hs-dashboard min-h-screen bg-[#09090b]" aria-busy="true" />;
+  if (activeEnvironment === 'Testing' && activeNav === 'test-studio' && !previewStudio) {
+    return <TestingStudioDelivery supportSession={supportSession} activeNav={activeNav} setActiveNav={setActiveNav}
+      setActiveEnvironment={setActiveEnvironment} billingReturn={billingReturn} clearBillingReturn={clearBillingReturn} />;
+  }
   if (isDelivery) {
     return <ProductionDelivery supportSession={supportSession} inventory={inventory} resourceCache={resourceCache} activeNav={activeNav} setActiveNav={setActiveNav}
       setActiveEnvironment={setActiveEnvironment} productionProject={productionProject}

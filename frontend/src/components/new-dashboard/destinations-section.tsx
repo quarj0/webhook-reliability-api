@@ -4,6 +4,7 @@
 
 import { useState } from 'react';
 import { PlanUpgradeNotice, usePlanRestriction, usePlanRestrictionResolver } from './plan-upgrade';
+import { DestinationIdRow } from './destination-id-row';
 import { DestinationHealth } from "./destination-health";
 import { DestinationMTLS } from './destination-mtls';
 import { SignedDestinationTest } from './signed-destination-test';
@@ -90,7 +91,7 @@ export function DestinationsSection({
                     {endpoints.map((ep) => {
                       if (live && ep.transport === "polling") return (
                         <PollingDestinationCard key={activeProjectId + ":" + ep.id}
-                          projectId={activeProjectId} item={ep} canEdit={canDestination("edit")}
+                          projectId={activeProjectId} item={ep} canEdit={canDestination("edit")} copyToClipboard={copyToClipboard}
                           onEdit={()=>setResourceEdit({kind:"destination",item:ep})}
                           onToggle={()=>handleToggleEndpoint(ep.id)} />
                       );
@@ -128,7 +129,7 @@ export function DestinationsSection({
                           className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3"
                         >
                           <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div>
+                            <div className="min-w-0 max-w-full">
                               <div className="flex items-center gap-2 flex-wrap">
                                 <h3 className="text-sm font-semibold text-zinc-100">
                                   {ep.name}
@@ -142,9 +143,10 @@ export function DestinationsSection({
                                   }
                                 />
                               </div>
-                              <p className="font-mono text-xs text-zinc-400 mt-1">
+                              <p className="font-mono text-xs text-zinc-400 mt-1 break-all">
                                 {ep.url}
                               </p>
+                              {live && <DestinationIdRow id={ep.id} name={ep.name} copyToClipboard={copyToClipboard} />}
                             </div>
 
                             <div className="flex flex-wrap items-center gap-2">

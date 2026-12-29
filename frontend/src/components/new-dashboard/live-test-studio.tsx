@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Send } from "lucide-react";
+import { useStudioDraft } from "./use-studio-draft";
 import { matchedStudioReceipt, matchesSessionTestCapability, testReadinessMessage, TEST_STUDIO_WORKFLOW, validStudioDraft } from "@/lib/dashboard-test-studio";
 
 type Target = { id: string; name: string; status: string; transport: string | null; signingProtocol?: string | null };
@@ -18,9 +19,6 @@ export function LiveTestStudio({
   targets: Target[]; available: boolean; canAdd: boolean; onAdd: () => void; onSources: () => void;
   onAccepted: () => void; onInspect: (eventId?: string) => void;
 }) {
-  const [picked, setPicked] = useState("");
-  const [eventType, setEventType] = useState("webhook.test");
-  const [payload, setPayload] = useState('{\n  "test": true,\n  "source": "hookstride_test_studio"\n}');
   const [busy, setBusy] = useState(false);
   const [eventId, setEventId] = useState("");
   const [error, setError] = useState("");
@@ -31,8 +29,10 @@ export function LiveTestStudio({
   useEffect(() => () => inFlight.current?.abort(), []);
   const storageKey = "hookstride:production-test-studio:v1:" + identity + ":" + project;
   const eligible = targets.filter(target => target.status === "Active" && target.transport === "http");
-  const chosen = eligible.find(target => target.id === picked);
   const canManage = ["owner", "admin", "developer"].includes(role);
+  const configuration = useStudioDraft(identity, project, canManage, eligible.map(target => target.id));
+  const {destination:picked, event_type:eventType, payload_json:payload} = configuration.draft;
+  const chosen = eligible.find(target => target.id === picked);
   const selected = chosen?.id ?? "";
   const scopeKey = project + ":" + selected + ":" + identity + ":" + role;
   const readiness = capability.target === scopeKey ? capability.phase : "checking";
@@ -94,6 +94,9 @@ export function LiveTestStudio({
       const requestId = prior?.id ?? crypto.randomUUID();
       sessionStorage.setItem(storageKey, JSON.stringify({ id: requestId, draft }));
       started = true;
+      // Preference save is independent of delivery acceptance. Do not delay
+      // a user-authorized dispatch or change its opaque retry identity.
+      void configuration.save(true);
       const response = await fetch(`/api/projects/${project}/destinations/${chosen.id}/go-test`, {
         method: "POST", cache: "no-store", credentials: "same-origin",
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
@@ -126,12 +129,12 @@ export function LiveTestStudio({
   }
 
   return <form className="grid grid-cols-1 gap-6 text-xs lg:grid-cols-3" onSubmit={submit}>
-    <fieldset className="min-w-0 space-y-4 rounded-xl border border-zinc-800/90 bg-[#111113] p-5" disabled={busy}>
+    <fieldset className="min-w-0 space-y-4 rounded-xl border border-zinc-800/90 bg-[#111113] p-5" disabled={busy || configuration.loading}>
       <h2 className="text-sm font-semibold text-zinc-100">Delivery Parameters</h2>
       {phase === "loading" ? <p role="status" className="text-zinc-400">Loading eligible destinations…</p>
         : phase === "unavailable" ? <p role="status" className="text-zinc-400">Destination inventory could not be verified. Reload this page to retry.</p>
         : eligible.length ? <label className="block space-y-1 text-zinc-400">Target Destination
-          <select aria-label="Target Destination" value={chosen?.id ?? ""} onChange={e => { setCapability({target:"",phase:"idle"}); setPicked(e.target.value); }} className={control}>
+          <select aria-label="Target Destination" value={chosen?.id ?? ""} onChange={e => { setCapability({target:"",phase:"idle"}); configuration.edit("destination", e.target.value); }} className={control}>
             <option value="">Choose an active receiver</option>
             {eligible.map(target => <option key={target.id} value={target.id}>{target.name}</option>)}
           </select>
@@ -147,7 +150,7 @@ export function LiveTestStudio({
         <p>Studio sends directly to this receiver. To test an inbound provider or routing, send a request from its <button type="button" onClick={onSources} className="text-indigo-300 underline">source setup</button>.</p>
       </div>
       <label className="block space-y-1 text-zinc-400">Event Type
-        <input aria-label="Event Type" value={eventType} onChange={e => setEventType(e.target.value)} maxLength={160} required className={control} />
+        <input aria-label="Event Type" value={eventType} onChange={e => configuration.edit("event_type", e.target.value)} maxLength={160} required className={control} />
       </label>
       {canCheck && !eventId && <div className="space-y-1 text-zinc-400">
         {readiness === "checking" ? <p role="status">Checking live test authorization…</p>
@@ -159,6 +162,10 @@ export function LiveTestStudio({
       {phase === "ready" && !canManage && <p className="text-zinc-400">Your project role can view destinations but cannot dispatch a test.</p>}
       {phase === "ready" && canManage && available && !identity && <p className="text-zinc-400">Your verified account identifier is not available yet. Destinations can be viewed, but dispatch is disabled until the account refreshes.</p>}
       {phase === "ready" && canManage && !available && <p className="text-zinc-400">Production test dispatch is not available from this project’s current delivery runtime.</p>}
+      {configuration.message && <div className="space-y-1 text-zinc-400">
+        <p role="status">{configuration.message}</p>
+        {configuration.canSave && <button type="button" className="text-indigo-300 underline" onClick={() => void configuration.save()}>Save configuration</button>}
+      </div>}
       {error && <p role="alert" className="text-rose-300">{error}</p>}
       {canReset && <div className="flex flex-wrap gap-3">
         <button type="button" className="text-indigo-300 underline" onClick={() => onInspect()}>Open Delivery Inspector</button>
@@ -184,8 +191,8 @@ export function LiveTestStudio({
       <span className="flex flex-wrap justify-between gap-2 font-mono text-[11px] uppercase text-zinc-400">
         JSON Event Payload {chosen && <span className="text-emerald-400">{signing}</span>}
       </span>
-      <textarea aria-label="JSON Event Payload" rows={14} value={payload} disabled={busy} spellCheck={false}
-        maxLength={256 * 1024} onChange={e => setPayload(e.target.value)}
+      <textarea aria-label="JSON Event Payload" rows={14} value={payload} disabled={busy || configuration.loading} spellCheck={false}
+        maxLength={256 * 1024} onChange={e => configuration.edit("payload_json", e.target.value)}
         className="w-full flex-1 rounded-lg border border-zinc-800 bg-[#09090b] p-3.5 font-mono text-emerald-300 focus:outline-none focus:border-indigo-500/60" />
     </label>
   </form>;
