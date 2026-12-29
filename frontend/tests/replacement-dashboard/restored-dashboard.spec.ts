@@ -688,6 +688,12 @@ for (const [name, viewport, mobile] of [
         case 'overview':return route.fulfill({json:{usage:{allowance},metrics:null}});
         case 'billing':return route.fulfill({json:{allowance}});
         case 'logs':return route.fulfill({json:{results:[],count:0,hasNext:false,hasPrevious:false}});
+        case 'dead-letter':{
+          expect([...url.searchParams.keys()].sort()).toEqual(['page','project','queue','section']);
+          expect(url.searchParams.get('queue')).toBe('dead-letter');
+          expect(url.searchParams.get('page')).toBe('1');
+          return route.fulfill({json:{queue:'dead-letter',project:projectId,results:[],count:0,page:1,hasNext:false,hasPrevious:false}});
+        }
         case 'destinations':return route.fulfill({json:{results:[],count:0,hasNext:false,hasPrevious:false,capabilities:{}}});
         case 'sources':case 'routing':return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
         case 'reference-routing':return route.fulfill({json:{sources:[],bindings:[],keys:[],destinations:[],capabilities:{}}});
@@ -768,6 +774,7 @@ for (const [name, viewport, mobile] of [
     expect(errors).toEqual([]);
     expect(requests).toEqual([]);
     expect(scopedReads.has('overview')).toBe(true);
+    expect(scopedReads.has('dead-letter')).toBe(true);
     expect(scopedReads.has('security')).toBe(true);
     expect(draftReads).toBe(1);
     expect(provisionRequests).toBe(1);
