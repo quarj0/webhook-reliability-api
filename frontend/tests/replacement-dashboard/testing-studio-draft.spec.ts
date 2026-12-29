@@ -26,7 +26,7 @@ test("Testing Studio restores privately and saves default configuration only on 
   async function mock(owner:string,ctx:typeof context,token:string){
     await ctx.addCookies([{name:"hookstride_web_session",value:cookie(token),url:site,httpOnly:true}]);
     await ctx.route("**/api/dashboard/live**",route=>{liveCalls++;return route.fulfill({status:503});});
-    await ctx.route("**/api/dashboard/testing**",route=>{
+    await ctx.route(/\/api\/dashboard\/testing(?:\/resources)?(?:\?.*)?$/,route=>{
       const request=route.request(),u=new URL(request.url());
       if(request.method()!=="GET"){
         simulations++;
@@ -219,7 +219,7 @@ test("actual Testing Studio fails closed rather than dispatching a seeded previe
   const site="http://127.0.0.1:3213";
   await context.addCookies([{name:"hookstride_web_session",value:cookie("whrctl_fixture_new_testing_owner_session"),url:site,httpOnly:true}]);
   const unexpected:string[]=[];
-  await context.route("**/api/dashboard/testing**",route=>{
+  await context.route(/\/api\/dashboard\/testing(?:\/resources)?(?:\?.*)?$/,route=>{
     const request=route.request(),u=new URL(request.url());
     if(request.method()!=="GET"||u.searchParams.get("section")!=="workspaces")unexpected.push(request.url());
     return route.fulfill({status:403,json:{}});
