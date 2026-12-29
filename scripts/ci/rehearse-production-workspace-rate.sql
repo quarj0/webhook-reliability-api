@@ -36,22 +36,22 @@ RESET SESSION AUTHORIZATION;
 -- Exactly the existing isolated production-configuration rehearsal's
 -- prerequisite: absent operator worker compatibility attestation must fail.
 SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
-DO $ BEGIN
+DO $$ BEGIN
  IF hookstride_data.verify_production_publisher(
    (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)) THEN
   RAISE EXCEPTION 'Publisher verified without worker compatibility attestation';
  END IF;
-END $;
+END $$;
 RESET SESSION AUTHORIZATION;
 INSERT INTO hookstride_data.compatible_delivery_logins(login_oid)
  VALUES ('hookstride_prod_go_worker'::regrole::oid);
 SET SESSION AUTHORIZATION hookstride_prod_go_publisher;
-DO $ BEGIN
+DO $$ BEGIN
  IF NOT hookstride_data.verify_production_publisher(
    (SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton)) THEN
   RAISE EXCEPTION 'Dormant rate authority changed attested publisher readiness';
  END IF;
-END $;
+END $$;
 RESET SESSION AUTHORIZATION;
 GRANT EXECUTE ON FUNCTION hookstride_data.api_take_workspace_events_v1(bytea,uuid,integer)
  TO hookstride_prod_go_api;
