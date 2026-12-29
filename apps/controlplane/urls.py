@@ -33,8 +33,6 @@ from apps.billing.control_api import (
 )
 from apps.billing.usd_checkout_api import UsdCheckoutView, UsdQuoteView
 from apps.destinations.api_views import (
-    DestinationDashboardRevealSecretView,
-    DestinationDashboardRotateSecretView,
     DestinationDeliveryContractView,
     DestinationDetailView,
     DestinationListView,
@@ -609,16 +607,6 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/",
         DestinationDetailView.as_view(),
         name="control-destination-detail",
-    ),
-    path(
-        "projects/<uuid:project_id>/destinations/<uuid:destination_id>/dashboard-reveal-secret/",
-        DestinationDashboardRevealSecretView.as_view(),
-        name="control-destination-dashboard-reveal",
-    ),
-    path(
-        "projects/<uuid:project_id>/destinations/<uuid:destination_id>/dashboard-rotate-secret/",
-        DestinationDashboardRotateSecretView.as_view(),
-        name="control-destination-dashboard-rotate",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/rotate-secret/",

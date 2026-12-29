@@ -212,6 +212,10 @@ class DestinationDetailView(ControlPlaneAuthenticatedView):
 class DestinationRotateSecretView(ControlPlaneAuthenticatedView):
     @extend_schema(request=None, responses={200: EndpointSecretRotationSerializer})
     def post(self, request, project_id, destination_id):
+        # Browser sessions must not bypass the fresh-login and revision
+        # confirmation on the dedicated dashboard action through this older API.
+        if isinstance(request.auth, ControlToken) and request.auth.name == "Dashboard session":
+            raise PermissionDenied("Use the dedicated dashboard signing-secret rotation action.")
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         endpoint = get_object_or_404(
@@ -347,9 +351,11 @@ class DestinationDashboardRotateSecretView(DashboardDestinationSecretView):
     @extend_schema(request=DashboardDestinationSecretRotationSerializer, responses={200: dict})
     @transaction.atomic
     def post(self, request, project_id, destination_id):
-        if not isinstance(request.data, dict) or set(request.data) != {
-            "confirm", "expected_updated_at",
-        }:
+        if (
+            not isinstance(request.data, dict)
+            or set(request.data) != {"confirm", "expected_updated_at"}
+            or request.data["confirm"] is not True
+        ):
             raise serializers.ValidationError("Exact rotation confirmation is required.")
         serializer = DashboardDestinationSecretRotationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

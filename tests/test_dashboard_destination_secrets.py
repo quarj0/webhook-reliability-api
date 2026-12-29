@@ -1,11 +1,14 @@
 """Current dashboard HTTP signing-secret operations and exact tenant scope."""
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from threading import Event
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase, override_settings
+from django.db import connections, transaction
+from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -19,8 +22,7 @@ from apps.security.models import (
 from apps.webhooks.models import Account, Endpoint, Project
 
 
-@override_settings(DASHBOARD_OPTIONAL_MFA=True)
-class DashboardDestinationSecretsTests(TestCase):
+class DashboardDestinationSecretsFixture:
     def setUp(self):
         self.user = get_user_model().objects.create_user(
             username="dashboard-secret@example.invalid", email="dashboard-secret@example.invalid",
@@ -55,11 +57,14 @@ class DashboardDestinationSecretsTests(TestCase):
         self.client = APIClient()
         self.token = self.authenticate()
 
-    def authenticate(self, *, name="Dashboard session", deferred=True, verified=False):
+    def authenticate(
+        self, *, name="Dashboard session", deferred=True, verified=False,
+        login_method=ControlToken.LoginMethod.EMAIL_CODE,
+    ):
         token, raw = ControlToken.issue(
             user=self.user, name=name, expires_at=timezone.now()+timedelta(hours=1),
             dashboard_without_mfa=deferred, mfa_verified=verified,
-            login_method=ControlToken.LoginMethod.EMAIL_CODE,
+            login_method=login_method,
         )
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
         return token
@@ -76,6 +81,9 @@ class DashboardDestinationSecretsTests(TestCase):
             "expected_updated_at":(revision or self.endpoint.updated_at).isoformat(),
         },format="json",secure=True)
 
+
+@override_settings(DASHBOARD_OPTIONAL_MFA=True)
+class DashboardDestinationSecretsTests(DashboardDestinationSecretsFixture, TestCase):
     def test_explicit_reveal_copy_source_and_guarded_rotation(self):
         original=self.endpoint.signing_secret
         revision=self.endpoint.updated_at
@@ -84,6 +92,10 @@ class DashboardDestinationSecretsTests(TestCase):
         self.assertEqual(revealed.data,{"endpoint":str(self.endpoint.pk),"signing_secret":original})
         self.assertEqual(revealed["Cache-Control"],"private, no-store")
         self.assertEqual(self.client.get(self.path("reveal"),secure=True).status_code,405)
+        unconfirmed = self.client.post(self.path("rotate"), {
+            "confirm": "true", "expected_updated_at": revision.isoformat(),
+        }, format="json", secure=True)
+        self.assertEqual(unconfirmed.status_code, 400)
         rotated=self.rotate(revision)
         self.assertEqual(rotated.status_code,200,rotated.data)
         self.assertNotIn("signing_secret",rotated.data)
@@ -110,6 +122,32 @@ class DashboardDestinationSecretsTests(TestCase):
         self.assertNotIn(original,str(actions))
         self.assertNotIn(current,str(actions))
 
+    def test_dashboard_cannot_bypass_legacy_rotation_but_named_control_token_can(self):
+        original = self.endpoint.signing_secret
+        for version in ("v1", "v2"):
+            legacy = (
+                f"/control/{version}/projects/{self.project.pk}/"
+                f"destinations/{self.endpoint.pk}/rotate-secret/"
+            )
+            response = self.client.post(legacy, {}, format="json", secure=True)
+            self.assertEqual(response.status_code, 403, response.data)
+            self.endpoint.refresh_from_db()
+            self.assertEqual(self.endpoint.signing_secret, original)
+        self.assertEqual(self.rotate().status_code, 200)
+        self.endpoint.refresh_from_db()
+        current = self.endpoint.signing_secret
+        self.authenticate(name="Named management token", deferred=False, login_method=None)
+        legacy = (
+            f"/control/v2/projects/{self.project.pk}/"
+            f"destinations/{self.endpoint.pk}/rotate-secret/"
+        )
+        response = self.client.post(legacy, {}, format="json", secure=True)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotEqual(response.data["signing_secret"], current)
+        self.assertEqual(
+            self.client.post(self.path("reveal"), {}, format="json", secure=True).status_code, 403,
+        )
+
     def test_scope_role_session_and_freshness_fail_closed(self):
         for endpoint in (self.sibling_endpoint,self.foreign_endpoint):
             response = self.client.post(
@@ -127,6 +165,14 @@ class DashboardDestinationSecretsTests(TestCase):
         self.assertEqual(
             self.client.post(self.path("reveal"), {}, format="json", secure=True).status_code, 403,
         )
+        self.token = self.authenticate()
+        Project.objects.filter(pk=self.project.pk).update(is_active=False)
+        denied = self.client.post(self.path("reveal"), {}, format="json", secure=True)
+        self.assertEqual(denied.status_code, 404)
+        Project.objects.filter(pk=self.project.pk).update(is_active=True)
+        ControlToken.objects.filter(pk=self.token.pk).update(revoked_at=timezone.now())
+        denied = self.client.post(self.path("reveal"), {}, format="json", secure=True)
+        self.assertIn(denied.status_code, (401, 403))
         self.authenticate()
         AccountMembership.objects.filter(pk=self.member.pk).update(
             role=AccountMembership.Role.VIEWER,
@@ -180,3 +226,42 @@ class DashboardDestinationSecretsTests(TestCase):
         revoked=self.client.post(self.path("reveal"),{},format="json",secure=True)
         self.assertIn(revoked.status_code,(401,403))
         self.assertNotIn("signing_secret",revoked.data)
+
+
+@override_settings(DASHBOARD_OPTIONAL_MFA=True)
+class DashboardDestinationSecretConcurrencyTests(
+    DashboardDestinationSecretsFixture, TransactionTestCase,
+):
+    @skipUnlessDBFeature("has_select_for_update_nowait")
+    def test_concurrent_destination_lock_refuses_without_rotation_or_audit(self):
+        original = self.endpoint.signing_secret
+        revision = self.endpoint.updated_at
+        locked = Event()
+        release = Event()
+
+        def hold_destination():
+            try:
+                with transaction.atomic():
+                    Endpoint.objects.select_for_update().get(pk=self.endpoint.pk)
+                    locked.set()
+                    if not release.wait(10):
+                        raise RuntimeError("Fixture lock release unavailable")
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            holder = executor.submit(hold_destination)
+            try:
+                self.assertTrue(locked.wait(5))
+                refused = self.rotate(revision)
+                self.assertEqual(refused.status_code, 403, refused.data)
+                self.assertFalse(WorkspaceAuditEvent.objects.filter(
+                    account=self.workspace, action__startswith="destination_signing_secret_",
+                ).exists())
+            finally:
+                release.set()
+            holder.result(timeout=10)
+        self.endpoint.refresh_from_db()
+        self.assertEqual(self.endpoint.signing_secret, original)
+        self.assertEqual(self.rotate(revision).status_code, 200)
+        self.assertEqual(self.rotate(revision).status_code, 409)
