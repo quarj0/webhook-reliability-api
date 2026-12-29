@@ -95,17 +95,13 @@ sweep() {
     if [ -z "${HOOKSTRIDE_GO_FLEET_TARGET_ID:-}" ]; then
         return 0
     fi
-    if [ "$#" -gt 0 ]; then
-        # TERM then KILL the subprocess group; the caller waits for timeout
-        # to reap it before touching any other grant. Each hold transaction
-        # is already atomic and independently retryable.
-        run_child "${1}s" python manage.py sweep_go_credit_holds \
-            --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" ||
-            echo "Credit hold admission unavailable; existing funded delivery is unaffected." >&2
-    else
-        run_child 0s python manage.py sweep_go_credit_holds \
-            --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" ||
-            echo "Credit hold admission unavailable; existing funded delivery is unaffected." >&2
+    # Leave the core refresh status untouched, including on a timeout.
+    sweep_budget=${1:-0}
+    sweep_status=0
+    run_child "${sweep_budget}s" python manage.py sweep_go_credit_holds \
+        --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || sweep_status=$?
+    if [ "$sweep_status" -ne 0 ]; then
+        echo "Credit hold admission unavailable; existing funded delivery is unaffected. Sweep exit=$sweep_status budget=${sweep_budget}s." >&2
     fi
 }
 
@@ -137,7 +133,10 @@ while :; do
     remaining=$((deadline - finished))
     if [ "$remaining" -gt 2 ]; then
         budget=$((remaining - 2))
-        [ "$budget" -le 10 ] || budget=10
+        # Django startup alone can exceed ten seconds on the shared host.
+        # Use only spare cycle time, capped at half a period. The two
+        # seconds above are reserved for timeout's TERM-to-KILL grace.
+        [ "$budget" -le 30 ] || budget=30
         sweep "$budget"
     elif [ -n "${HOOKSTRIDE_GO_FLEET_TARGET_ID:-}" ]; then
         # Repeated deferral cannot renew the independent 180-second hold
