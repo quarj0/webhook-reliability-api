@@ -5,6 +5,8 @@ const actor="70ab5928-40d4-4d30-8f20-9f75851fc912", otherActor="85ab5928-40d4-4d
 const tokens=new Map([
   ["Bearer whrctl_studio_draft_fixture_owner_a",actor],
   ["Bearer whrctl_studio_draft_fixture_owner_a2",actor],
+  ["Bearer whrctl_fixture_new_owner_session",actor],
+  ["Bearer whrctl_fixture_other_owner",otherActor],
   ["Bearer whrctl_studio_draft_fixture_owner_b",otherActor],
 ]);
 const drafts=new Map();
@@ -13,6 +15,8 @@ export async function studioDraftFixture(request,response){
   const user=tokens.get(request.headers.authorization);
   if(!user)return false;
   const reply=(status,body)=>{response.statusCode=status;response.end(JSON.stringify(body));return true;};
+  if(request.method==="GET"&&request.url==="/control/v2/me/")
+    return reply(200,{user:{id:12,public_id:user,email:"fixture@example.invalid",first_name:"Fixture",last_name:"Owner"}});
   if(request.url!==`/control/v2/projects/${project}/studio-draft/`)return reply(404,{});
   if(request.headers["x-hookstride-studio-actor"]!==user||
      request.headers["x-hookstride-studio-workspace"]!==workspace||

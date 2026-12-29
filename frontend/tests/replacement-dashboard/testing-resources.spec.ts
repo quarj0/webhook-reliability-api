@@ -133,7 +133,7 @@ test("Testing Studio privately restores its source/receiver, payload and respons
       return route.fulfill({json:{...scope,revision}});
     });
   }
-  await mock(actor,context,"whrctl_fixture_not_a_real_token");
+  await mock(actor,context,"whrctl_fixture_new_testing_owner_session");
   const entry="/dashboard?mode=testing&section=test-studio";
   await page.goto(entry);
   await page.getByLabel("Simulation target",{exact:true}).selectOption("destination");
