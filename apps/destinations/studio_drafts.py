@@ -28,7 +28,7 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, UserPublicIdentity
 from apps.webhooks.models import Account, Endpoint, Project
 
-from .go_test import GoTestInput, StudioTextField, TEST_STUDIO_WORKFLOW
+from .go_test import TEST_STUDIO_WORKFLOW, GoTestInput, StudioTextField
 from .models import StudioDraft
 
 _FIELDS = {"destination", "event_type", "payload_json", "revision"}
@@ -105,7 +105,9 @@ def _decrypt(member, project, row):
         raise ValueError("Invalid Studio draft")
     for key in [settings.SECRET_KEY, *settings.SECRET_KEY_FALLBACKS]:
         try:
-            plain = AESGCM(_key(key)).decrypt(raw[:12], raw[12:], _aad(member, project, row.revision))
+            plain = AESGCM(_key(key)).decrypt(
+                raw[:12], raw[12:], _aad(member, project, row.revision),
+            )
             value = json.loads(plain)
             if not isinstance(value, dict) or set(value) != _FIELDS - {"revision"}:
                 raise ValueError("Invalid Studio draft")
@@ -186,7 +188,9 @@ class StudioDraftView(ControlPlaneAuthenticatedView):
             try:
                 draft = _decrypt(member, project, row)
             except (ValueError, TypeError, UnicodeError, binascii.Error, RecursionError):
-                return Response({"detail": "Saved Studio configuration is unavailable."}, status=503)
+                return Response(
+                    {"detail": "Saved Studio configuration is unavailable."}, status=503,
+                )
         return Response({
             "project": str(project.pk), "workspace": str(project.account_id), "actor": actor,
             "environment": project.environment, "revision": str(row.revision) if row else None,

@@ -2,8 +2,8 @@
 
 import uuid
 
-from django.db import migrations, models
 import django.db.models.deletion
+from django.db import migrations, models
 
 
 def restrict_nonowner_access(apps, editor):

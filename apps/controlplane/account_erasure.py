@@ -139,7 +139,9 @@ def freeze_account(job):
     user.is_active = False
     user.save(update_fields=["is_active"])
     ControlToken.objects.filter(user=user).update(is_active=False, revoked_at=now)
-    StudioDraft.objects.filter(Q(membership__user=user) | Q(project__account_id__in=accounts)).delete()
+    StudioDraft.objects.filter(
+        Q(membership__user=user) | Q(project__account_id__in=accounts),
+    ).delete()
 
 
 def retain_financial_records(accounts):

@@ -31,8 +31,12 @@ class StudioDraftTests(TestCase):
         self.user = get_user_model().objects.create_user(username="draft-author")
         self.second = get_user_model().objects.create_user(username="draft-second")
         self.workspace = Account.objects.create(name="Fixture", slug="draft-workspace")
-        self.project = Project.objects.create(account=self.workspace, name="Production", slug="prod")
-        self.sibling = Project.objects.create(account=self.workspace, name="Sibling", slug="sibling")
+        self.project = Project.objects.create(
+            account=self.workspace, name="Production", slug="prod",
+        )
+        self.sibling = Project.objects.create(
+            account=self.workspace, name="Sibling", slug="sibling",
+        )
         self.testing = TestingWorkspaceProject.objects.create(
             account=self.workspace, name="Testing",
         )
@@ -172,7 +176,9 @@ class StudioDraftTests(TestCase):
         self.assertEqual(self.save().status_code, 200)
         self.member.role = AccountMembership.Role.OWNER
         self.member.save(update_fields=["role"])
-        deactivate_project(project=self.project, actor=self.user, confirmation_name=self.project.name)
+        deactivate_project(
+            project=self.project, actor=self.user, confirmation_name=self.project.name,
+        )
         self.assertFalse(StudioDraft.objects.exists())
 
     def test_hard_deletion_cascades_draft(self):
