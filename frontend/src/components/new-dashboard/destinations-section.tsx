@@ -19,7 +19,7 @@ export function DestinationsSection({
   handleToggleEndpoint, handleSimulateRecovery, live, revealedSecrets,
   activeProjectId, setRevealedSecrets,
   handleRotateEndpointSecret, handleUpdateEndpointAutoReplay, copyToClipboard, copiedId,
-  handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret, secretAction, secretReauthRequired,
+  handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret, secretAction, rotationUnconfirmed, secretReauthRequired,
   testRequestIds,
 }) {
   const [policyDrafts, setPolicyDrafts] = useState({});
@@ -34,7 +34,7 @@ export function DestinationsSection({
   return (
                 <div className="space-y-4">
                   {live && secretReauthRequired && <div role="status" className="rounded-lg border border-zinc-800 p-3 text-xs text-zinc-300">
-                    Sign in again to verify sensitive signing-secret actions. <a className="underline text-indigo-400" href={"/login?next=" + encodeURIComponent("/dashboard?mode=production&section=destinations")}>Sign in again</a>
+                    Sign in again to verify sensitive signing-secret actions. <a className="underline text-indigo-400" href={"/login?next=" + encodeURIComponent("/dashboard?mode=production&section=destinations&destination_project=" + activeProjectId)}>Sign in again</a>
                   </div>}
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -94,9 +94,9 @@ export function DestinationsSection({
                           onEdit={()=>setResourceEdit({kind:"destination",item:ep})}
                           onToggle={()=>handleToggleEndpoint(ep.id)} />
                       );
-                      const isRevealed = !!revealedSecrets[ep.id];
                       const copyId = "destination-secret:" + ep.id;
                       const hasSecret = typeof ep.secret === "string" && ep.secret.length > 0;
+                      const isRevealed = !!revealedSecrets[ep.id] && (!live || hasSecret);
                       const autoPolicy = ((live || replayAccess.automatic) &&
                         ep.autoReplay) || {
                         enabled: false,
@@ -295,7 +295,7 @@ export function DestinationsSection({
                                   title={(live ? canDestination("reveal") : hasSecret) ? "Copy Signing Secret" : "Signing secret unavailable to copy"}
                                   aria-label="Copy Signing Secret"
                                 >
-                                  {copiedId === copyId ? <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                                  {secretAction?.id === ep.id && secretAction.action === "copy" ? <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : copiedId === copyId ? <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
                                 </button>
                                 <button
                                   type="button"
@@ -312,16 +312,16 @@ export function DestinationsSection({
                                   aria-label={isRevealed ? "Hide Signing Secret" : "Reveal Signing Secret"}
                                   title={isRevealed ? "Hide Signing Secret" : "Reveal Signing Secret"}
                                 >
-                                  {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                  {secretAction?.id === ep.id && secretAction.action === "reveal" ? <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={!canDestination("rotate") || (live && !ep.updatedAt)}
+                                  disabled={!canDestination("rotate") || (live && (!ep.updatedAt || rotationUnconfirmed(ep.id)))}
                                   onClick={() =>
                                     handleRotateEndpointSecret(ep.id)
                                   }
                                   className="p-1 text-zinc-400 hover:text-amber-300 cursor-pointer"
-                                  title="Rotate Signing Secret"
+                                  title={live && rotationUnconfirmed(ep.id) ? "Verify current signing secret before another rotation" : "Rotate Signing Secret"}
                                   aria-label="Rotate Signing Secret"
                                 >
                                   <RefreshCw className={"w-3.5 h-3.5 " + (secretAction?.id === ep.id && secretAction.action === "rotate" ? "animate-spin" : "")} />

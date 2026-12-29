@@ -458,16 +458,18 @@ function EnvironmentDashboard({
     triggerToast("Workspace Updated", "Organization display name saved.");
   };
 
-  const copyToClipboard = async (text, id) => {
+  const copyToClipboard = async (text, id, failureMessage = "Select the value and copy it manually.") => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(id);
       setTimeout(() => setCopiedId(null), 1800);
+      return true;
     } catch {
       triggerToast(
         "Clipboard Unavailable",
-        "Select the value and copy it manually.",
+        failureMessage,
       );
+      return false;
     }
   };
 
@@ -723,7 +725,7 @@ function EnvironmentDashboard({
     handleUpdateEndpointAutoReplay,
     handleRotateEndpointSecret,
     handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret,
-    secretAction, secretReauthRequired,
+    secretAction, rotationUnconfirmed, secretReauthRequired,
     handleCreateDestination,
   } = useDestinationActions({
     live,
@@ -955,7 +957,7 @@ function EnvironmentDashboard({
     handleUpdateEndpointAutoReplay,
     handleRotateEndpointSecret,
     handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret,
-    secretAction, secretReauthRequired,
+    secretAction, rotationUnconfirmed, secretReauthRequired,
     handleCreateDestination,
     handleCreateProject,
     handleConfirmDeleteProject,

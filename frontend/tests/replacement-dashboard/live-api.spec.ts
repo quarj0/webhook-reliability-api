@@ -1477,9 +1477,12 @@ test('explicit destination secret actions work without rotation and never auto-r
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   await context.grantPermissions(['clipboard-read','clipboard-write']);
   const destinationId='33333333-3333-3333-3333-333333333333';
+  const priorProject='44444444-4444-4444-4444-444444444444';
+  let role='owner';
   const user={id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid'};
   const writes: Record<string,unknown>[]=[];
   let secret='whsec_synthetic_original', revision='2026-01-01T00:00:00Z', stale=false;
+  let uncertain=false;
   await page.route('**/api/dashboard/live**', route=>{
     const req=route.request(), section=new URL(req.url()).searchParams.get('section');
     if(req.method()==='POST'){
@@ -1488,22 +1491,25 @@ test('explicit destination secret actions work without rotation and never auto-r
       if(body.destination_action==='reveal')return route.fulfill({json:{id:destinationId,signing_secret:secret}});
       if(body.destination_action==='rotate'){
         expect(body).toEqual({destination_action:'rotate',project_id:projectId,destination_id:destinationId,confirm:true,expected_updated_at:revision});
-        secret='whsec_synthetic_rotated';revision='2026-01-01T00:00:01Z';
+        secret=uncertain?'whsec_synthetic_uncertain':'whsec_synthetic_rotated';
+        revision=uncertain?'2026-01-01T00:00:02Z':'2026-01-01T00:00:01Z';
+        if(uncertain)return route.fulfill({status:503,json:{detail:'Rotation outcome unavailable'}});
         return route.fulfill({json:{id:destinationId,updated_at:revision,projection_state:'pending'}});
       }
       return route.fulfill({status:400,json:{}});
     }
     if(section==='destinations')return route.fulfill({json:{
-      results:[{id:destinationId,name:'Signed receiver',url:'https://receiver.example.invalid',transport:'http',signing_protocol:'hookstride_hmac',is_active:true,updated_at:revision,auto_replay_enabled:false,auto_replay_available:false}],
-      count:1,hasNext:false,capabilities:{create:true,edit:true,reveal:true,rotate:true},
+      results:new URL(req.url()).searchParams.get('project')!==projectId?[]:[{id:destinationId,name:'Signed receiver',url:'https://receiver.example.invalid',transport:'http',signing_protocol:'hookstride_hmac',is_active:true,updated_at:revision,auto_replay_enabled:false,auto_replay_available:false}],
+      count:1,hasNext:false,capabilities:{create:true,edit:role==='owner',reveal:role==='owner',rotate:role==='owner'},
     }});
     if(section)return route.fulfill({json:{allowance:{effective_plan:'free',events_remaining:37}}});
-    return route.fulfill({json:{user,memberships:[{account_id:workspaceId,account_name:'Fixture',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture',name:'Fixture Project',slug:'fixture',environment:'production',role:'owner',is_active:true}],capabilities:{}}});
+    return route.fulfill({json:{user,memberships:[{account_id:workspaceId,account_name:'Fixture',role:'owner'}],projects:[{id:priorProject,account_id:workspaceId,account_name:'Fixture',name:'Earlier Project',slug:'earlier',environment:'production',role:'owner',is_active:true},{id:projectId,account_id:workspaceId,account_name:'Fixture',name:'Fixture Project',slug:'fixture',environment:'production',role,is_active:true}],capabilities:{}}});
   });
-  await page.goto('/dashboard?mode=production&section=destinations');
+  await page.goto('/dashboard?mode=production&section=destinations&destination_project='+projectId);
   const card=page.getByText('HMAC Signing Secret',{exact:true}).first().locator('../..');
   const copy=card.getByRole('button',{name:'Copy Signing Secret',exact:true});
   await expect(copy).toBeEnabled();
+  await expect(page).toHaveURL(url=>!url.searchParams.has('destination_project'));
   await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
   expect(writes).toEqual([]);
   await copy.click();
@@ -1525,7 +1531,31 @@ test('explicit destination secret actions work without rotation and never auto-r
   await card.getByRole('button',{name:'Hide Signing Secret',exact:true}).click();
   stale=true;
   await copy.click();
-  await expect(page.getByRole('link',{name:'Sign in again',exact:true})).toHaveAttribute('href','/login?next='+encodeURIComponent('/dashboard?mode=production&section=destinations'));
+  await expect(page.getByRole('link',{name:'Sign in again',exact:true})).toHaveAttribute('href','/login?next='+encodeURIComponent('/dashboard?mode=production&section=destinations&destination_project='+projectId));
   expect(writes.map(x=>x.destination_action)).toEqual(['reveal','reveal','rotate','reveal','reveal']);
   await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+  stale=false;
+  await card.getByRole('button',{name:'Reveal Signing Secret',exact:true}).click();
+  await expect(page.getByText(secret,{exact:true})).toBeVisible();
+  const selector=page.locator('aside select').first();
+  await selector.selectOption(priorProject);
+  await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+  await selector.selectOption(projectId);
+  await expect(card.getByRole('button',{name:'Reveal Signing Secret',exact:true})).toBeEnabled();
+  await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+  expect(writes.map(x=>x.destination_action)).toEqual(['reveal','reveal','rotate','reveal','reveal','reveal']);
+  uncertain=true;
+  page.once('dialog',d=>d.accept());
+  await card.getByRole('button',{name:'Rotate Signing Secret',exact:true}).click();
+  await expect(page.getByText('Rotation not confirmed',{exact:true})).toBeVisible();
+  await expect(card.getByRole('button',{name:'Rotate Signing Secret',exact:true})).toBeDisabled();
+  await copy.click();
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(secret);
+  await expect(card.getByRole('button',{name:'Rotate Signing Secret',exact:true})).toBeEnabled();
+  expect(writes.map(x=>x.destination_action)).toEqual(['reveal','reveal','rotate','reveal','reveal','reveal','rotate','reveal']);
+  role='viewer';
+  await page.goto('/dashboard?mode=production&section=destinations&destination_project='+projectId);
+  await expect(card.getByRole('button',{name:'Copy Signing Secret',exact:true})).toBeDisabled();
+  await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+  expect(writes).toHaveLength(8);
 });

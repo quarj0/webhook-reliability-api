@@ -73,7 +73,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     handleUpdateEndpointAutoReplay,
     handleRotateEndpointSecret,
     handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret,
-    secretAction, secretReauthRequired,
+    secretAction, rotationUnconfirmed, secretReauthRequired,
     handleCreateDestination,
     handleCreateProject,
     handleConfirmDeleteProject,
@@ -805,6 +805,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     handleCopyEndpointSecret={handleCopyEndpointSecret}
                     hideEndpointSecret={hideEndpointSecret}
                     secretAction={secretAction}
+                    rotationUnconfirmed={rotationUnconfirmed}
                     secretReauthRequired={secretReauthRequired}
                     handleUpdateEndpointAutoReplay={
                       handleUpdateEndpointAutoReplay

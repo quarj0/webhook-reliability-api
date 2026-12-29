@@ -17,18 +17,37 @@ export function useDestinationActions({
   const destinationWriteRef = useRef(false);
   const [secretReauthScope, setSecretReauthScope] = useState(null);
   const [secretAction, setSecretAction] = useState(null);
+  const [uncertainRotation, setUncertainRotation] = useState({});
   const secretIdentity = useRef({scope:"", generation:0});
-  const nextSecretScope = live && activeNav === "destinations" ? scope : "";
+  const nextSecretScope = live && activeNav === "destinations" && liveResources.durableIdentity && liveResources.destinationPhase === "ready"
+    ? JSON.stringify([scope, liveResources.durableIdentity]) : "";
   if (secretIdentity.current.scope !== nextSecretScope)
     secretIdentity.current = {scope:nextSecretScope, generation:secretIdentity.current.generation+1};
   const revealTimers = useRef(new Map());
   useEffect(() => {
     const timers = revealTimers.current;
-    return () => {
+    const clearTimers = () => {
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
     };
-  }, [scope, activeNav, live]);
+    const conceal = () => {
+      if (!nextSecretScope) return;
+      clearTimers();
+      secretIdentity.current = {...secretIdentity.current,generation:secretIdentity.current.generation+1};
+      setLiveSecrets({});
+      setRevealedSecrets({});
+    };
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") conceal();
+    };
+    document.addEventListener("visibilitychange",onVisibility);
+    window.addEventListener("pagehide",conceal);
+    return () => {
+      document.removeEventListener("visibilitychange",onVisibility);
+      window.removeEventListener("pagehide",conceal);
+      clearTimers();
+    };
+  }, [nextSecretScope]);
 
   function hideEndpointSecret(epId) {
     clearTimeout(revealTimers.current.get(epId));
@@ -41,14 +60,16 @@ export function useDestinationActions({
     setRevealedSecrets(prev => ({...prev,[epId]:false}));
   }
 
+  const rotationUnconfirmed = epId => uncertainRotation[nextSecretScope + ":" + epId] === true;
   async function requestSecretAction(action, epId, revision) {
     if (!live || !canDestination(action === "rotate" ? "rotate" : "reveal") ||
-        destinationWriteRef.current || !activeProjectId || secretIdentity.current.scope !== scope) return;
+        (action === "rotate" && rotationUnconfirmed(epId)) ||
+        destinationWriteRef.current || !activeProjectId || !nextSecretScope || secretIdentity.current.scope !== nextSecretScope) return;
     destinationWriteRef.current = true;
     setLiveDestinationBusy(true);
     setSecretAction({id:epId, action});
     const generation = secretIdentity.current.generation;
-    const current = () => activeScopeRef.current === scope && secretIdentity.current.scope === scope &&
+    const current = () => activeScopeRef.current === scope && secretIdentity.current.scope === nextSecretScope &&
       secretIdentity.current.generation === generation;
     try {
       const result = await liveRequest("/api/dashboard/live", {
@@ -73,9 +94,12 @@ export function useDestinationActions({
       if (result?.id !== epId || typeof result.signing_secret !== "string" || !result.signing_secret)
         throw Error("Signing secret unavailable.");
       if (action === "copy") {
-        await copyToClipboard(result.signing_secret, "destination-secret:" + epId);
+        const copied = await copyToClipboard(result.signing_secret, "destination-secret:" + epId,
+          "Choose Reveal Signing Secret and copy the displayed value manually.");
+        if (copied && current()) setUncertainRotation(prev => ({...prev,[nextSecretScope + ":" + epId]:false}));
         return;
       }
+      setUncertainRotation(prev => ({...prev,[nextSecretScope + ":" + epId]:false}));
       hideEndpointSecret(epId);
       setLiveSecrets(prev => ({...prev,[activeProjectId]:{...prev[activeProjectId],[epId]:result.signing_secret}}));
       setRevealedSecrets(prev => ({...prev,[epId]:true}));
@@ -85,9 +109,10 @@ export function useDestinationActions({
     } catch (e) {
       if (!current()) return;
       if (e.code === "DESTINATION_REAUTH_REQUIRED") {
-        setSecretReauthScope(scope);
+        setSecretReauthScope(nextSecretScope);
         triggerToast("Fresh sign-in required", "Sign in again to verify this sensitive action.");
       } else if (action === "rotate") {
+        setUncertainRotation(prev => ({...prev,[nextSecretScope + ":" + epId]:true}));
         triggerToast("Rotation not confirmed",
           "Refresh and verify the current signing secret before trying again.");
         liveResources.refresh();
@@ -107,6 +132,7 @@ export function useDestinationActions({
     !live ||
     (!liveDestinationBusy &&
       liveResources.destinationPhase === "ready" &&
+      (!["reveal","rotate"].includes(action) || !!nextSecretScope) &&
       liveResources.destinationCapabilities?.[action] === true);
   async function mutateDestination(action, payload) {
     if (!live || destinationWriteRef.current || !activeProjectId)
@@ -244,7 +270,7 @@ export function useDestinationActions({
   const handleRotateEndpointSecret = async (epId) => {
     if (live) {
       const ep = endpoints.find(item => item.id === epId);
-      if (!canDestination("rotate") || !ep?.updatedAt ||
+      if (!canDestination("rotate") || rotationUnconfirmed(epId) || !ep?.updatedAt ||
           !window.confirm("Rotate this signing secret? Update your receiving endpoint with the new secret; deliveries may fail until it is updated.")) return;
       hideEndpointSecret(epId);
       await requestSecretAction("rotate", epId, ep.updatedAt);
@@ -294,27 +320,11 @@ export function useDestinationActions({
       const standard = new FormData(e.currentTarget).get("signing_protocol") === "standard_webhooks";
       if (standard && !canDestination("standardWebhooks")) return;
       try {
-        const result = await mutateDestination("create", {
+        await mutateDestination("create", {
           name: newDestName.trim(),
           url: newDestUrl.trim(),
           ...(standard ? { signing_protocol: "standard_webhooks" } : {}),
         });
-        if (
-          typeof result?.signing_secret === "string" &&
-          result.destination?.id
-        ) {
-          setLiveSecrets((prev) => ({
-            ...prev,
-            [activeProjectId]: {
-              ...prev[activeProjectId],
-              [result.destination.id]: result.signing_secret,
-            },
-          }));
-          setRevealedSecrets((prev) => ({
-            ...prev,
-            [result.destination.id]: true,
-          }));
-        }
         setNewDestName("");
         setNewDestUrl("");
         setShowAddDestModal(false);
@@ -373,6 +383,6 @@ export function useDestinationActions({
     canDestination, mutateDestination, handleToggleEndpoint,
     handleUpdateEndpointAutoReplay, handleRotateEndpointSecret, handleCreateDestination,
     handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret,
-    secretAction, secretReauthRequired: secretReauthScope === scope,
+    secretAction, rotationUnconfirmed, secretReauthRequired: !!nextSecretScope && secretReauthScope === nextSecretScope,
   };
 }
