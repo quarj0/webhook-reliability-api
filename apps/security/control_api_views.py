@@ -44,7 +44,9 @@ class RegisterView(APIView):
 
         with transaction.atomic():
             user = register_account(data)
-            token, raw_token = _issue_control_token(user, request=request)
+            token, raw_token = _issue_control_token(
+                user, request=request, login_method=ControlToken.LoginMethod.PASSWORD,
+            )
 
         return Response(
             _auth_payload(user, token, raw_token),
@@ -72,8 +74,16 @@ class LoginView(APIView):
         if user is None or not user.is_active:
             raise AuthenticationFailed("Invalid email or password.")
 
-        token, raw_token = _issue_control_token(user, request=request)
-        return Response(_auth_payload(user, token, raw_token))
+        with transaction.atomic():
+            current = User.objects.select_for_update().filter(
+                pk=user.pk, is_active=True, username__iexact=email, email__iexact=email,
+            ).first()
+            if current is None or current.get_session_auth_hash() != user.get_session_auth_hash():
+                raise AuthenticationFailed("Invalid email or password.")
+            token, raw_token = _issue_control_token(
+                current, request=request, login_method=ControlToken.LoginMethod.PASSWORD,
+            )
+            return Response(_auth_payload(current, token, raw_token))
 
 
 class LogoutView(ControlPlaneAuthenticatedView):
@@ -116,13 +126,15 @@ class MeView(ControlPlaneAuthenticatedView):
             .filter(user=request.user, is_active=True, account__is_active=True)
             .order_by("account__name")
         )
-        return Response(
+        response = Response(
             {
                 "user": UserSerializer(request.user).data,
                 "support_staff": bool(request.user.is_staff),
                 "memberships": AccountMembershipSerializer(memberships, many=True).data,
             }
         )
+        response["Cache-Control"] = "private, no-store"
+        return response
 
     @extend_schema(request=ProfileNameInput, responses={200: UserSerializer})
     @transaction.atomic

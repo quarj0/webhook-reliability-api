@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
 
 from apps.billing.catalog_api import public_billing_catalog
 from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
@@ -177,6 +177,9 @@ urlpatterns = [
         "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
     ),
     *legacy_webhook_urlpatterns(),
+    path("", include("config.testing_workspace_urls")),
+    path("", include("config.studio_draft_urls")),
+    path("", include("config.destination_secret_urls")),
     *control_urlpatterns(),
 ]
 

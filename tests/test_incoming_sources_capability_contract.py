@@ -20,10 +20,11 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
         uses_go=True,
     )
     sources = MagicMock()
-    sources.select_related.return_value = [source]
+    sources.select_related.return_value.defer.return_value = [source]
 
     with (
         patch("apps.ingress.control_api._project", return_value=project),
+        patch("apps.ingress.control_api._fresh_resource_read"),
         patch(
             "apps.ingress.control_api.shopify_ingest_origin",
             return_value="https://go-dev.example.test",
@@ -34,7 +35,8 @@ def test_incoming_sources_response_exposes_go_capabilities_to_frontend():
         patch("apps.ingress.control_api.advanced_route_available", return_value=False),
     ):
         response = IncomingSourcesView().get(
-            SimpleNamespace(), project_id=str(project.id)
+            SimpleNamespace(path="/control/v1/projects/fixture/incoming/sources/"),
+            project_id=str(project.id)
         )
 
     assert response.status_code == 200

@@ -130,7 +130,7 @@ class CustomerHumanView(APIView):
             ticket.notes.filter(is_public=True).order_by("-created_at", "-pk")[start:start + 51]
         )
         transcript = []
-        if ticket.conversation_id and page == 1:
+        if ticket.transcript_shared and ticket.conversation_id and page == 1:
             original = list(ticket.conversation.messages.order_by("-created_at", "-pk")[:40])
             for item in reversed(original):
                 transcript.append({"id": str(item.pk), "role": item.role,
@@ -139,7 +139,7 @@ class CustomerHumanView(APIView):
         return Response({
             **summary(ticket), "description": redact_stored_text(ticket.description),
             "transcript": transcript,
-            "transcript_attached": ticket.conversation_id is not None,
+            "transcript_attached": ticket.transcript_shared and ticket.conversation_id is not None,
             "last_staff_message_id": next(
                 (str(n.pk) for n in notes[:50] if not n.is_customer), None
             ),
