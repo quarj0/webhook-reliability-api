@@ -130,3 +130,65 @@ class ControlDeliveryMetricsTests(TestCase):
         self.assertEqual(invalid.status_code, 400)
         forbidden = self.client.get(self.path(self.private_project), {"days": "10000"})
         self.assertEqual(forbidden.status_code, 404)
+
+    def test_actionable_dlq_excludes_same_destination_successful_ancestors_only(self):
+        self.authenticate(self.owner)
+        endpoint = Endpoint.objects.get(project=self.project)
+        second = Endpoint.objects.create(
+            project=self.project, name="Second", url="https://example.org/second",
+        )
+        private = Endpoint.objects.get(project=self.private_project)
+
+        def add(status, parent=None, destination=endpoint):
+            return Event.objects.create(
+                endpoint=destination, event_type="replay.test", payload={},
+                status=status, replayed_from=parent,
+            )
+
+        root = add("failed")
+        child = add("failed", root)
+        sibling = add("failed", root)
+        add("delivered", child)
+        direct = add("failed")
+        add("delivered", direct)
+        pending = add("failed")
+        add("pending", pending)
+        foreign = add("failed")
+        add("delivered", foreign, private)
+        different = add("failed")
+        add("delivered", different, second)
+        expected = {str(item.id) for item in (sibling, pending, foreign, different)}
+        path = f"/control/v2/projects/{self.project.id}/events/"
+        actual = set()
+        for page in (1, 2):
+            result = self.client.get(path, {"queue": "dead-letter", "page_size": 2, "page": page})
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual(result.data["queue"], "dead-letter")
+            self.assertEqual(result.data["count"], 4)
+            actual.update(str(item["id"]) for item in result.data["results"])
+        self.assertEqual(actual, expected)
+        historical = self.client.get(path, {"status": "failed"})
+        self.assertEqual(historical.data["count"], 7)
+        self.assertNotIn("queue", historical.data)
+        metrics = self.client.get(self.path(self.project), {"days": "7"})
+        self.assertEqual(metrics.status_code, 200, metrics.data)
+        self.assertEqual(metrics.data["queue"]["failed"], 4)
+        self.assertEqual(metrics.data["events"]["failed"], 7)
+        self.assertEqual(self.client.get(path, {"queue": "other"}).status_code, 400)
+        self.assertEqual(
+            self.client.get(f"/control/v2/projects/{self.private_project.id}/events/",
+                            {"queue": "dead-letter"}).status_code, 404,
+        )
+
+    def test_dedicated_go_dlq_does_not_use_raw_history(self):
+        self.authenticate(self.owner)
+        with (
+            patch("apps.events.go_history.uses_go_history", return_value=True),
+            patch("apps.events.go_history._read", return_value={"count": 0, "results": []}) as read,
+        ):
+            result = self.client.get(
+                f"/control/v2/projects/{self.project.id}/events/", {"queue": "dead-letter"},
+            )
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual(result.data["queue"], "dead-letter")
+            self.assertEqual(read.call_args.args[1], "events/dead-letter/")

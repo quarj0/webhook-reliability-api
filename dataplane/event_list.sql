@@ -1,4 +1,4 @@
-WITH authorized AS MATERIALIZED (
+WITH RECURSIVE authorized AS MATERIALIZED (
     SELECT p.id
     FROM hookstride_data.scoped_history_keys k
     JOIN hookstride_data.projects p ON p.id = k.project_id
@@ -16,6 +16,18 @@ WITH authorized AS MATERIALIZED (
       ))
       AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
       AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
+), resolved_replays(project_id,destination_id,id) AS (
+    -- Each delivered replay proves its ancestors recovered, not its siblings.
+    -- UNION deduplicates overlapping chains and terminates even on corrupt cycles.
+    SELECT e.project_id, e.destination_id, e.replayed_from
+    FROM authorized p
+    JOIN hookstride_data.events e ON e.project_id = p.id
+    WHERE e.status='delivered' AND e.replayed_from IS NOT NULL AND $18::boolean
+    UNION
+    SELECT e.project_id, e.destination_id, e.replayed_from
+    FROM resolved_replays r
+    JOIN hookstride_data.events e ON (e.project_id,e.destination_id,e.id)=(r.project_id,r.destination_id,r.id)
+    WHERE e.replayed_from IS NOT NULL
 ), matching AS NOT MATERIALIZED (
     SELECT e.id,e.project_id,e.source_id, e.destination_id, e.replayed_from, e.event_type, e.idempotency_key,
         CASE WHEN e.status='held_for_credits' AND e.credit_hold_expires_at<=statement_timestamp() THEN 'expired_for_credits' ELSE e.status END AS status,
@@ -25,6 +37,13 @@ WITH authorized AS MATERIALIZED (
     WHERE ($2::text = '' OR ($2 NOT IN ('held_for_credits','expired_for_credits') AND e.status=$2)
           OR ($2='held_for_credits' AND e.status=$2 AND e.credit_hold_expires_at>statement_timestamp())
           OR ($2='expired_for_credits' AND (e.status=$2 OR (e.status='held_for_credits' AND e.credit_hold_expires_at<=statement_timestamp()))))
+      AND (NOT $18::boolean OR (e.status='failed' AND EXISTS (
+          SELECT 1 FROM hookstride_data.destinations d
+          WHERE (d.project_id,d.id)=(e.project_id,e.destination_id) AND d.transport='http'
+      ) AND NOT EXISTS (
+          SELECT 1 FROM resolved_replays r
+          WHERE (r.project_id,r.destination_id,r.id)=(e.project_id,e.destination_id,e.id)
+      )))
       AND ($3::text = '' OR e.event_type = $3)
       AND ($4::text = '' OR e.destination_id = NULLIF($4, '')::uuid)
       AND ($5::text = '' OR $5 = CASE WHEN e.source_id IS NOT NULL THEN 'incoming' WHEN e.replayed_from IS NOT NULL THEN 'replay' ELSE 'api' END)

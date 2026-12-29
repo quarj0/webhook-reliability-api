@@ -99,6 +99,10 @@ on:
       - tests/test_delivery_security_posture.py
       - tests/test_polling_*.py
       - deploy/go-staging/render-polling-*.sh
+      - apps/webhooks/actionable_dlq.py
+      - apps/webhooks/metrics.py
+      - apps/events/api_views.py
+      - tests/test_control_delivery_window_metrics.py
       - dataplane/**
   pull_request:
     branches: [backend-dev]
@@ -136,6 +140,10 @@ on:
       - tests/test_history_credential_redaction.py
       - tests/test_django_recovery_observations.py
       - tests/test_polling_commissioned_lifecycle.py
+      - apps/webhooks/actionable_dlq.py
+      - apps/webhooks/metrics.py
+      - apps/events/api_views.py
+      - tests/test_control_delivery_window_metrics.py
       - dataplane/**
 permissions:
   contents: read
@@ -301,7 +309,7 @@ jobs:
         run: |
           set -euo pipefail
           export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
-          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|InboundMTLSListenerRejectsUnverifiedConfiguredIdentity|ManagedMTLSIssuerSignedCSRContract|ManagedMTLSIssuerReplaySurvivesRestart|InboundMTLSPrivateReadinessSignedScope|InboundMTLSReadinessBindOnlyPrivateAlias|InboundMTLSDevSeparatePublicPortAndSNI|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly|DashboardStudioSignaturesAndPublicRouteIsolation|DashboardStudioCanonicalScopedAdmissionAndSignedRetry)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|PollingManagementStoreEndToEnd|PollingBatchByteBudget|PollingControlAuthorityLeastPrivilege|PollingRuntimeExecuteOnly|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp|InboundSourceVolume|ManagedSourceStateRequiresScopedRevisionAndPreservesHistory|DashboardDeliveryThroughputWindowsAndScope|DashboardDeliverySecurityPostureScopeAndReceipt|DeliveryHistoryRevisionScopeAndChanges|DeliveryAttemptEvidenceRealHTTPS|DeliveryMetricsScopesProjectAndSeparatesQueueFromCohort|ActionableDeadLettersExcludeOnlyRecoveredAncestors|EventListScopesFiltersAndPaginatesDeliveryHistory|DashboardListPayloadProjectionPrivateBoundedAndScoped|PrivateHistoryV2ExactDashboardScope|PrivateHistoryV2SharesAliasCapacity|DestinationObservabilityBatchScopeAndRecovery|DashboardReplayPrivateCommissionedScopeAndMetering|InboundMTLSBoundTransactionRechecksGrant|InboundMTLSRealTLSDatabaseBoundary|InboundMTLSListenerRejectsUnverifiedConfiguredIdentity|ManagedMTLSIssuerSignedCSRContract|ManagedMTLSIssuerReplaySurvivesRestart|InboundMTLSPrivateReadinessSignedScope|InboundMTLSReadinessBindOnlyPrivateAlias|InboundMTLSDevSeparatePublicPortAndSNI|ScopedEventKeyProductionFence|ManagedRoutingPreviewUsesPublishedScopedRoutesWithoutWrites|InboundMTLSExecuteOnlyPublisher|RequiredMTLSDeliveryAuthorityNoDowngrade|RequiredMTLSWorkerRealDeliveryAndRevokeBeforeBody|MTLSProjectionV4ExactScopeAndNoDowngrade|DeliveryMTLSNeverSendsBodyToReceiverNotRequestingCertificate|TrustedReferenceStoreScopedDelivery|TrustedReferencePublisherExecuteOnly|DashboardStudioSignaturesAndPublicRouteIsolation|DashboardStudioCanonicalScopedAdmissionAndSignedRetry)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
           cat "$RUNNER_TEMP/dashboard-db.jsonl"
           python - <<'PY'
           import json
@@ -328,6 +336,7 @@ jobs:
               "TestDeliveryHistoryRevisionScopeAndChanges",
               "TestDeliveryAttemptEvidenceRealHTTPS",
               "TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort",
+              "TestActionableDeadLettersExcludeOnlyRecoveredAncestors",
               "TestEventListScopesFiltersAndPaginatesDeliveryHistory",
               "TestDashboardListPayloadProjectionPrivateBoundedAndScoped",
               "TestPrivateHistoryV2ExactDashboardScope",
@@ -357,6 +366,23 @@ jobs:
           passed = {event.get("Test") for event in events if event["Action"] == "pass"}
           assert expected <= passed, "A required PostgreSQL test did not pass"
           assert not any(event["Action"] == "skip" for event in events), "Unexpected skip"
+          PY
+      - name: Verify actionable DLQ legacy scope and history on PostgreSQL
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/actionable-dlq.xml" tests/test_control_delivery_window_metrics.py
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "actionable-dlq.xml").findall(".//testcase")
+          assert len(cases) == 7 and all(len(case) == 0 for case in cases)
+          assert "test_actionable_dlq_excludes_same_destination_successful_ancestors_only" in {case.get("name") for case in cases}
           PY
       - name: Verify session-authorized native dashboard tests on PostgreSQL
         env:
