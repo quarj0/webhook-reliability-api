@@ -275,8 +275,11 @@ function TestingEvents({scope,actor,inv,nav,role}:{scope:Scope;actor:string;inv:
       let legacy:null|string=null,stored:null|string=null;
       try{
         legacy=sessionStorage.getItem(legacyStorage);
-        if(requestStorage)stored=sessionStorage.getItem(requestStorage);
-      }catch{}
+        stored=sessionStorage.getItem(requestStorage);
+      }catch{
+        setNotice("Browser storage is unavailable. No simulation was sent. Enable browser storage and retry.");
+        return;
+      }
       if(legacy!==null){
         setNotice("A previous simulation could not be associated with this account. Check history, then choose Start new simulation if intended.");
         return;
@@ -287,7 +290,14 @@ function TestingEvents({scope,actor,inv,nav,role}:{scope:Scope;actor:string;inv:
         return;
       }
       requestId.current=existing??{id:crypto.randomUUID(),draft:fingerprint};
-      if(requestStorage)try{sessionStorage.setItem(requestStorage,JSON.stringify(requestId.current));}catch{}
+      const opaque=JSON.stringify(requestId.current);
+      try{
+        sessionStorage.setItem(requestStorage,opaque);
+        if(sessionStorage.getItem(requestStorage)!==opaque)throw Error("Unconfirmed pending record");
+      }catch{
+        setNotice("Browser storage could not record this request. No simulation was sent. Free browser storage and retry.");
+        return;
+      }
       void save();
       const response=await mutate(scope,{action:"studio-run",studio_actor:actor,fields:{request_id:requestId.current.id,[mode+"_id"]:target,event_type:eventType,payload:value,http_status:httpStatus}});
       const result=eventResult(response,scope.project);
@@ -304,7 +314,9 @@ function TestingEvents({scope,actor,inv,nav,role}:{scope:Scope;actor:string;inv:
     <h2 className="text-sm font-semibold">{nav==="test-studio"?"Test Webhook Studio":nav==="dlq"?"Simulated failure outcomes":"Testing simulation history"}</h2>
     <p className="text-xs text-zinc-400">Actual persisted simulation outcomes, retained for 48 hours. These are never network delivery or Production metrics.</p>
     {nav==="test-studio"&&inv.can_manage&&<TestingStudioForm scope={scope} actor={actor} inv={inv}
-      busy={busy} onRun={run} onReset={()=>{requestId.current=null;try{sessionStorage.removeItem(legacyStorage);if(requestStorage)sessionStorage.removeItem(requestStorage);}catch{}setNotice("New simulation request selected; earlier results remain in history.");}}/>}
+      busy={busy} onRun={run} onReset={()=>{try{sessionStorage.removeItem(legacyStorage);if(requestStorage)sessionStorage.removeItem(requestStorage);}catch{
+        setNotice("Browser storage is unavailable. The earlier request was not cleared.");return;
+      }requestId.current=null;setNotice("New simulation request selected; earlier results remain in history.");}}/>}
     {notice&&<p role="status" className="text-xs">{notice}</p>}
     {preview.map(p=><div className={card} key={p.destination_id}><p className="text-xs font-medium">Computed signed preview · no network sent</p><pre className="text-[11px] whitespace-pre-wrap break-all">{JSON.stringify(p.headers,null,2)}{"\n"}{p.body}</pre><p className="text-xs text-zinc-400">Simulation history does not retain preview payloads or headers. Your private Studio draft is separate.</p></div>)}
     {nav==="overview"&&<div className="grid gap-2 grid-cols-2"><div className={card}>Loaded simulations: {rows.length}</div><div className={card}>Simulated delivered: {outcomes.filter(d=>latest(d)==="simulated_delivered").length}</div><div className={card}>Simulated retrying: {outcomes.filter(d=>latest(d)==="simulated_retrying").length}</div><div className={card}>Simulated failed: {outcomes.filter(d=>latest(d)==="simulated_failed").length}</div><p className="text-xs text-zinc-500">Counts reflect the loaded history page, not live throughput.</p></div>}

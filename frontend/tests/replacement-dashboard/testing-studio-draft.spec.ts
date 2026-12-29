@@ -162,6 +162,17 @@ test("Testing Studio restores privately and saves default configuration only on 
   await expect(page.getByText(/New simulation request selected/)).toBeVisible();
   expect(simulations).toBe(before);
   expect(await page.evaluate(k=>sessionStorage.getItem(k),legacyKey)).toBeNull();
+  await page.evaluate(()=>{
+    const original=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value){
+      if(key.startsWith("hookstride.dashboard.testing.pending-event.v2."))
+        throw new DOMException("Fixture storage denied","QuotaExceededError");
+      return original.call(this,key,value);
+    };
+  });
+  await page.getByRole("button",{name:"Dispatch signed simulation"}).click();
+  await expect(page.getByText(/No simulation was sent. Free browser storage/)).toBeVisible();
+  expect(simulations).toBe(before);
   expect(liveCalls).toBe(0);
 });
 
