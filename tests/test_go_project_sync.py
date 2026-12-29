@@ -1420,7 +1420,7 @@ def test_native_source_setup_requires_project_authority_and_capable_edge(
     cache.delete("go-native-setup:" + origin_hash)
     headers["X-Hookstride-Native-Setup"] = "checkout,sumsub,standard_webhooks,unknown"
     assert client.get(path).json()["native_setup_providers"] == [
-        "checkout", "sumsub", "standard_webhooks"
+        "checkout", "standard_webhooks", "sumsub"
     ]
     assert client_for(viewer).post(path, payload, format="json").status_code == 403
     for changes, expected in [
