@@ -15,6 +15,10 @@ def control_urlpatterns():
                 include(("apps.controlplane.urls", "legacy_control"), namespace="legacy_control"),
             )
         )
+    from apps.destinations.api_views import (
+        DestinationDashboardRevealSecretView,
+        DestinationDashboardRotateSecretView,
+    )
     from apps.events.advanced_analytics import ProjectAdvancedAnalyticsView
     from apps.ingress.control_api import IncomingBindingDetailView, IncomingRegistrationRotateView
     from apps.ingress.registration import V2RegisterReferenceView
@@ -47,6 +51,22 @@ def control_urlpatterns():
                 "control/v2/auth/cli/device/decide/",
                 CLIDeviceDecideView.as_view(),
                 name="control-cli-device-decide",
+            ),
+        ]
+    )
+    routes.extend(
+        [
+            path(
+                "control/v2/projects/<uuid:project_id>/destinations/"
+                "<uuid:destination_id>/dashboard-reveal-secret/",
+                DestinationDashboardRevealSecretView.as_view(),
+                name="control-destination-dashboard-reveal",
+            ),
+            path(
+                "control/v2/projects/<uuid:project_id>/destinations/"
+                "<uuid:destination_id>/dashboard-rotate-secret/",
+                DestinationDashboardRotateSecretView.as_view(),
+                name="control-destination-dashboard-rotate",
             ),
         ]
     )

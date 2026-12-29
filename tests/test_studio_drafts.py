@@ -55,7 +55,10 @@ class StudioDraftTests(TestCase):
             project=self.sibling, name="Sibling", url="https://sibling.example.invalid",
         )
         self.client, self.token = self.session(self.user)
-        self.raw = '{ "number": 9007199254740993, "a":1, "a":2, "exponent":1e+02 }\n'
+        self.raw = (
+            '{ "number": 9007199254740993, "a":1, "a":2, '
+            '"exponent":1e+02, "token":"order-tag" }\n'
+        )
         self.draft = {
             "revision": None, "destination": str(self.endpoint.pk),
             "event_type": " fixture.custom ", "payload_json": self.raw,
@@ -122,6 +125,21 @@ class StudioDraftTests(TestCase):
             ({**self.draft, "destination": str(self.foreign_endpoint.pk)}, 404),
         ):
             self.assertEqual(self.save({**body, "revision": revision}).status_code, code)
+        credential = "whrks_" + "a" * 16 + "_" + "B" * 43
+        # Duplicate keys and Unicode escapes cannot hide a recognized
+        # platform credential from the draft-only retention guard.
+        for patch in (
+            {"payload_json": '{"key":"' + credential + '","key":"replacement"}'},
+            {"payload_json": '{"key":"\\u0077' + credential[1:] + '"}'},
+            {"event_type": credential},
+        ):
+            rejected = self.save({**self.draft, **patch, "revision": revision})
+            self.assertEqual(rejected.status_code, 400)
+            self.assertEqual(rejected.data["code"], "STUDIO_CREDENTIAL_NOT_SAVED")
+            self.assertNotIn(credential, str(rejected.data))
+        prior = self.client.get(self.url()).data
+        self.assertEqual(prior["revision"], revision)
+        self.assertEqual(prior["draft"]["payload_json"], self.raw)
         changed = self.save({**self.draft, "revision": revision, "payload_json": '{"last":true}'})
         self.assertEqual(changed.status_code, 200)
         stale = self.save({**self.draft, "revision": revision})

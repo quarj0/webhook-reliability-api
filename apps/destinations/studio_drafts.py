@@ -26,6 +26,7 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, UserPublicIdentity
+from apps.webhooks.log_redaction import HOOKSTRIDE_CREDENTIAL_PATTERN
 from apps.webhooks.models import Account, Endpoint, Project
 
 from .go_test import TEST_STUDIO_WORKFLOW, GoTestInput, StudioTextField
@@ -69,6 +70,38 @@ class StudioDraftThrottle(UserRateThrottle):
     # A separate bucket: editing a draft cannot consume live test quota.
     scope = "studio_draft"
     rate = "60/min"
+
+
+def reject_draft_credentials(draft):
+    """Do not persist recognized platform credentials, even in escaped JSON.
+
+    The delivery input is not changed. Preserve duplicate keys when checking
+    so a credential in a superseded key cannot be missed by JSON parsing.
+    """
+    event_type, payload = draft["event_type"], draft["payload_json"]
+    if HOOKSTRIDE_CREDENTIAL_PATTERN.search(event_type) or HOOKSTRIDE_CREDENTIAL_PATTERN.search(
+        payload
+    ):
+        return Response({
+            "code": "STUDIO_CREDENTIAL_NOT_SAVED",
+            "detail": "Remove Hookstride credentials from the configuration before saving.",
+        }, status=400)
+    try:
+        decoded = json.loads(payload, object_pairs_hook=list, parse_int=str, parse_float=str)
+    except (ValueError, RecursionError):
+        return Response({"detail": "Enter a valid Studio configuration."}, status=400)
+    pending = [decoded]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            if HOOKSTRIDE_CREDENTIAL_PATTERN.search(value):
+                return Response({
+                    "code": "STUDIO_CREDENTIAL_NOT_SAVED",
+                    "detail": "Remove Hookstride credentials from the configuration before saving.",
+                }, status=400)
+        elif isinstance(value, (tuple, list)):
+            pending.extend(value)
+    return None
 
 
 def _key(root):
@@ -212,6 +245,9 @@ class StudioDraftView(ControlPlaneAuthenticatedView):
         data = StudioDraftInput(data=request.data)
         data.is_valid(raise_exception=True)
         value = data.validated_data
+        rejection = reject_draft_credentials(value)
+        if rejection is not None:
+            return rejection
         expected = value.pop("revision")
         destination = get_object_or_404(
             Endpoint.objects.select_for_update(), pk=value["destination"], project=project,

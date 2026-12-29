@@ -59,7 +59,10 @@ def test_testing_draft_restores_exact_configuration_and_does_not_record_simulati
     client, token = browser(account, user)
     path = url(account, project)
     assert client.get(path).data["draft"] is None
-    raw = '{ "a":1, "a":2, "value":9007199254740993, "exp":1e+03 }\n'
+    raw = (
+        '{ "a":1, "a":2, "value":9007199254740993, '
+        '"exp":1e+03, "token":"order-tag" }\n'
+    )
     draft = {
         "revision": None, "mode": "destination", "target": str(destination.pk),
         "event_type": "fixture.custom", "payload_json": raw, "http_status": 503,
@@ -107,6 +110,15 @@ def test_testing_draft_scope_revision_and_modes_remain_exact(scope):
     ):
         response = client.put(path, {**draft, **patch, "revision": revision}, format="json")
         assert response.status_code == status
+    credential = "whsec_" + "A" * 43 + "="
+    rejected = client.put(path, {
+        **draft, "revision": revision, "payload_json": '{"credential":"' + credential + '"}',
+    }, format="json")
+    assert rejected.status_code == 400
+    assert rejected.data["code"] == "STUDIO_CREDENTIAL_NOT_SAVED"
+    assert credential not in str(rejected.data)
+    assert client.get(path).data["draft"]["payload_json"] == raw
+    assert client.get(path).data["revision"] == revision
     changed = client.put(path, {
         **draft, "mode": "destination", "target": str(destination.pk),
         "revision": revision, "http_status": 429,

@@ -24,7 +24,13 @@ from apps.ingress.testing_workspace_events import MAX_INPUT_BYTES, RunSimulation
 
 from .go_test import StudioTextField
 from .models import TestingStudioDraft
-from .studio_drafts import BoundedDraftParser, StudioDraftThrottle, _decrypt, _encrypt
+from .studio_drafts import (
+    BoundedDraftParser,
+    StudioDraftThrottle,
+    _decrypt,
+    _encrypt,
+    reject_draft_credentials,
+)
 
 _FIELDS = {"mode", "target", "event_type", "payload_json", "http_status", "revision"}
 _MODELS = {"source": TestingWorkspaceSource, "destination": TestingWorkspaceDestination}
@@ -131,6 +137,9 @@ class TestingStudioDraftView(TestingWorkspaceView):
         form = TestingDraftInput(data=request.data)
         form.is_valid(raise_exception=True)
         draft = form.validated_data
+        rejection = reject_draft_credentials(draft)
+        if rejection is not None:
+            return rejection
         expected = draft.pop("revision")
         target = get_object_or_404(
             _MODELS[draft["mode"]].objects.select_for_update(),
