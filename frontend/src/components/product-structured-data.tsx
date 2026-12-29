@@ -28,8 +28,8 @@ const product = {
         name: "Free",
         price: "0",
         priceCurrency: "GHS",
-        description: "1,000 workspace events per calendar month; one active project, no team invitations and 7 days of terminal delivery history.",
-        url: "https://hookstride.com/#pricing",
+        description: "Free plan with a monthly event allowance. Review workspace billing for current allowances and terms.",
+        url: "https://hookstride.com/pricing",
       },
       featureList: [
         "HMAC-signed webhook delivery",

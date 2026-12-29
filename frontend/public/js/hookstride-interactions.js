@@ -9,8 +9,12 @@
   window.__hookstrideEnhancementsInstalled = true;
   const KEY = "webhook-docs-theme";
   const THEME_EVENT = "hookstride-theme-change";
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (document.querySelector(".public-site, .auth-page, .docs-app")) setTheme(getSavedTheme(), false);
+  });
 
   function getSavedTheme() {
+    if (document.querySelector(".public-site, .auth-page, .docs-app")) return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     try {
       const saved = window.localStorage.getItem(KEY);
       if (saved === "dark" || saved === "light") return saved;

@@ -3621,3 +3621,149 @@ button.hs-copy-icon:focus-visible{outline:2px solid var(--console-focus,#168777)
 button.hs-copy-icon[data-copied="true"]{color:var(--console-accent,#168777)}
 .hs-copy-row{display:flex;align-items:center;gap:8px;min-width:0}
 .hs-copy-row code,.hs-copy-value{min-width:0;overflow-wrap:anywhere;word-break:break-word;user-select:all}
+
+/* Native, keyboard-accessible public navigation below the desktop breakpoint. */
+.public-shell .public-header-cta { color: #172532; }
+.public-mobile-nav { position: relative; color: #f4f4f5; }
+.public-mobile-nav summary {
+  display: grid; place-items: center;
+  inline-size: 44px; block-size: 44px;
+  border: 1px solid #3f3f46; border-radius: 8px;
+  cursor: pointer; list-style: none;
+}
+.public-mobile-nav summary::-webkit-details-marker { display: none; }
+.public-mobile-nav nav {
+  position: absolute; z-index: 1; inset-block-start: calc(100% + 8px); inset-inline-end: 0;
+  inline-size: min(180px, calc(100vw - 32px));
+  display: grid; padding: 5px;
+  background: #111114; color: #f4f4f5;
+  border: 1px solid #3f3f46; border-radius: 9px;
+}
+.public-mobile-nav a { padding: .625rem .75rem; border-radius: 5px; font-size: .875rem; }
+.public-mobile-nav a:hover { background: #29292e; }
+.public-mobile-nav :is(summary, a):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (prefers-color-scheme: light) {
+  .public-mobile-nav { color: #172532; }
+  .public-mobile-nav nav { background: #fff; color: #172532; }
+  .public-mobile-nav :is(summary, nav) { border-color: #b2aaa1; }
+  .public-mobile-nav a:hover { background: #f0eeeb; }
+}
+
+/* At 320px the fixed brand and actions must fit together, even if the
+   system fallback font or tracking makes the source buttons wider. */
+@media (max-width: 639px) {
+  .public-shell .public-header-sign-in { display: none; }
+}
+@media (max-width: 359px) {
+  .public-shell .public-header-inner { gap: 8px; padding-inline: 12px; }
+  .public-shell .public-header-brand { gap: 6px; font-size: 13px; }
+  .public-shell .public-header-actions { gap: 6px; }
+  .public-shell .public-header-cta { padding-inline: 9px; font-size: 12px; white-space: nowrap; }
+  .public-shell .public-header-cta span { display: none; }
+}
+
+/* Pair the lifecycle canvas with the foreground even if legacy console
+   preferences or a stale browser storage entry differ from the system. */
+.public-shell .public-lifecycle { background: #09090b; }
+:is(.public-shell, .docs-redesign) { color-scheme: dark; }
+@media (prefers-color-scheme: dark) {
+html .public-site.public-shell {
+  background-color: #09090b;
+  color: #f4f4f5;
+}
+/* The unlayered site link reset otherwise overrides Tailwind foregrounds. */
+:where(.public-shell, .docs-redesign) :is(a, button)[class~="bg-orange-500"] {
+  color: #09090b;
+}
+:where(.public-shell, .docs-redesign) [class~="text-zinc-500"] {
+  color: #8e8e99;
+}
+:where(.public-shell, .docs-redesign) [class~="placeholder:text-zinc-500"]::placeholder {
+  color: #8e8e99;
+  opacity: 1;
+}
+}
+@media (prefers-color-scheme: light) {
+.public-shell .public-lifecycle { background: #f0eeeb; }
+:is(.public-site.public-shell, .docs-app.docs-redesign) {
+  background-color: #f7f6f4;
+  background-image:
+    radial-gradient(ellipse at 8% 0%, rgba(255, 139, 101, 0.11), transparent 34rem),
+    radial-gradient(ellipse at 96% 16%, rgba(110, 213, 192, 0.09), transparent 38rem),
+    linear-gradient(145deg, #faf8f6 0%, #f4f6f4 52%, #f7f5f2 100%);
+  color: #172532;
+  color-scheme: light;
+}
+.public-site.public-shell > :is(header, footer),
+.docs-app.docs-redesign :is(header, footer) {
+  background-color: rgba(247, 246, 244, 0.96);
+  border-color: #dedbd6;
+}
+:where(.public-shell, .docs-redesign) :is(
+  [class~="bg-[#09090b]"], [class~="bg-[#0c0c0f]"], [class~="bg-[#0c0c0e]"],
+  [class~="bg-[#0d0d10]"], [class~="bg-zinc-900"]
+) { background-color: #f0eeeb; }
+:where(.public-shell, .docs-redesign) :is(
+  [class~="bg-[#111113]"], [class~="bg-[#111114]"], [class~="bg-[#111114]/70"],
+  [class~="bg-[#141418]"], [class~="bg-[#141419]"], [class~="bg-zinc-800"]
+) { background-color: #fff; }
+:where(.public-shell, .docs-redesign) :is([class~="text-zinc-50"], [class~="text-zinc-100"]),
+:where(.public-shell, .docs-redesign) [class~="[&_h2]:text-zinc-50"] h2,
+:where(.public-shell, .docs-redesign) [class~="[&_h3]:text-zinc-100"] h3 {
+  color: #172532;
+}
+:where(.public-shell, .docs-redesign) :is([class~="text-zinc-200"], [class~="text-zinc-300"]) {
+  color: #34434b;
+}
+:where(.public-shell, .docs-redesign) [class~="text-zinc-400"] { color: #52616a; }
+:where(.public-shell, .docs-redesign) [class~="text-zinc-500"] { color: #566369; }
+:where(.public-shell, .docs-redesign) :is(
+  [class~="border-zinc-800"], [class~="border-zinc-800/80"], [class~="border-zinc-800/70"],
+  [class~="border-zinc-800/90"], [class~="border-zinc-700"]
+) { border-color: #dedbd6; }
+:where(.public-shell, .docs-redesign) [class~="hover:bg-zinc-900"]:hover {
+  background-color: #e8e5e1;
+}
+:where(.public-shell, .docs-redesign) [class~="opacity-40"] { opacity: .85; }
+:where(.public-shell, .docs-redesign) [class~="opacity-60"] { opacity: .9; }
+:where(.public-shell, .docs-redesign) :is(
+  [class~="text-orange-200"], [class~="text-orange-300"], [class~="text-orange-400"], [class~="text-orange-500"]
+),
+:where(.public-shell, .docs-redesign) [class~="[&_a]:text-orange-400"] a {
+  color: #9b452f;
+}
+:where(.public-shell, .docs-redesign) :is(
+  [class~="text-indigo-300"], [class~="text-indigo-400"]
+) { color: #4840a5; }
+:where(.public-shell, .docs-redesign) :is(
+  [class~="text-emerald-300"], [class~="text-emerald-400"], [class~="text-green-300"], [class~="text-green-400"]
+) { color: #176548; }
+:where(.public-shell, .docs-redesign) :is(
+  [class~="text-sky-300"], [class~="text-sky-400"], [class~="text-blue-300"], [class~="text-blue-400"]
+) { color: #155b8a; }
+:where(.public-shell, .docs-redesign) :is(
+  [class~="text-amber-300"], [class~="text-amber-400"], [class~="text-yellow-300"], [class~="text-yellow-400"]
+) { color: #80520d; }
+:where(.public-shell, .docs-redesign) :is(
+  [class~="text-rose-300"], [class~="text-rose-400"], [class~="text-red-300"], [class~="text-red-400"]
+) { color: #a52f37; }
+:where(.public-shell, .docs-redesign) :is(a, button)[class~="bg-orange-500"] {
+  background-color: #9b452f;
+  color: #fff;
+}
+:where(.public-shell, .docs-redesign) :is(a, button)[class~="bg-orange-500"]:hover {
+  background-color: #873b27;
+}
+:where(.public-shell, .docs-redesign) :is(input, textarea)::placeholder {
+  color: #566369;
+  opacity: 1;
+}
+}
+
+
+
+@media (prefers-color-scheme: light) { .public-footer [class~="text-zinc-100"] { color: #172532; } .public-footer [class~="text-zinc-400"] { color: #52616a; } .public-footer [class~="text-orange-400"] { color: #9b452f; } .public-footer [class~="hover:text-zinc-100"]:hover { color: #172532; } .public-footer { background: #f7f6f4; border-color:#dedbd6; } }
+
+@media(max-width:767px){.public-footer nav a{display:flex;align-items:center;min-height:44px}}
+
+.production-provider-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px;list-style:none;padding:0;margin:20px 0}.production-provider-card{height:100%;display:flex;flex-direction:column;gap:9px;border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--surface);overflow-wrap:anywhere}.production-provider-card p{margin:0}.production-provider-title{display:flex;align-items:center;gap:12px}.production-provider-title h3{margin:0}.production-provider-title img,.production-provider-glyph{display:grid;place-items:center;flex-shrink:0;width:44px;height:44px;object-fit:contain;border-radius:8px;padding:4px;background:#fff;color:#172532}.production-provider-card>a{margin-top:auto}

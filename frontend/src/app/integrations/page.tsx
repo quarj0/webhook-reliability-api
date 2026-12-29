@@ -101,26 +101,27 @@ export default function IntegrationsPage() {
               directly through its incoming gateway. Applications using other
               providers can still send verified events through the outgoing API.
             </p>
-            <div className="integration-table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Sender</th>
-                    <th scope="col">Verification</th>
-                    <th scope="col">How to connect</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {providers.map((provider) => (
-                    <tr key={provider.name}>
-                      <th scope="row">{provider.name}</th>
-                      <td>{provider.verification}</td>
-                      <td>{provider.guidance}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ul className="production-provider-grid" aria-label="Webhook providers">
+              {providers.map((provider) => {
+                const slug = provider.name.toLowerCase().replaceAll(" ", "-");
+                return (
+                  <li key={provider.name}>
+                    <article className="production-provider-card" aria-label={provider.name}>
+                      <div className="production-provider-title">
+                        {provider.name !== "Custom HMAC" ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={"/provider-logos/" + slug + ".svg"} alt="" width={40} height={40} loading="lazy" />
+                        ) : <span aria-hidden="true" className="production-provider-glyph">{"{ }"}</span>}
+                        <h3>{provider.name}</h3>
+                      </div>
+                      <p><strong>{provider.verification}</strong></p>
+                      <p>{provider.guidance}</p>
+                      <Link href="/docs#provider-credentials">Setup and credential guide →</Link>
+                    </article>
+                  </li>
+                );
+              })}
+            </ul>
             <p>
               Connect your own applications and services using Custom HMAC.
               Securely receive, verify and route events from your backends,

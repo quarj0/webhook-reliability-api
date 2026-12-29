@@ -4,6 +4,8 @@ import { acquisitionPaths } from "@/lib/acquisition";
 const siteOrigin = "https://hookstride.com";
 const publicPaths = [
   "/",
+  "/pricing",
+  "/changelog",
   "/compare",
   "/compare/hookdeck",
   "/compare/svix",

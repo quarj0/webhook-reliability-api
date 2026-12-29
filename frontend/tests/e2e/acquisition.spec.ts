@@ -15,7 +15,11 @@ test("homepage provides the actual send request and resource links",async({page}
  await page.route("https://status.hookstride.com/**",route=>route.abort());
  await page.goto("/",{waitUntil:"domcontentloaded"});
  await expect(page.getByRole("button",{name:"Copy code"})).toBeVisible();
- await expect(page.locator(".acq-code pre")).toContainText("/api/v1/events/");
- await expect(page.getByRole("img",{name:/example delivery flow/i}).locator(".preview-event")).toHaveCount(3);
+ await expect(page.locator("#getting-started pre")).toContainText("/api/v1/events/");
+ await expect(page.getByRole("region",{name:"Illustrative delivery flow"}).getByRole("button")).toHaveCount(4);
+ await page.context().grantPermissions(["clipboard-read","clipboard-write"]);
+ await page.getByRole("button",{name:"Copy code"}).click();
+ await expect(page.getByRole("button",{name:"Code copied"})).toBeVisible();
+ expect(await page.evaluate(()=>navigator.clipboard.readText())).toContain("/api/v1/events/");
  await expect(page.locator("footer").getByRole("link",{name:"Security model"})).toHaveAttribute("href","/security");
 });
