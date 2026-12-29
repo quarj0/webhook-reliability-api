@@ -119,7 +119,7 @@ class ControlToken(models.Model):
     @classmethod
     def issue(
         cls, *, user, name: str, expires_at, mfa_verified=False, dashboard_without_mfa=False,
-        login_ip=None, login_device=None, login_metadata_source=None,
+        login_ip=None, login_device=None, login_metadata_source=None, login_method=None,
     ) -> tuple[ControlToken, str]:
         raw_token, prefix, digest = generate_control_token_material()
         token = cls.objects.create(
@@ -131,6 +131,11 @@ class ControlToken(models.Model):
             expires_at=expires_at,
             mfa_verified_at=timezone.now() if mfa_verified else None,
             dashboard_without_mfa=dashboard_without_mfa,
+            login_method=(
+                login_method if name == "Dashboard session" and login_method in (
+                    cls.LoginMethod.EMAIL_CODE, cls.LoginMethod.GOOGLE, cls.LoginMethod.PASSWORD,
+                ) else None
+            ),
             login_ip=login_ip if name == "Dashboard session" else None,
             login_device=login_device if name == "Dashboard session" else None,
             login_metadata_source=login_metadata_source if name == "Dashboard session" else None,
