@@ -5,6 +5,7 @@ export default defineConfig({
   testMatch: [
     "restored-dashboard.spec.ts",
     "production-delivery.spec.ts",
+    "recovery-policy.spec.ts",
     "polling-destinations.spec.ts",
     "mtls-destination.spec.ts",
     "cli-device.spec.ts",
