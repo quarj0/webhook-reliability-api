@@ -1,7 +1,7 @@
 import { historyRanges } from "../../src/lib/delivery-throughput";
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import { test, expect } from '@playwright/test';
-import { parseAdvancedAnalytics, type AnalyticsWindow } from '../../src/lib/advanced-analytics';
+import { parseAdvancedAnalytics, analyticsContractHeader, analyticsHistogramContract, type AnalyticsWindow } from '../../src/lib/advanced-analytics';
 import { parseAnalyticsInventory } from '../../src/lib/analytics-projects';
 import { analyticsSnapshot, analyticsProject, analyticsOtherProject, analyticsWorkspace, analyticsDestination } from './advanced-analytics-fixture.mjs';
 
@@ -12,7 +12,7 @@ function cookie(scenario = 'team') {
   const body = Buffer.concat([cipher.update(JSON.stringify({version: 1, token: `whrctl_fixture_analytics_${scenario}`, expiresAt: Date.now() + 30 * 60_000}), 'utf8'), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64url');
 }
-const headers = (scenario: string) => ({ Cookie: 'hookstride_web_session=' + cookie(scenario) });
+const headers = (scenario: string, histogram = true) => ({ Cookie: 'hookstride_web_session=' + cookie(scenario), ...(histogram?{[analyticsContractHeader]:analyticsHistogramContract}:{}) });
 const url = (project = analyticsProject, window = '7d') => `/api/dashboard/live?section=advanced-analytics&project=${project}&window=${window}`;
 
 test('validates exact measured receipts, retained ranges and no arbitrary payload fields', () => {
@@ -92,12 +92,41 @@ test('real BFF rejects anonymous, unsupported parameters, denied plans and cross
   }
 });
 
+test('actual BFF negotiates legacy and histogram clients only after validating the same scoped receipt', async ({request}) => {
+  const expected = analyticsSnapshot();
+  const legacy = structuredClone(expected);
+  for(const metrics of [legacy.current,legacy.previous,...legacy.destinations,...legacy.sources].filter(Boolean))
+    for(const stage of Object.values(metrics!.latency))delete (stage as Partial<typeof stage>).histogram;
+  // All four combinations: an old percentiles-only upstream or an additive
+  // histogram upstream, with an already loaded legacy or current browser.
+  for(const scenario of ['team','percentileonly'])for(const histogram of [false,true]){
+    const response=await request.get(url(),{headers:headers(scenario,histogram)});
+    expect(response.status()).toBe(200);
+    expect(response.headers()['cache-control']).toContain('no-store');
+    expect(response.headers()['vary'].toLowerCase()).toContain(analyticsContractHeader.toLowerCase());
+    const wire=await response.json();
+    expect(wire).toEqual(scenario==='team'&&histogram?expected:legacy);
+    expect(parseAdvancedAnalytics(wire,analyticsProject,'7d')).toEqual(wire);
+    if(!histogram)for(const metrics of [wire.current,wire.previous,...wire.destinations,...wire.sources].filter(Boolean))
+      for(const stage of Object.values(metrics.latency))expect(Object.keys(stage as object).sort()).toEqual(['p50','p95','p99','samples']);
+  }
+  for(const invalidContract of ['future-v99', 'histogram-v1, histogram-v1','']){
+    const response=await request.get(url(),{headers:{...headers('team',false),[analyticsContractHeader]:invalidContract}});
+    expect(response.status()).toBe(400);expect((await response.json()).current).toBeUndefined();
+  }
+  for(const [scenario,status] of [['malformedhistogram',503],['wrongscope',503],['foreign',404],['denied',403]] as const)
+    for(const histogram of [false,true]){
+      const response=await request.get(url(),{headers:headers(scenario,histogram)});
+      expect(response.status(),scenario).toBe(status);expect((await response.json()).current).toBeUndefined();
+    }
+});
+
 for (const colorScheme of ['dark','light'] as const) for (const viewport of [{width:1366,height:768},{width:390,height:844},{width:320,height:740}]) {
   test(`actual analytics screen ${colorScheme} ${viewport.width}px renders measured data and scoped switches`, async ({page,context}) => {
     await context.addCookies([{name:'hookstride_web_session',value:cookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
     await page.setViewportSize(viewport); await page.emulateMedia({colorScheme});
     const errors: string[]=[]; page.on('pageerror',e=>errors.push(e.message));
-    const requests: string[]=[]; page.on('request',r=>{ if(r.url().includes('/api/dashboard/live?section=advanced-analytics')) requests.push(r.url()); });
+    const requests: string[]=[], contracts: string[]=[]; page.on('request',r=>{ if(r.url().includes('/api/dashboard/live?section=advanced-analytics')) { requests.push(r.url()); contracts.push(r.headers()[analyticsContractHeader.toLowerCase()]); } });
     await page.goto('/dashboard?mode=production&section=overview');
     await expect(page.getByText('Total Accepted (24h)', {exact:true}).first()).toBeVisible();
     await expect(page.getByTestId('analytics-report')).toBeVisible();
@@ -233,6 +262,7 @@ for (const colorScheme of ['dark','light'] as const) for (const viewport of [{wi
     await expect(report.getByRole('table',{name:'Current latency distribution'})).not.toContainText('320 ms');
     await expect(report.getByRole('table',{name:'Current latency distribution'})).toContainText('—');
     expect(requests.some(r=>r.includes(`project=${analyticsOtherProject}`))).toBeTruthy();
+    expect(contracts).toEqual(requests.map(()=>analyticsHistogramContract));
     expect(errors).toEqual([]);
   });
 }
