@@ -6,6 +6,29 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
+def restrict_nonowner_access(apps, editor):
+    # Only Django's table-owner control-plane authority may access these rows.
+    # Even accidental relation grants to a restricted Go role confer no RLS
+    # policy. Future cleanup or provisioning roles need explicit review.
+    if editor.connection.vendor == "postgresql":
+        editor.execute(
+            "ALTER TABLE destinations_portalhosteddomainclaim ENABLE ROW LEVEL SECURITY"
+        )
+        editor.execute(
+            "ALTER TABLE destinations_portaldomainconnectattempt ENABLE ROW LEVEL SECURITY"
+        )
+
+
+def restore_nonowner_access(apps, editor):
+    if editor.connection.vendor == "postgresql":
+        editor.execute(
+            "ALTER TABLE destinations_portalhosteddomainclaim DISABLE ROW LEVEL SECURITY"
+        )
+        editor.execute(
+            "ALTER TABLE destinations_portaldomainconnectattempt DISABLE ROW LEVEL SECURITY"
+        )
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("controlplane", "0021_clidevice_legacy_writer_default"),
@@ -89,4 +112,5 @@ class Migration(migrations.Migration):
                 ),
             ],
         ),
+        migrations.RunPython(restrict_nonowner_access, restore_nonowner_access),
     ]

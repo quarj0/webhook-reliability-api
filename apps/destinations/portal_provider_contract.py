@@ -5,6 +5,7 @@ A future commissioned worker may use these helpers with authenticated,
 independently observed provider data. No customer credentials are accepted.
 """
 
+import asyncio
 import base64
 import json
 from dataclasses import dataclass
@@ -29,6 +30,7 @@ from apps.security.saml_domains import PSL, normalized_domain
 CF_API = "https://api.cloudflare.com/client/v4"
 TEMPLATE_PATH = "/v2/domainTemplates/providers/hookstride.com/services/portal-ownership"
 MAX_PROVIDER_BODY = 65536
+PROVIDER_DEADLINE_SECONDS = 5
 EVIDENCE_TTL = timedelta(minutes=2)
 _HEX = frozenset("0123456789abcdef")
 _NONCE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
@@ -256,51 +258,57 @@ def _reject_json_constant(_value):
     raise ProviderContractError("Invalid provider response.")
 
 
-def read_custom_hostname(client, contract, *, hostname, provider_id):
-    """Bounded read from only the fixed Cloudflare API. Client is operator-owned.
+async def read_custom_hostname(client, contract, *, hostname, provider_id):
+    """Bounded async read from the fixed Cloudflare API only.
 
-    No default network client or token loader; tests inject MockTransport.
-    A future commissioning step must supply restricted TLS egress/credentials.
+    A future operator-owned AsyncClient must supply approved TLS egress,
+    restricted credentials and nonblocking transport. The full request,
+    headers and streamed body share one cancellation deadline; HTTPX's
+    per-operation timeout alone cannot bound a drip-fed response.
     """
+    deadline = monotonic() + PROVIDER_DEADLINE_SECONDS
     try:
-        deadline = monotonic() + 5
-        with client.stream(
-            "GET",
-            custom_hostname_url(contract, provider_id),
-            follow_redirects=False,
-            timeout=3,
-            headers={"Accept": "application/json", "Accept-Encoding": "identity"},
-        ) as response:
-            if (
-                response.status_code != 200
-                or response.headers.get("Content-Encoding", "identity") != "identity"
-            ):
-                raise ProviderContractError("Provider response unavailable.")
-            size = 0
-            parts = []
-            for chunk in response.iter_raw():
-                size += len(chunk)
-                if size > MAX_PROVIDER_BODY or monotonic() > deadline:
-                    raise ProviderContractError("Provider response exceeds its budget.")
-                parts.append(chunk)
-            if monotonic() > deadline:
-                raise ProviderContractError("Provider response exceeds its budget.")
+        async with asyncio.timeout(PROVIDER_DEADLINE_SECONDS):
+            async with client.stream(
+                "GET",
+                custom_hostname_url(contract, provider_id),
+                follow_redirects=False,
+                timeout=3,
+                headers={"Accept": "application/json", "Accept-Encoding": "identity"},
+            ) as response:
+                if (
+                    response.status_code != 200
+                    or response.headers.get("Content-Encoding", "identity") != "identity"
+                ):
+                    raise ProviderContractError("Provider response unavailable.")
+                size = 0
+                parts = []
+                async for chunk in response.aiter_raw():
+                    size += len(chunk)
+                    if size > MAX_PROVIDER_BODY or monotonic() > deadline:
+                        raise ProviderContractError("Provider response exceeds its budget.")
+                    parts.append(chunk)
             data = json.loads(
                 b"".join(parts),
                 object_pairs_hook=_json_object,
                 parse_constant=_reject_json_constant,
             )
-    except (httpx.HTTPError, httpx.StreamError, ValueError, RecursionError) as exc:
+            snapshot = parse_custom_hostname(
+                contract,
+                data,
+                hostname=hostname,
+                provider_id=provider_id,
+                observed_at=timezone.now(),
+            )
+            # The bounded JSON and validation steps are synchronous; reject
+            # even if a non-cooperative transport blocked the event loop.
+            if monotonic() > deadline:
+                raise ProviderContractError("Provider response exceeds its budget.")
+            return snapshot
+    except (TimeoutError, httpx.HTTPError, httpx.StreamError, ValueError, RecursionError) as exc:
         if isinstance(exc, ProviderContractError):
             raise
         raise ProviderContractError("Provider response unavailable.") from None
-    return parse_custom_hostname(
-        contract,
-        data,
-        hostname=hostname,
-        provider_id=provider_id,
-        observed_at=timezone.now(),
-    )
 
 
 def exact_cname_observed(contract, hostname, *, resolver=None):

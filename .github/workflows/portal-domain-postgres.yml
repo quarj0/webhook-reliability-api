@@ -72,6 +72,9 @@ jobs:
               "test_callback_rejects_expired_or_replaced_challenge",
               "test_callback_revalidates_revoked_role_after_dns",
               "test_concurrent_claims_one_global_hostname_winner",
+              "test_provider_records_default_deny_nonowner_even_with_accidental_table_grants",
+              "test_provider_read_cancels_slow_headers_or_drip_fed_body[headers]",
+              "test_provider_read_cancels_slow_headers_or_drip_fed_body[body]",
               "test_concurrent_callback_consumes_exact_nonce_only_once",
           }
           assert required <= {case.attrib["name"] for case in cases}

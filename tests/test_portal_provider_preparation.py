@@ -1,10 +1,12 @@
 """Isolated source-only provider contracts; no live DNS, provider or secrets."""
 
+import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from threading import Barrier
+from time import monotonic
 from unittest import skipUnless
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
@@ -118,8 +120,13 @@ def test_cloudflare_provider_contract_exact_records_and_fixed_read_request():
             200, stream=httpx.ByteStream(json.dumps(provider_reply(provider_id)).encode())
         )
 
-    with httpx.Client(transport=httpx.MockTransport(fake), trust_env=False) as client:
-        snapshot = read_custom_hostname(client, SAAS, hostname=HOST, provider_id=provider_id)
+    async def read():
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(fake), trust_env=False
+        ) as client:
+            return await read_custom_hostname(client, SAAS, hostname=HOST, provider_id=provider_id)
+
+    snapshot = asyncio.run(read())
     assert len(requests) == 1
     assert requests[0].method == "GET"
     assert str(requests[0].url) == (
@@ -196,12 +203,52 @@ def test_provider_data_cannot_redirect_or_adopt_unrelated_records(bad):
             data["result"]["ssl"]["hosts"] = ["foreign.example.com"]
         return httpx.Response(200, stream=httpx.ByteStream(json.dumps(data).encode()))
 
-    with (
-        httpx.Client(transport=httpx.MockTransport(fake), follow_redirects=True) as client,
-        pytest.raises(ProviderContractError),
-    ):
-        read_custom_hostname(client, SAAS, hostname=HOST, provider_id=provider_id)
+    async def read():
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(fake), follow_redirects=True
+        ) as client:
+            await read_custom_hostname(client, SAAS, hostname=HOST, provider_id=provider_id)
+
+    with pytest.raises(ProviderContractError):
+        asyncio.run(read())
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("delay", ["headers", "body"])
+def test_provider_read_cancels_slow_headers_or_drip_fed_body(delay):
+    # Actual asyncio cancellation, no network, no clock mock. A drip feed
+    # stays below HTTPX's per-operation timeout but exceeds the total limit.
+    closed = []
+
+    class SlowStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            while True:
+                await asyncio.sleep(0.01)
+                yield b"x"
+
+        async def aclose(self):
+            closed.append(True)
+
+    async def fake(_request):
+        if delay == "headers":
+            try:
+                await asyncio.sleep(3)
+            finally:
+                closed.append(True)
+        return httpx.Response(200, stream=SlowStream())
+
+    async def read():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+            await read_custom_hostname(client, SAAS, hostname=HOST, provider_id=uuid4())
+
+    started = monotonic()
+    with (
+        patch("apps.destinations.portal_provider_contract.PROVIDER_DEADLINE_SECONDS", 0.1),
+        pytest.raises(ProviderContractError, match="Provider response unavailable"),
+    ):
+        asyncio.run(read())
+    assert monotonic() - started < 2
+    assert closed == [True]
 
 
 def test_exact_dns_cname_requires_direct_bound_target_without_alias_or_ip_inference():
@@ -538,6 +585,53 @@ class PortalProviderScopeTests(TestCase):
         PortalBrand.objects.update(challenge=self.brand.challenge)
         ProjectSubscription.objects.filter(project=self.project).update(plan_code="flex")
         assert current().status_code == 403
+
+    @skipUnless(connection.vendor == "postgresql", "requires real PostgreSQL")
+    @patch("apps.destinations.portal.verified", return_value=True)
+    def test_provider_records_default_deny_nonowner_even_with_accidental_table_grants(
+        self, _verify
+    ):
+        assert request_fixture(self.project, self.raw, "reserve").status_code == 200
+        assert request_fixture(self.project, self.raw, "start").status_code == 200
+        second, _, _, _, raw = owner_fixture("foreign", hostname="foreign.example.com")
+        assert request_fixture(second, raw, "reserve").status_code == 200
+        assert request_fixture(second, raw, "start").status_code == 200
+        with connection.cursor() as cursor:
+            cursor.execute("CREATE ROLE portal_fixture_nonowner NOLOGIN NOBYPASSRLS")
+            # Static SQL table names only; a future operator role must not
+            # gain implicit access even if relation privileges are granted.
+            cursor.execute("""
+                GRANT SELECT, UPDATE, DELETE ON
+                    destinations_portalhosteddomainclaim,
+                    destinations_portaldomainconnectattempt
+                TO portal_fixture_nonowner
+                """)
+            cursor.execute("""
+                SELECT relrowsecurity FROM pg_class WHERE oid IN
+                    ('destinations_portalhosteddomainclaim'::regclass,
+                     'destinations_portaldomainconnectattempt'::regclass)
+                """)
+            assert cursor.fetchall() == [(True,), (True,)]
+            cursor.execute("SET LOCAL ROLE portal_fixture_nonowner")
+            try:
+                cursor.execute("SELECT count(*) FROM destinations_portalhosteddomainclaim")
+                assert cursor.fetchone() == (0,)
+                cursor.execute("SELECT count(*) FROM destinations_portaldomainconnectattempt")
+                assert cursor.fetchone() == (0,)
+                cursor.execute("UPDATE destinations_portalhosteddomainclaim SET hostname=hostname")
+                assert cursor.rowcount == 0
+                cursor.execute(
+                    "UPDATE destinations_portaldomainconnectattempt SET hostname=hostname"
+                )
+                assert cursor.rowcount == 0
+                cursor.execute("DELETE FROM destinations_portalhosteddomainclaim")
+                assert cursor.rowcount == 0
+                cursor.execute("DELETE FROM destinations_portaldomainconnectattempt")
+                assert cursor.rowcount == 0
+            finally:
+                cursor.execute("RESET ROLE")
+        assert PortalHostedDomainClaim.objects.count() == 2
+        assert PortalDomainConnectAttempt.objects.count() == 2
 
     @patch("apps.destinations.portal.verified")
     def test_callback_nonce_exact_session_one_time_and_independent_dns(self, verify):
