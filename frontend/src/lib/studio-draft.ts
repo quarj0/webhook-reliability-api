@@ -10,7 +10,10 @@ export type StudioDraftReceipt = DraftScope & { revision: string | null; draft?:
 
 export function studioDraftScope(identity: string, project: string): DraftScope | null {
   try {
-    const value: unknown = JSON.parse(identity);
+    // useLiveResources includes the verified project suffix in durableIdentity.
+    const suffix = ":" + project;
+    if (!identity.endsWith(suffix)) return null;
+    const value: unknown = JSON.parse(identity.slice(0, -suffix.length));
     if (!Array.isArray(value) || value.length !== 4 || !validDraftId(project) ||
         !validDraftId(value[0]) || !validDraftId(value[1]) || value[2] !== "Production" ||
         !["owner", "admin", "developer"].includes(value[3])) return null;

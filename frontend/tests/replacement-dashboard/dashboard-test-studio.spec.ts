@@ -389,8 +389,9 @@ test("TLS draft BFF rejects injected credentials, wrong scope, cross-origin, sta
 });
 
 test("the draft scope uses the verified dashboard Production identity, never Testing",()=>{
-  expect(studioDraftScope(JSON.stringify([actor,workspace,"Production","developer"]),project))
+  expect(studioDraftScope(JSON.stringify([actor,workspace,"Production","developer"])+":"+project,project))
     .toEqual({actor,workspace,project,environment:"production"});
-  expect(studioDraftScope(JSON.stringify([actor,workspace,"Testing","developer"]),project)).toBeNull();
-  expect(studioDraftScope(JSON.stringify([actor,workspace,"Production","viewer"]),project)).toBeNull();
+  expect(studioDraftScope(JSON.stringify([actor,workspace,"Production","developer"])+":"+secondary,project)).toBeNull();
+  expect(studioDraftScope(JSON.stringify([actor,workspace,"Testing","developer"])+":"+project,project)).toBeNull();
+  expect(studioDraftScope(JSON.stringify([actor,workspace,"Production","viewer"])+":"+project,project)).toBeNull();
 });
