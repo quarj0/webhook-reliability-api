@@ -103,6 +103,39 @@ class AlertChannelFanoutTests(TestCase):
         response = self.client.put(self.base + "channel/", {"kind": "email"}, format="json")
         self.assertEqual(response.status_code, 400)
 
+    @override_settings(RESEND_API_KEY="fixture", SUPPORT_EMAIL_FROM="alerts@example.test")
+    def test_first_channel_receipt_records_evidence_with_no_parent_attempt(self):
+        from uuid import uuid4
+
+        import httpx
+
+        from apps.billing.credit_hold_notices import (
+            _provider_identity,
+            _record_tick,
+            worker_evidence_ready,
+        )
+
+        self.configure_discord()
+        self.set_enabled("discord", True)
+        event = self.failed_event()
+        self.assertTrue(queue_failure(event.pk))
+        _record_tick(timezone.now(), identity=_provider_identity())
+        self.assertFalse(worker_evidence_ready())
+        receipt = httpx.Response(
+            200, json={"id": str(uuid4())}, request=httpx.Request("POST", "https://example.test"),
+        )
+        with (
+            patch("apps.alerts.fanout_worker.send_configured_external"),
+            patch("apps.alerts.tasks.httpx.post", return_value=receipt) as provider,
+        ):
+            deliver_failure_alerts()
+        provider.assert_called_once()
+        parent = FailureAlertOutbox.objects.get(event=event)
+        self.assertEqual(parent.attempts, 0)
+        email = AlertChannelDelivery.objects.get(failure=parent, channel_kind="email")
+        self.assertEqual(email.attempts, 1)
+        self.assertTrue(worker_evidence_ready())
+
     def test_cap_and_retry_apply_once_per_logical_alert(self):
         self.configure_discord()
         self.set_enabled("discord", True)

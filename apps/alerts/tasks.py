@@ -130,7 +130,7 @@ def _safe_message(outbox):
     }
 
 
-def _send_email(outbox):
+def _send_email(outbox, *, channel_attempt=None):
     if not settings.RESEND_API_KEY or not (settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM):
         raise RuntimeError("email_not_configured")
     from apps.billing.credit_hold_notices import observe_alert_delivery
@@ -152,7 +152,7 @@ def _send_email(outbox):
         raise
     # A provider may replay an old acceptance on a retry. Only a first
     # attempt supplies fresh evidence. Never initiate a separate probe.
-    if outbox.attempts == 1:
+    if (outbox.attempts if channel_attempt is None else channel_attempt) == 1:
         observe_alert_delivery(started, response=response)
 
 
