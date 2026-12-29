@@ -5,7 +5,7 @@ import type { IncomingSource } from "@/lib/local-preview";
 import { eligiblePreviewSource, previewCommand } from "@/lib/local-preview";
 
 export function LocalPreviewGuide({ projectId, sources, status = "ready", retry }: {
-  status?: "ready" | "checking" | "restricted" | "unavailable";
+  status?: "ready" | "checking" | "restricted" | "unavailable" | "session";
   retry?: () => void;
   projectId: string;
   sources: IncomingSource[];
@@ -28,8 +28,10 @@ export function LocalPreviewGuide({ projectId, sources, status = "ready", retry 
 
   const reason = status === "restricted"
     ? "Local forwarding requires the development API and an owner, admin or developer role."
+    : status === "session"
+      ? "Your session is no longer valid. Sign in again to verify local forwarding."
     : status === "unavailable"
-      ? "Couldn’t verify local forwarding for this project."
+      ? "Couldn’t verify local forwarding for this project yet."
       : !sources.length ? "Add an inbound source to start local forwarding."
       : !eligible.length ? "Local forwarding requires an active source. Choose a supported source or resume a paused one."
       : null;
