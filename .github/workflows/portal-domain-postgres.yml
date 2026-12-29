@@ -3,7 +3,11 @@ on:
   push:
     paths:
       - 'apps/destinations/portal.py'
+      - 'apps/destinations/portal_provider_*.py'
+      - 'apps/destinations/models.py'
+      - 'apps/destinations/migrations/0011_portal_provider_preparation.py'
       - 'tests/test_customer_portal.py'
+      - 'tests/test_portal_provider_preparation.py'
       - 'docs/domain-connect/**'
       - '.github/workflows/portal-domain-postgres.yml'
 permissions:
@@ -45,7 +49,7 @@ jobs:
       - name: Verify exact ownership record, scoped session and concurrent revocation
         run: |
           set -euo pipefail
-          uv run pytest -q tests/test_customer_portal.py --junitxml="$RUNNER_TEMP/portal.xml"
+          uv run pytest -q tests/test_customer_portal.py tests/test_portal_provider_preparation.py --junitxml="$RUNNER_TEMP/portal.xml"
           python3 - "$RUNNER_TEMP/portal.xml" <<'PY'
           import sys
           from xml.etree import ElementTree
@@ -57,6 +61,18 @@ jobs:
               "test_revoked_session_cannot_mark_domain_verified_after_dns_lookup",
               "test_committed_membership_revocation_during_dns_lookup_prevents_verification",
               "test_domain_connect_template_only_expands_current_ownership_record",
+              "test_cloudflare_provider_contract_exact_records_and_fixed_read_request",
+              "test_provider_active_alone_not_ready_and_fresh_exact_host_evidence",
+              "test_exact_dns_cname_requires_direct_bound_target_without_alias_or_ip_inference",
+              "test_no_main_zone_or_arbitrary_origin_and_exact_domain_connect_signature_bytes",
+              "test_only_current_owner_can_reserve_exact_host_and_foreign_claim_not_disclosed",
+              "test_plan_revoked_after_dns_and_host_change_never_reserves",
+              "test_readiness_requires_current_claim_provider_binding_and_dns",
+              "test_callback_nonce_exact_session_one_time_and_independent_dns",
+              "test_callback_rejects_expired_or_replaced_challenge",
+              "test_callback_revalidates_revoked_role_after_dns",
+              "test_concurrent_claims_one_global_hostname_winner",
+              "test_concurrent_callback_consumes_exact_nonce_only_once",
           }
           assert required <= {case.attrib["name"] for case in cases}
           assert not any(case.findall("skipped") for case in cases)

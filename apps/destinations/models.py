@@ -210,3 +210,37 @@ class TestingStudioDraft(models.Model):
                 fields=["membership", "project"], name="uniq_testing_studio_member_project",
             ),
         ]
+
+
+class PortalHostedDomainClaim(models.Model):
+    """Unwired provider reservation; retained until provider cleanup is proven."""
+
+    workspace = models.OneToOneField(
+        "webhooks.Account", on_delete=models.SET_NULL, null=True, related_name="+",
+    )
+    hostname = models.CharField(max_length=234, unique=True)
+    challenge = models.UUIDField()
+    revision = models.UUIDField(default=uuid.uuid4, editable=False)
+    provider_revision = models.UUIDField()
+    zone_id = models.CharField(max_length=32)
+    cname_target = models.CharField(max_length=253)
+    provider_hostname_id = models.UUIDField(null=True, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class PortalDomainConnectAttempt(models.Model):
+    """One scoped return nonce per workspace; never stores browser credentials."""
+
+    workspace = models.OneToOneField(
+        "webhooks.Account", on_delete=models.CASCADE, related_name="+",
+    )
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="+")
+    issuer = models.ForeignKey(
+        "controlplane.ControlToken", on_delete=models.CASCADE, related_name="+",
+    )
+    hostname = models.CharField(max_length=234)
+    challenge = models.UUIDField()
+    provider_revision = models.UUIDField()
+    nonce_digest = models.CharField(max_length=64, unique=True)
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True)
