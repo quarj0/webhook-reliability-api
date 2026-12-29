@@ -7,7 +7,7 @@ import { liveRequest } from './live-dashboard-api';
 import { StatusPill } from './ui-primitives';
 import { PlanUpgradeNotice, usePlanRestriction } from './plan-upgrade';
 import { useLiveWorkspaceTeam } from './use-live-workspace-team';
-import { WorkspaceSAMLSettings } from './workspace-saml-settings';
+import { WorkspaceSSOPanel } from './workspace-saml-settings';
 
 export function WorkspaceTeamSection({
   workspaceNameInput, setWorkspaceNameInput, triggerToast, onSaveWorkspace,
@@ -111,7 +111,7 @@ export function WorkspaceTeamSection({
                         try {
                           if (!await roster.sendInvitation(email, liveInviteRole)) return;
                           setInviteEmail('');
-                          triggerToast('Invitation sent', 'The workspace invitation was sent.');
+                          triggerToast('Invitation accepted for delivery', 'The email service accepted the invitation. Inbox delivery is not confirmed.');
                         } catch (error) {
                           triggerToast('Invitation not confirmed', error.message);
                         }
@@ -169,7 +169,7 @@ export function WorkspaceTeamSection({
               </div>
 
               {live && <WorkspaceLifecycle inventory={inventory} workspaceId={activeWorkspaceTeamId} busy={workspaceSaving || roster.saving} onChange={onWorkspaceChanged} />}
-              {live && roster.team?.role === 'owner' && <WorkspaceSAMLSettings key={roster.team.id} team={roster.team} />}
+              {live && roster.team?.role === 'owner' && <WorkspaceSSOPanel key={roster.team.id} team={roster.team} />}
               <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden">
                 <table className="w-full text-left border-collapse">
                   <thead>
@@ -338,7 +338,7 @@ export function OwnershipActions({roster, m, triggerToast}) {
     } catch (error) { setTransferError(error.message); }
     finally {setFactor('');}
   }
-  return <>{m.status === 'Pending Invite' && <button type="button" disabled={!roster.team?.canInvite || !roster.canCancelInvitation(m.id) || roster.saving} className="px-2 py-1 rounded-lg border border-zinc-800" onClick={async()=>{try {if(await roster.resendInvitation(m.id)) triggerToast('Invitation resent','The replacement invitation was confirmed.');} catch(error){triggerToast('Resend not confirmed',error.message);}}}>Resend</button>}
+  return <>{m.status === 'Pending Invite' && <button type="button" disabled={!roster.team?.canInvite || !roster.canCancelInvitation(m.id) || roster.saving} className="px-2 py-1 rounded-lg border border-zinc-800" onClick={async()=>{try {if(await roster.resendInvitation(m.id)) triggerToast('Replacement accepted for delivery','The email service accepted the replacement invitation. Inbox delivery is not confirmed.');} catch(error){triggerToast('Resend not confirmed',error.message);}}}>Resend</button>}
                             {m.status === 'Active' && m.role !== 'Owner' && roster.team?.role === 'owner' && <button type="button" disabled={roster.saving} className="px-2 py-1 rounded-lg border border-zinc-800" onClick={()=>{setTransfer(m);setConfirmEmail('');setFactor('');setTransferError('');}}>Transfer ownership</button>}{transfer && roster.team?.role === 'owner' && <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"><form role="dialog" aria-modal="true" aria-label="Transfer workspace ownership" onSubmit={confirmTransfer} className="w-full max-w-md rounded-xl bg-[#111113] border border-zinc-800 p-5 space-y-4">
                 <h3 className="text-sm font-semibold">Transfer workspace ownership?</h3>
                 <p className="text-xs text-zinc-400">The recipient must have an authenticator and cannot own another active workspace. You will become an admin and both accounts will be signed out.</p>

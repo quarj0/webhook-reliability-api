@@ -8,6 +8,7 @@ import { dashboardPreflightFixture } from "./dashboard-preflight-fixture.mjs";
 import { request as httpRequest } from "node:http";
 import { billingFixture } from "./billing-upstream-fixture.mjs";
 import { analyticsFixture } from "./advanced-analytics-fixture.mjs";
+import { workspaceInvitationFixture } from "./workspace-invitation-fixture.mjs";
 import { workspaceAllowanceFixture } from "./workspace-allowance-fixture.mjs";
 import { destinationRegistrationReplayFixture } from "./destination-registration-replay-fixture.mjs";
 import { studioDraftFixture } from "./studio-draft-fixture.mjs";
@@ -72,6 +73,7 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
   }
   if (dashboardPreflightFixture(request, response)) return;
   if (analyticsFixture(request, response)) return;
+  if (await workspaceInvitationFixture(request, response)) return;
   if (workspaceAllowanceFixture(request, response)) return;
   if (await billingFixture(request, response)) return;
   if (await destinationRegistrationReplayFixture(request, response)) return;

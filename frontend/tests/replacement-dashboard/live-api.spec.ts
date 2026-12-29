@@ -630,7 +630,7 @@ test('the existing workspace team table and invite form use the live roster',asy
       writes.push(request.postDataJSON());
       if(inviteFails)return route.fulfill({status:429,json:{detail:'Invitation limit reached.'}});
       invitation=true;
-      return route.fulfill({status:201,json:{id,sent:true}});
+      return route.fulfill({status:201,json:{id,sent:true,workspace_id:workspaceId,email_dispatch:"provider_accepted",expires_at:"2027-01-05T00:00:00Z"}});
     }
     reads++;
     return route.fulfill({json:{id:workspaceId,role,canInvite:inviteAllowed,
@@ -1452,14 +1452,14 @@ test('owner transfer uses exact recipient and fresh MFA; resend confirms replace
     if(path===root+'/team')return route.fulfill({json:{id:workspaceId,role:'owner',canInvite:true,members:[{id:member,email:'recipient@example.invalid',role:'viewer'}],invitations:[{id:invitation,email:'pending@example.invalid',role:'viewer'}]}});
     if(req.method()!=='POST')return route.fulfill({status:404,json:{}});
     writes.push({path,body:req.postDataJSON()});
-    if(path===root+'/invitations/'+initial+'/resend'){invitation=renewed;return route.fulfill({status:201,json:{id:renewed,sent:true}});}
+    if(path===root+'/invitations/'+initial+'/resend'){invitation=renewed;return route.fulfill({status:201,json:{id:renewed,sent:true,workspace_id:workspaceId,email_dispatch:"provider_accepted",expires_at:"2027-01-05T00:00:00Z"}});}
     if(path===root+'/owner/transfer')return route.fulfill({status:400,json:{detail:'The new owner must enable an authenticator before transfer.'}});
     return route.fulfill({status:404,json:{}});
   });
   await page.goto('/dashboard');
   await page.locator('nav').getByRole('button',{name:/^Workspace & Team/}).click();
   await page.getByRole('button',{name:'Resend',exact:true}).click();
-  await expect(page.getByText('Invitation resent',{exact:true})).toBeVisible();
+  await expect(page.getByText('Replacement accepted for delivery',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Transfer ownership',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Transfer workspace ownership'});
   const submit=dialog.getByRole('button',{name:'Confirm transfer'});
