@@ -1056,22 +1056,25 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
         # without its current origin+nonce even if funding verification is
         # still deferred; changing the source afterwards cannot launder it.
         for change_source in (False,True):
-            with self.assertRaises(DatabaseError) as missing,transaction.atomic():
-                with connection.cursor() as cursor:
-                    cursor.execute(
-                        """INSERT INTO hookstride_data.inbound_receipts(
-                            project_id,source_id,external_id,fingerprint,routed,
-                            versioned_bearer_provider)
-                           VALUES(%s,%s,'missing-proof',sha256(convert_to('synthetic','UTF8')),0,NULL)
-                           RETURNING versioned_bearer_provider""",
-                        (project.pk,paused.pk),
-                    )
-                    self.assertEqual(cursor.fetchone(),("telegram",))
-                    if change_source:
-                        IncomingSource.objects.filter(pk=paused.pk).update(provider="custom")
-                    cursor.execute(
-                        "SET CONSTRAINTS hookstride_data.require_versioned_bearer_receipt_origin IMMEDIATE",
-                    )
+            with (
+                self.assertRaises(DatabaseError) as missing, transaction.atomic(),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    """INSERT INTO hookstride_data.inbound_receipts(
+                        project_id,source_id,external_id,fingerprint,routed,
+                        versioned_bearer_provider)
+                       VALUES(%s,%s,'missing-proof',sha256(convert_to('synthetic','UTF8')),0,NULL)
+                       RETURNING versioned_bearer_provider""",
+                    (project.pk,paused.pk),
+                )
+                self.assertEqual(cursor.fetchone(),("telegram",))
+                if change_source:
+                    IncomingSource.objects.filter(pk=paused.pk).update(provider="custom")
+                cursor.execute(
+                    "SET CONSTRAINTS "
+                    "hookstride_data.require_versioned_bearer_receipt_origin IMMEDIATE",
+                )
             self.assertEqual(missing.exception.__cause__.sqlstate,"HSB02")
             self.assertIn("versioned bearer receipt lacks current proof",str(missing.exception))
         with self.assertRaises(DatabaseError) as unstamped,transaction.atomic():
@@ -1087,31 +1090,36 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 self.assertEqual(cursor.fetchone(),(None,))
                 IncomingSource.objects.filter(pk=paused.pk).update(provider="telegram")
                 cursor.execute(
-                    "SET CONSTRAINTS hookstride_data.require_versioned_bearer_receipt_origin IMMEDIATE",
+                    "SET CONSTRAINTS "
+                    "hookstride_data.require_versioned_bearer_receipt_origin IMMEDIATE",
                 )
         self.assertEqual(unstamped.exception.__cause__.sqlstate,"HSB02")
         self.assertIn("versioned bearer receipt lacks provider stamp",str(unstamped.exception))
-        with self.assertRaises(DatabaseError) as immutable,transaction.atomic():
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """INSERT INTO hookstride_data.inbound_receipts(
-                         project_id,source_id,external_id,fingerprint,routed)
-                       VALUES(%s,%s,'missing-proof',sha256(convert_to('synthetic','UTF8')),0)
-                       RETURNING id""",
-                    (project.pk,paused.pk),
-                )
-                receipt_id=cursor.fetchone()[0]
-                cursor.execute(
-                    "UPDATE hookstride_data.inbound_receipts SET versioned_bearer_provider=NULL WHERE id=%s",
-                    (receipt_id,),
-                )
+        with (
+            self.assertRaises(DatabaseError) as immutable, transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(
+                """INSERT INTO hookstride_data.inbound_receipts(
+                     project_id,source_id,external_id,fingerprint,routed)
+                   VALUES(%s,%s,'missing-proof',sha256(convert_to('synthetic','UTF8')),0)
+                   RETURNING id""",
+                (project.pk,paused.pk),
+            )
+            receipt_id=cursor.fetchone()[0]
+            cursor.execute(
+                "UPDATE hookstride_data.inbound_receipts "
+                "SET versioned_bearer_provider=NULL WHERE id=%s",
+                (receipt_id,),
+            )
         self.assertEqual(immutable.exception.__cause__.sqlstate,"HSB02")
         self.assertIn("bearer receipt provider immutable",str(immutable.exception))
         paused.refresh_from_db()
         self.assertEqual(paused.provider,"telegram")
         with connection.cursor() as cursor:
             cursor.execute(
-                "SELECT count(*) FROM hookstride_data.inbound_receipts WHERE source_id=%s",(paused.pk,),
+                "SELECT count(*) FROM hookstride_data.inbound_receipts WHERE source_id=%s",
+                (paused.pk,),
             )
             self.assertEqual(cursor.fetchone(),(0,))
 
