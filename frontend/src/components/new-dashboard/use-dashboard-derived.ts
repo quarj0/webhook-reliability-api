@@ -9,7 +9,7 @@ import { relativeEventTime } from './delivery-telemetry';
 import { replayEntitlements, recoverPreviewEvents } from './replay-policy';
 
 export function useDashboardDerived({
-  events, live, liveEventDetail, activeProjectId, selectedEventId,
+  events, live, deadLetterQueue, liveEventDetail, activeProjectId, selectedEventId,
   logStatusFilter, logSourceFilter, logDestinationFilter, logHttpClassFilter,
   logQuery, logSearchScope, currentPlanId, endpoints, isSandboxEnv, hasProjects,
   accountDeletedScreen, setEvents, sources, sourceQuery, sourceProviderFilter,
@@ -126,11 +126,10 @@ export function useDashboardDerived({
   ]);
 
   const dlqEvents = useMemo(
-    () =>
-      envScopedEvents.filter(
+    () => live ? deadLetterQueue.events : envScopedEvents.filter(
         (e) => e.status === "Failed / DLQ" || e.status === "Retrying",
       ),
-    [envScopedEvents],
+    [envScopedEvents, live, deadLetterQueue.events],
   );
 
   const replayAccess = replayEntitlements(currentPlanId);

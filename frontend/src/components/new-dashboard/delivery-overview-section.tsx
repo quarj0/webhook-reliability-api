@@ -71,6 +71,7 @@ export interface DeliveryOverviewSectionProps {
   isSandboxEnv: boolean;
   metricsLoading?: boolean;
   liveMetrics?: LiveMetrics | null;
+  actionableQueueCount?: number | null;
   canCreateDestination?: boolean;
   canEditDestination?: boolean;
 }
@@ -97,7 +98,7 @@ export function DeliveryOverviewSection({
   onSelectEvent,
   onNavigate,
   isSandboxEnv,
-  metricsLoading, liveMetrics,
+  metricsLoading, liveMetrics, actionableQueueCount,
   canCreateDestination = true,
   canEditDestination = true,
 }: DeliveryOverviewSectionProps) {
@@ -173,9 +174,11 @@ export function DeliveryOverviewSection({
     };
     const p95 = actual?.end_to_end_p95_ms;
     const retrying = liveMetrics?.queue?.retrying;
-    const failed = liveMetrics?.queue?.failed;
+    // The retained history failure count is a cohort, not the actionable DLQ.
+    // A dedicated marker-bearing queue receipt is the only count authority.
+    const failed = actionableQueueCount;
     kpis[2] = { ...kpis[2], value: typeof p95==="number" ? `${p95.toFixed(2)}ms` : "—", delta: "", positive: false };
-    kpis[3] = { ...kpis[3], value: typeof retrying==="number" && typeof failed==="number" ? `${retrying.toLocaleString()} / ${failed.toLocaleString()}` : "—", delta: "", positive: false };
+    kpis[3] = { ...kpis[3], value: `${display(retrying)} / ${display(failed ?? undefined)}`, delta: "", positive: false };
   }
 
 
