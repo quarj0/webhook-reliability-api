@@ -150,6 +150,7 @@ def test_concurrent_explicit_handoff_queued_claimed_and_replied_once(
                  for frame in frames if frame.startswith("event: start\n"))
     payload["conversation"] = token
     payload["message"] = "I need someone to ask"
+    payload["handoff_topic"] = "billing"
 
     assert post(client, CHAT, payload, {}).status_code == 403
     assert post(
