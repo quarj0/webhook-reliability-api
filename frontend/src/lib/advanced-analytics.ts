@@ -16,7 +16,9 @@ export const failureKinds = {
   transport_or_unknown: 'Transport or unknown',
 } as const;
 export type FailureKind = keyof typeof failureKinds;
-export type Latency = { samples: number; p50: number | null; p95: number | null; p99: number | null };
+export const latencyHistogramBoundaries = [0,10,25,50,100,250,500,1000,5000,30000,null] as const;
+export type LatencyBin = {lower_ms:number;upper_ms:number|null;count:number};
+export type Latency = { samples: number; p50: number | null; p95: number | null; p99: number | null; histogram?:LatencyBin[] };
 export type Metrics = {
   events: { accepted: number; delivered: number; failed: number; pending: number; recovered_after_retry: number };
   attempts: { total: number; retried: number; with_http_status: number };
@@ -58,10 +60,34 @@ function timestamp(value: unknown): value is string {
 }
 
 function parseLatency(value: unknown, max: number): Latency | null {
-  if (!exact(value, ['samples', 'p50', 'p95', 'p99']) || !count(value.samples) || value.samples > max) return null;
+  if (!record(value) || !exact(value, ['samples','p50','p95','p99',...(Object.hasOwn(value,'histogram')?['histogram']:[])]) ||
+      !count(value.samples) || value.samples > max) return null;
   const { samples, p50, p95, p99 } = value;
-  if (samples === 0) return p50 === null && p95 === null && p99 === null ? { samples, p50, p95, p99 } : null;
-  return measurement(p50) && measurement(p95) && measurement(p99) && p50 <= p95 && p95 <= p99 ? { samples, p50, p95, p99 } : null;
+  let histogram:LatencyBin[]|undefined;
+  // Additive contract: absent means an older percentile-only receipt.
+  // Present but malformed bins invalidate the receipt, never an estimate.
+  if(Object.hasOwn(value,'histogram')){
+    if(!Array.isArray(value.histogram)||value.histogram.length!==latencyHistogramBoundaries.length-1)return null;
+    histogram=[];
+    for(const [index,bin] of value.histogram.entries()){
+      if(!exact(bin,['lower_ms','upper_ms','count'])||bin.lower_ms!==latencyHistogramBoundaries[index]||
+        bin.upper_ms!==latencyHistogramBoundaries[index+1]||!count(bin.count)||bin.count>samples)return null;
+      histogram.push({lower_ms:bin.lower_ms as number,upper_ms:bin.upper_ms as number|null,count:bin.count});
+    }
+    if(histogram.reduce((sum,bin)=>sum+bin.count,0)!==samples)return null;
+  }
+  const bins=histogram?{histogram}:{};
+  if (samples === 0) return p50 === null && p95 === null && p99 === null ? { samples, p50, p95, p99,...bins } : null;
+  if(!measurement(p50)||!measurement(p95)||!measurement(p99)||p50>p95||p95>p99)return null;
+  if(histogram){
+    // Nearest-rank percentiles are exact samples, not interpolated values.
+    for(const [percent,value] of [[50,p50],[95,p95],[99,p99]]){
+      const rank=Math.ceil(samples*percent/100);
+      let seen=0;const bin=histogram.find(item=>(seen+=item.count)>=rank);
+      if(!bin||value<bin.lower_ms||(bin.upper_ms!==null&&value>=bin.upper_ms))return null;
+    }
+  }
+  return {samples,p50,p95,p99,...bins};
 }
 
 function parseMetrics(value: Row): Metrics | null {
