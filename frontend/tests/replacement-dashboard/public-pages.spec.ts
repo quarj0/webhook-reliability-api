@@ -257,3 +257,68 @@ test("changelog publishes only curated release entries and verifies development 
   await expect(releasedSection.locator("article").first()).toHaveAttribute("id", first.id);
   await expect(releasedSection.locator("article").first()).toBeVisible();
 });
+
+const payloadBillingCopy = /(?:per\s+started\s+64\s*KiB|credits?\s+per\s+64\s*KiB|\b[1-4](?:\s*[–—-]\s*[1-4])?\s+credits?\s*\/\s*payload|payload[ -]credit calculation|payload-based credit terms|sized by uncompressed payload|larger events? may use more than one credit|uncompressed payload size|uses six credits)/i;
+
+test("all public pages keep payload-size credit calculations exclusively in Billing Policy", async ({ request, page }) => {
+  test.setTimeout(180_000);
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  const sitemap = await (await request.get("/sitemap.xml")).text();
+  const discovered = [...sitemap.matchAll(/<loc>(https:\/\/hookstride\.com[^<]*)<\/loc>/g)]
+    .map(match => new URL(match[1]).pathname);
+  const paths = [...new Set([...publicRoutes, ...discovered, "/billing", "/login"])].filter(path => path !== "/billing-policy");
+  expect(paths.filter(path => path.startsWith("/integrations/")).length).toBeGreaterThanOrEqual(100);
+  const status = await request.get("/status",{maxRedirects:0});
+  expect(status.status()).toBe(308);
+  expect(status.headers()["location"]).toBe("https://status.hookstride.com/");
+  // Audit every tracked sitemap route, including every provider guide,
+  // without taking a screenshot or exercising any external service.
+  for (let i=0;i<paths.length;i+=8) {
+    const group = paths.slice(i,i+8);
+    const html = await Promise.all(group.map(async path=>{
+      const response = await request.get(path);
+      expect(response.status(),path).toBe(200);
+      return response.text();
+    }));
+    const copy = await page.evaluate(pages=>pages.map(markup=>{
+      const doc = new DOMParser().parseFromString(markup,"text/html");
+      doc.querySelectorAll("script,style,template,noscript").forEach(el=>el.remove());
+      const walker = doc.createTreeWalker(doc.body,NodeFilter.SHOW_TEXT);
+      const text = [];
+      while(walker.nextNode())text.push(walker.currentNode.textContent || "");
+      return [doc.title,doc.querySelector('meta[name="description"]')?.getAttribute("content"),...text].join(" ").replace(/\s+/g," ");
+    }),html);
+    copy.forEach((value,index)=>expect(value,group[index]).not.toMatch(payloadBillingCopy));
+  }
+});
+
+test("simplified public copy links to the detailed policy in both system themes", async ({ page }) => {
+  await page.route("**/*", route=>new URL(route.request().url()).hostname==="127.0.0.1"?route.continue():route.abort());
+  for (const [scheme,width] of [["dark",1366],["light",320]] as const) {
+    await page.emulateMedia({colorScheme:scheme});
+    await page.setViewportSize({width,height:800});
+    for (const path of ["/","/pricing","/billing","/compare","/docs#credit-metering","/terms"]) {
+      await page.goto(path);
+      const main=page.getByRole("main");
+      await expect(main.locator('a[href="/billing-policy"]').first()).toBeVisible();
+      expect(await main.innerText(),path).not.toMatch(payloadBillingCopy);
+      await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+2);
+    }
+    await page.goto("/billing-policy");
+    const policy=page.getByRole("main");
+    await expect(policy).toContainText("For purchases under payload-based credit terms");
+    await expect(policy).toContainText("1 credit per started 64 KiB");
+    await expect(policy).toContainText("Older event-based purchases retain their original metering terms");
+    await expect(policy).toContainText("larger events may use more than one credit");
+    await expect(policy).toContainText("Lossless storage compression does not reduce the billed byte length");
+    await expect(policy).toContainText("destinations uses six credits");
+    for(const band of ["0–64 KiB","Over 64–128 KiB","Over 128–192 KiB","Over 192–256 KiB"])
+      await expect(policy.getByText(band,{exact:true})).toBeVisible();
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+2);
+    await page.goto("/docs/cli");
+    await expect(page.getByRole("main")).toContainText("64 KiB with API v1 or 256 KiB with API v2");
+    await page.goto("/docs#credit-metering");
+    await expect(page.locator("#send-events")).toContainText("256 KiB per destination");
+    await expect(page.locator("#credit-hold-send-curl")).toContainText("X-Hookstride-Accept-Held-Events: 1");
+  }
+});

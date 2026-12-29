@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { LegalSection, LegalShell } from "@/components/legal-shell";
 import { publicMetadata } from "@/lib/public-metadata";
+import { PAYLOAD_CREDIT_BANDS } from "@/lib/billing-catalog";
 
 export const metadata: Metadata = publicMetadata(
   "Billing and Refund Policy",
@@ -60,7 +61,7 @@ export default function BillingPolicyPage() {
           <Link href="/pricing" className="underline">
             Pricing
           </Link>{" "}
-          for current plan offers, credit bands, and features. Your workspace entitlement determines which offers are available. Calculator totals are estimates. Checkout shows the final price, currency, applicable taxes and purchase terms. Any applicable
+          for current plan offers, credit packages, and features. Your workspace entitlement determines which offers are available. Calculator totals are estimates. Checkout shows the final price, currency, applicable taxes and purchase terms. Any applicable
           taxes, processor charges, or price changes are shown before payment
           where required. Future offer changes do not alter the terms of completed purchases.
         </p>
@@ -114,6 +115,24 @@ export default function BillingPolicyPage() {
           the incoming gateway, one distinct accepted upstream notification is
           charged once regardless of how many destinations match. A payload
           rejected before acceptance does not consume credits.
+        </p>
+        <p>
+          Under those payload-based terms, larger events may use more than one
+          credit because each started block of data is counted. Lossless storage
+          compression does not reduce the billed byte length. The following
+          ranges apply only to purchases governed by those terms.
+        </p>
+        <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {PAYLOAD_CREDIT_BANDS.map(({ range, credits }) => (
+            <div key={range} className="min-w-0 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2">
+              <dt className="font-mono text-xs text-zinc-400">{range}</dt>
+              <dd className="text-sm font-semibold text-zinc-100">{credits} {credits === 1 ? "credit" : "credits"}</dd>
+            </div>
+          ))}
+        </dl>
+        <p>
+          For example, a 100 KiB outbound payload accepted for three
+          destinations uses six credits under these payload-based terms.
         </p>
         <p>
           Automatic retries, automatic recovery replays, and valid idempotent

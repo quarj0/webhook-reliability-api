@@ -199,14 +199,14 @@ export default function TermsPage() {
           are separate from event allowances and require opt-in. Team automatic
           renewal is optional, requires explicit consent and an eligible reusable
           card, and can be cancelled in Billing. Workspace allowances are shared
-          across projects. Under payload-based credit terms, accepted payloads
-          consume one credit per started 64 KiB of uncompressed data (minimum one
-          credit, maximum 256 KiB per payload); outbound fan-out is metered per
-          accepted destination and a distinct inbound notification is metered once
-          regardless of routing matches. Manual replays follow ordinary admission
-          metering; automatic retries, automatic recovery replays and valid
-          idempotent duplicates consume no additional credits. See the Billing and
-          Refund Policy for exhaustion, legacy and mixed-plan rules.
+          across projects. Usage for accepted events, inbound notifications
+          and replays is metered under the applicable purchase terms and the{" "}
+          <Link href="/billing-policy" className="underline">
+            Billing and Refund Policy
+          </Link>
+          . Manual replays follow ordinary admission metering; automatic retries,
+          automatic recovery replays and valid idempotent duplicates consume no
+          additional credits. See that policy for exhaustion, legacy and mixed-plan rules.
         </p>
         <p>
           Paystack or another supported checkout processor handles payment
