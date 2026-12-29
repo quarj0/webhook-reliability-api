@@ -173,7 +173,10 @@ class WorkspaceTeamView(ControlPlaneAuthenticatedView):
             base_url=invitation_origin,
         )
         return Response(
-            {"id": str(invitation.pk), "sent": True}, status=status.HTTP_201_CREATED
+            {"id": str(invitation.pk), "workspace_id": str(member.account_id),
+             "expires_at": invitation.expires_at, "sent": True,
+             "email_dispatch": "provider_accepted"}, status=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "private, no-store"}
         )
 
 
@@ -327,8 +330,10 @@ class WorkspaceResendInvitationView(ControlPlaneAuthenticatedView):
                 metadata={"replaces": str(old.pk)},
             )
         return Response(
-            {"id": str(renewed.pk), "expires_at": renewed.expires_at, "sent": True},
-            status=status.HTTP_201_CREATED,
+            {"id": str(renewed.pk), "workspace_id": str(acting.account_id),
+             "expires_at": renewed.expires_at, "sent": True,
+             "email_dispatch": "provider_accepted"},
+            status=status.HTTP_201_CREATED, headers={"Cache-Control": "private, no-store"},
         )
 
 

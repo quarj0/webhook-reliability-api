@@ -32,7 +32,7 @@ from apps.security import passwordless  # noqa: E402
 from apps.webhooks import serializers as webhook_serializers  # noqa: E402
 
 
-def capture_test_code(email, subject, body, *, html=None):
+def capture_test_code(email, subject, body, *, html=None, invitation=False):
     if not email.endswith("@example.test"):
         raise RuntimeError("CI integration server accepts only example.test mailboxes.")
     match = re.search(r"code is ([0-9]{8})\b", body)
