@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { AnalyticsSnapshot, Latency, Metrics } from '@/lib/advanced-analytics';
 
 export const numeric=(n:number)=>n.toLocaleString();
@@ -117,8 +117,39 @@ export function LatencyChart({metrics,label}:{metrics:Metrics;label:string}){
   </div>;
 }
 
+export type SeriesChoice<T extends string> = T | 'all';
+export function SeriesLegend<T extends string>({label,series,selected,onChange,scaleNote,detailNote}:{
+  label:string;series:readonly {id:T;label:string;color:string;shape?:string}[];
+  selected:SeriesChoice<T>;onChange:(selection:SeriesChoice<T>)=>void;scaleNote:string;detailNote?:string;
+}){
+  const active=series.find(item=>item.id===selected);
+  const pointerType=useRef('');
+  return <div className="space-y-2">
+    <div role="group" aria-label={label} className="flex flex-wrap items-center gap-2 text-xs">
+      {series.map(item=><button key={item.id} type="button" aria-pressed={selected==='all'||selected===item.id}
+        className={button+' inline-flex items-center gap-1.5 min-h-9 '+(selected===item.id?'ring-1 ring-indigo-400':'')}
+        onPointerDown={event=>{pointerType.current=event.pointerType;}}
+        onClick={event=>{if(pointerType.current!=='mouse'||event.detail<2)onChange(selected===item.id?'all':item.id);}}
+        onDoubleClick={()=>{const other=series.find(candidate=>candidate.id!==item.id);if(pointerType.current==='mouse'&&series.length===2&&other)onChange(other.id);}}>
+        <span aria-hidden="true" className={'h-2.5 w-2.5 shrink-0 '+item.color+' '+(item.shape??'rounded-full')}/>
+        <span className={selected!=='all'&&selected!==item.id?'line-through':''}>{item.label}</span>
+      </button>)}
+      <button type="button" className={button+' min-h-9 disabled:opacity-50 disabled:cursor-default'} disabled={selected==='all'} onClick={()=>onChange('all')}>Show all</button>
+      {detailNote&&<span className="text-zinc-400">{detailNote}</span>}
+    </div>
+    <p className="text-xs text-zinc-400">Select a legend item to isolate it; select again to restore both. Double-click with a mouse to show the other series.</p>
+    <p className="text-xs text-zinc-400" aria-live="polite">{active?`Showing only ${active.label.toLowerCase()}.`:'Showing both series.'} {scaleNote}</p>
+  </div>;
+}
+
+const retrySeries=[
+  {id:'first',label:'First-attempt completions',color:'bg-indigo-500'},
+  {id:'retry',label:'Retry completions',color:'bg-amber-600',shape:'rotate-45'},
+] as const;
 export function RetryTrendChart({rows}:{rows:AnalyticsSnapshot['retry_trend']}){
   const [active,setActive]=useState(0);
+  const [series,setSeries]=useState<SeriesChoice<'first'|'retry'>>('all');
+  const showFirst=series!=='retry',showRetry=series!=='first';
   const selected=rows[Math.min(active,rows.length-1)];
   const max=Math.max(1,...rows.flatMap(row=>[row.attempts-row.retries,row.retries]));
   const top=Math.ceil(max/2)*2;
@@ -134,30 +165,33 @@ export function RetryTrendChart({rows}:{rows:AnalyticsSnapshot['retry_trend']}){
       <div className="relative min-w-0 h-44 sm:h-56" role="group" aria-label="Attempt completions over UTC intervals">
         <svg viewBox="0 0 320 160" preserveAspectRatio="none" className="w-full h-full" aria-hidden="true">
           {[8,80,152].map(value=><line key={value} x1="0" x2="320" y1={value} y2={value} stroke="currentColor" className="text-zinc-700" strokeWidth="1" vectorEffect="non-scaling-stroke"/>)}
-          <path d={path(r=>r.attempts-r.retries)} fill="none" className="stroke-indigo-500" strokeWidth="2.5" vectorEffect="non-scaling-stroke" data-series="first"/>
-          <path d={path(r=>r.retries)} fill="none" className="stroke-amber-600" strokeWidth="2.5" strokeDasharray="5 4" vectorEffect="non-scaling-stroke" data-series="retry"/>
+          {showFirst&&<path d={path(r=>r.attempts-r.retries)} fill="none" className="stroke-indigo-500" strokeWidth="2.5" vectorEffect="non-scaling-stroke" data-series="first"/>}
+          {showRetry&&<path d={path(r=>r.retries)} fill="none" className="stroke-amber-600" strokeWidth="2.5" strokeDasharray="5 4" vectorEffect="non-scaling-stroke" data-series="retry"/>}
         </svg>
         {rows.map((row,i)=>{
           const detail=`${instant(row.start)}: ${numeric(row.attempts-row.retries)} first-attempt completions, ${numeric(row.retries)} retry completions`;
           return <button key={row.start} type="button" aria-label={detail} title={detail} onFocus={()=>setActive(i)} onMouseEnter={()=>setActive(i)} onClick={()=>setActive(i)}
             className="absolute top-0 h-full w-5 -translate-x-1/2 rounded focus-visible:outline-2 focus-visible:outline-indigo-400"
             style={{left:`${x(i)/320*100}%`}}>
-            <span className="absolute left-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-500" style={{top:`${y(row.attempts-row.retries)/160*100}%`}} aria-hidden="true"/>
-            <span className="absolute left-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 bg-amber-600" style={{top:`${y(row.retries)/160*100}%`}} aria-hidden="true"/>
+            {showFirst&&<span className="absolute left-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-500" style={{top:`${y(row.attempts-row.retries)/160*100}%`}} aria-hidden="true"/>}
+            {showRetry&&<span className="absolute left-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 bg-amber-600" style={{top:`${y(row.retries)/160*100}%`}} aria-hidden="true"/>}
           </button>;
         })}
       </div>
       <span aria-hidden="true"/>
       <div className="flex justify-between gap-2 text-[11px] text-zinc-400 font-mono min-w-0"><span>{short(rows[0].start)}</span>{rows.length>1&&<span className="text-right">{short(rows.at(-1)!.start)}</span>}</div>
     </div>
-    <div role="group" aria-label="Retry trend legend" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-zinc-400">
-      <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full bg-indigo-500"/><span>First-attempt completions</span></span>
-      <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rotate-45 bg-amber-600"/><span>Retry completions</span></span>
-      <span>Exact counts are in the table.</span>
-    </div>
+    <SeriesLegend label="Retry trend legend" series={retrySeries} selected={series} onChange={setSeries}
+      scaleNote="The original shared scale stays fixed." detailNote="Exact counts are in the table."/>
+    {rows.length>1&&<label className="flex flex-col gap-1.5 text-xs text-zinc-400">
+      Inspect UTC interval
+      <input type="range" min={0} max={rows.length-1} value={Math.min(active,rows.length-1)} onChange={event=>setActive(Number(event.currentTarget.value))}
+        aria-valuetext={instant(selected.start)} className="w-full accent-indigo-500"/>
+    </label>}
     <div role="status" className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 text-xs text-zinc-300">
       <p className="font-mono text-zinc-400">{instant(selected.start)}</p>
       <p className="mt-1">{numeric(selected.attempts)} total attempts · {numeric(selected.attempts-selected.retries)} first-attempt · {numeric(selected.retries)} retries</p>
+      {series!=='all'&&<p className="mt-1 text-zinc-400">Exact interval values include both series.</p>}
     </div>
     {rows.every(row=>row.attempts===0)&&<p className="text-xs text-zinc-400">No recorded attempt completions in this period.</p>}
   </figure>;

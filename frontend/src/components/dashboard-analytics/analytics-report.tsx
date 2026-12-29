@@ -2,7 +2,7 @@
 
 import { useId, useState, type ReactNode } from 'react';
 import { failureKinds, type AnalyticsResource, type AnalyticsSnapshot, type Latency, type Metrics } from '@/lib/advanced-analytics';
-import { CategoricalBars, ChartTable, HorizontalBars, LatencyChart, RetryTrendChart, instant, ms, numeric, rate, successRate } from './analytics-charts';
+import { CategoricalBars, ChartTable, HorizontalBars, LatencyChart, RetryTrendChart, SeriesLegend, type SeriesChoice, instant, ms, numeric, rate, successRate } from './analytics-charts';
 
 const card = 'rounded-xl bg-[#111113] border border-zinc-800 p-4 sm:p-5 min-w-0';
 const th = 'p-2.5 text-left font-medium whitespace-nowrap text-zinc-400';
@@ -136,6 +136,7 @@ const measures:ComparisonMeasure[]=[
 ];
 function PeriodComparison({ snapshot }: { snapshot: AnalyticsSnapshot }) {
   const { current, previous } = snapshot;
+  const [series,setSeries]=useState<SeriesChoice<'current'|'previous'>>('all');
   return <section className={`${card} space-y-4`} aria-labelledby="period-comparison-heading">
     <h2 id="period-comparison-heading" className="text-sm font-semibold text-zinc-100">Period comparison</h2>
     <p className="text-xs text-zinc-400">Current cohort: {instant(current.start)} to {instant(current.end)}.</p>
@@ -143,13 +144,17 @@ function PeriodComparison({ snapshot }: { snapshot: AnalyticsSnapshot }) {
       <p className="text-xs text-zinc-400">The previous full time range is outside the retained history. Comparison is unavailable.</p>}
     {previous&&<>
       <p className="text-xs text-zinc-400">Each metric has its own zero-based scale so different units are never compared on one axis. Percentages use 0–100%.</p>
+      <SeriesLegend label="Period comparison legend" series={[
+        {id:'current',label:'Current',color:'bg-indigo-500'},
+        {id:'previous',label:'Previous',color:'bg-zinc-500',shape:'rounded-sm'},
+      ]} selected={series} onChange={setSeries} scaleNote="Each metric retains the shared current and previous scale."/>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="group" aria-label="Current and previous period charts">
         {measures.filter((_,i)=>[0,1,2,4,6,9].includes(i)).map(measure=><div key={measure.name} className="rounded-lg border border-zinc-800 p-3 space-y-2 min-w-0">
           <h3 className="text-xs font-semibold">{measure.name}</h3>
-          <HorizontalBars label={`${measure.name} comparison`} unit={measure.unit} maximum={measure.maximum} empty="" rows={[
+          <HorizontalBars label={`${measure.name} comparison`} unit={measure.unit} maximum={measure.maximum??Math.max(0,measure.value(current)??0,measure.value(previous)??0)} empty="" rows={[
             {id:'current',label:'Current',value:measure.value(current),display:measure.format(current),color:'bg-indigo-500'},
             {id:'previous',label:'Previous',value:measure.value(previous),display:measure.format(previous),color:'bg-zinc-500'},
-          ]}/>
+          ].filter(row=>series==='all'||row.id===series)}/>
         </div>)}
       </div>
     </>}

@@ -148,6 +148,33 @@ for (const colorScheme of ['dark','light'] as const) for (const viewport of [{wi
     }
     expect(swatchColors[0]).not.toBe(swatchColors[1]);
     await expect(lines.nth(1)).toHaveAttribute('stroke-dasharray','5 4');
+    const first=legend.getByRole('button',{name:'First-attempt completions',exact:true});
+    const retry=legend.getByRole('button',{name:'Retry completions',exact:true});
+    const fullFirst=await retryChart.locator('path[data-series=first]').getAttribute('d');
+    const fullRetry=await retryChart.locator('path[data-series=retry]').getAttribute('d');
+    await expect(first).toHaveAttribute('aria-pressed','true');
+    await expect(retry).toHaveAttribute('aria-pressed','true');
+    await retry.click();
+    await expect(first).toHaveAttribute('aria-pressed','false');
+    await expect(retryChart.locator('path[data-series=first]')).toHaveCount(0);
+    await expect(retryChart.locator('path[data-series=retry]')).toHaveAttribute('d',fullRetry!);
+    await expect(retryChart.getByText('Showing only retry completions. The original shared scale stays fixed.')).toBeVisible();
+    await retryChart.getByRole('slider',{name:'Inspect UTC interval'}).focus();
+    await retryChart.getByRole('slider',{name:'Inspect UTC interval'}).press('End');
+    await expect(retryChart.getByRole('status')).toContainText('0 total attempts · 0 first-attempt · 0 retries');
+    await retryChart.getByRole('slider',{name:'Inspect UTC interval'}).press('Home');
+    await expect(retryChart.getByRole('status')).toContainText('5 total attempts · 3 first-attempt · 2 retries');
+    await first.focus();
+    await first.press('Enter');
+    await expect(retryChart.locator('path[data-series=retry]')).toHaveCount(0);
+    await expect(retryChart.locator('path[data-series=first]')).toHaveAttribute('d',fullFirst!);
+    await first.press('Space');
+    await expect(lines).toHaveCount(2);
+    await retry.click();
+    await expect(lines).toHaveCount(1);
+    await legend.getByRole('button',{name:'Show all'}).click();
+    await expect(lines).toHaveCount(2);
+
     await report.getByLabel('Show exact Retry trend by UTC interval table').click();
     await expect(report.getByRole('table',{name:'Retry trend by UTC interval'})).toContainText('2');
     await expect(report.getByRole('group',{name:'Destination performance chart'})).toContainText(analyticsDestination);
@@ -163,6 +190,29 @@ for (const colorScheme of ['dark','light'] as const) for (const viewport of [{wi
     await report.getByLabel('Show exact Source performance table').click();
     await expect(report.getByRole('table',{name:'Source performance'})).toBeVisible();
     await expect(report.getByRole('group',{name:'Current and previous period charts'})).toBeVisible();
+    const comparison=report.getByRole('group',{name:'Accepted HTTP events comparison'});
+    const periodLegend=report.getByRole('group',{name:'Period comparison legend'});
+    const currentWidth=await comparison.locator('li').filter({hasText:'Current'}).locator('[style]').getAttribute('style');
+    await periodLegend.getByRole('button',{name:'Current',exact:true}).click();
+    await expect(comparison.locator('li')).toHaveCount(1);
+    await expect(comparison.locator('li').locator('[style]')).toHaveAttribute('style',currentWidth!);
+    await periodLegend.getByRole('button',{name:'Current',exact:true}).dblclick();
+    await expect(comparison.locator('li')).toHaveCount(1);
+    await expect(comparison.locator('li')).toContainText('Previous');
+    await periodLegend.getByRole('button',{name:'Previous',exact:true}).dblclick();
+    await expect(comparison.locator('li')).toContainText('Current');
+    await expect(comparison.locator('li').locator('[style]')).toHaveAttribute('style',currentWidth!);
+    await expect(lines).toHaveCount(2); // independent charts
+    await retry.click();
+    const analyticsResponse=page.waitForResponse(response=>response.url().includes('/api/dashboard/live?section=advanced-analytics')&&response.status()===200);
+    await page.getByRole('button',{name:'Refresh analytics',exact:true}).click();
+    await analyticsResponse;
+    await expect(retryChart.locator('path[data-series=retry]')).toHaveAttribute('d',fullRetry!);
+    await expect(first).toHaveAttribute('aria-pressed','false');
+    await expect(comparison.locator('li')).toHaveCount(1);
+    await periodLegend.getByRole('button',{name:'Show all'}).click();
+    await expect(comparison.locator('li')).toHaveCount(2);
+
     const prior=report.getByRole('group',{name:'Previous latency distribution histogram'});
     await expect(prior.getByRole('img',{name:'10–<25 ms: 1 sample',exact:true})).toBeVisible();
     await expect(prior.getByRole('img',{name:'50–<100 ms: 1 sample',exact:true})).toBeVisible();
@@ -170,6 +220,7 @@ for (const colorScheme of ['dark','light'] as const) for (const viewport of [{wi
     await expect(page.getByText('The previous full time range is outside the retained history. Comparison is unavailable.')).toBeVisible();
     await expect(report.getByRole('group',{name:'Current and previous period charts'})).toHaveCount(0);
     await expect(report.getByRole('group',{name:'Previous latency distribution histogram'})).toHaveCount(0);
+    await expect(retryChart.locator('path[data-series]')).toHaveCount(2); // new range resets isolation
     const styles=await page.locator('.hs-dashboard').evaluate(root=>({background:getComputedStyle(root).backgroundColor,foreground:getComputedStyle(root).color,overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,regions:[...root.querySelectorAll('[role=region]')].map(r=>({scroll:r.scrollWidth,width:r.clientWidth,overflow:getComputedStyle(r).overflowX}))}));
     expect(styles.background).toBe(colorScheme==='light'?'rgb(247, 247, 249)':'rgb(9, 9, 11)');
     expect(styles.foreground).not.toBe(styles.background); expect(styles.overflow).toBeLessThanOrEqual(1);
@@ -269,4 +320,32 @@ test('older percentile-only receipts never fabricate latency bins; resource char
   await expect(groups.first()).toContainText('320 ms');
   await expect(groups.last()).toContainText('50 ms');
   await expect(report.getByRole('group',{name:'Source performance chart'}).locator('li')).toHaveCount(2);
+});
+
+test('touch legend controls isolate and restore, and a new project starts with both series',async({browser})=>{
+  const context=await browser.newContext({baseURL:'http://127.0.0.1:3213',viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+  try {
+    await context.addCookies([{name:'hookstride_web_session',value:cookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
+    const page=await context.newPage();
+    await page.goto('/dashboard/analytics');
+    const chart=page.getByTestId('retry-trend-chart');
+    const legend=chart.getByRole('group',{name:'Retry trend legend'});
+    const first=legend.getByRole('button',{name:'First-attempt completions',exact:true});
+    const retry=legend.getByRole('button',{name:'Retry completions',exact:true});
+    await first.tap();
+    await expect(chart.locator('path[data-series=retry]')).toHaveCount(0);
+    await retry.tap();
+    await expect(chart.locator('path[data-series=first]')).toHaveCount(0);
+    await retry.tap();
+    await expect(chart.locator('path[data-series]')).toHaveCount(2);
+    await first.tap();
+    await legend.getByRole('button',{name:'Show all'}).tap();
+    await expect(chart.locator('path[data-series]')).toHaveCount(2);
+    await retry.tap();
+    await page.getByLabel('Project',{exact:true}).selectOption(analyticsOtherProject);
+    await expect(page.getByText('No recorded HTTP status codes.')).toBeVisible();
+    await expect(first).toHaveAttribute('aria-pressed','true');
+    await expect(retry).toHaveAttribute('aria-pressed','true');
+    await expect(chart.locator('path[data-series]')).toHaveCount(2);
+  } finally { await context.close(); }
 });
