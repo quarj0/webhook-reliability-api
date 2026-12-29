@@ -521,6 +521,18 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 or set(allocation.project_ids) != {str(pk) for pk in scope}
             ):
                 raise GoEscrowConflict("The workspace reservation is no longer current.")
+            # accept_single_event holds the project FOR SHARE before its usage
+            # trigger locks the workspace grant. Lock the full scope in stable
+            # order first, in THIS transaction (the discovery locks are gone).
+            # Otherwise intake can hold a sibling project while waiting for our
+            # grant and prevent renewal of every scoped key in the workspace.
+            cursor.execute(
+                """SELECT id FROM hookstride_data.projects WHERE id = ANY(%s)
+                   ORDER BY id FOR NO KEY UPDATE""",
+                (list(scope),),
+            )
+            if {row[0] for row in cursor.fetchall()} != set(scope):
+                raise GoEscrowConflict("The target project scope changed during publication.")
             sealed, _, expired = _target_grant(cursor, allocation, seal=False)
             if sealed is not None or expired:
                 raise GoEscrowConflict("The target grant is sealed or expired.")
