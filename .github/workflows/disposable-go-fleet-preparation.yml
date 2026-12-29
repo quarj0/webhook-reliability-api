@@ -235,7 +235,7 @@ jobs:
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "destination-registration-replay.xml").findall(".//testcase")
           names = {case.get("name") for case in cases if len(case) == 0}
-          assert len(cases) == 8 and len(names) == 8, "destination registration PostgreSQL fixture did not pass"
+          assert len(cases) == 11 and len(names) == 11, "destination registration PostgreSQL fixture did not pass"
           assert "test_concurrent_workspace_downgrade_blocks_registration_before_insert" in names
           PY
       - name: Verify interim Team downgrade against real source and Go paid grant

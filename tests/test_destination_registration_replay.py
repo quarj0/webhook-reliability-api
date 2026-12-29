@@ -1,5 +1,6 @@
 """Register HTTP destination and outage policy in one authorized transaction."""
 
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Event
@@ -13,10 +14,14 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
+from apps.billing.models import WorkspaceEnterpriseContract
 from apps.billing.plan_policy import AUTO_REPLAY_ON_RECOVERY, AUTO_REPLAY_SCHEDULED
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
 from apps.destinations.models import ProjectReplayRuntime
+from apps.security.models import (
+    WorkspaceSAMLBinding, WorkspaceSAMLConfiguration, WorkspaceSAMLSession,
+)
 from apps.webhooks.models import Account, Endpoint, Project
 
 
@@ -42,7 +47,7 @@ class DestinationRegistrationReplayFixture:
         UserMFA.objects.create(
             user=self.owner, encrypted_secret="fixture-only", confirmed_at=timezone.now(),
         )
-        _, self.token = ControlToken.issue(
+        self.token_row, self.token = ControlToken.issue(
             user=self.owner, name="Tests", expires_at=timezone.now()+timedelta(hours=1),
             mfa_verified=True,
         )
@@ -164,6 +169,66 @@ class DestinationRegistrationReplayTests(DestinationRegistrationReplayFixture, T
 
         self.reachable.side_effect = demote
         self.assertEqual(self.post(**self.configured()).status_code, 403)
+        self.assertFalse(Endpoint.objects.exists())
+
+    def test_revoked_token_after_reachability_cannot_register(self):
+        self.receipt()
+
+        def revoke(*unused):
+            self.token_row.revoke()
+
+        self.reachable.side_effect = revoke
+        self.assertEqual(self.post(**self.configured()).status_code, 401)
+        self.assertFalse(Endpoint.objects.exists())
+
+    def test_current_saml_binding_revoked_after_reachability_cannot_register(self):
+        self.receipt()
+        now = timezone.now()
+        contract = WorkspaceEnterpriseContract.objects.create(
+            workspace=self.account, reference="synthetic-registration-saml",
+            valid_from=now-timedelta(days=1), valid_until=now+timedelta(days=1),
+        )
+        config = WorkspaceSAMLConfiguration.objects.create(
+            account=self.account, enterprise_contract=contract,
+            certificate_expires_at=now+timedelta(days=1),
+        )
+        binding = WorkspaceSAMLBinding.objects.create(
+            membership=self.member, configuration=config, configuration_revision=config.revision,
+            trust_updated_at=config.updated_at, subject_digest="a"*64,
+            membership_updated_at=self.member.updated_at,
+        )
+        UserMFA.objects.filter(user=self.owner).update(confirmed_at=now-timedelta(minutes=1))
+        prefix = uuid4().hex[:16]
+        raw = f"whrsam_{prefix}_synthetic-registration"
+        token = ControlToken.objects.create(
+            user=self.owner, name="Dashboard session", login_method=ControlToken.LoginMethod.SAML,
+            prefix=prefix, token_hash=hashlib.sha256(raw.encode()).hexdigest(), last_four=raw[-4:],
+            mfa_verified_at=now, expires_at=now+timedelta(minutes=30),
+        )
+        WorkspaceSAMLSession.objects.create(
+            token=token, binding=binding, configuration_revision=config.revision,
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+
+        def revoke(*unused):
+            WorkspaceSAMLBinding.objects.filter(pk=binding.pk).update(
+                invalidated_at=timezone.now(),
+            )
+
+        self.reachable.side_effect = revoke
+        response = self.post(**self.configured())
+        self.assertIn(response.status_code, (401, 403), response.data)
+        # Reaching the callback proves the original authenticated SAML scope
+        # was accepted before trust was invalidated.
+        self.reachable.assert_called_once()
+        self.assertFalse(Endpoint.objects.exists())
+
+    def test_delivery_contract_capability_rechecked_under_registration_lock(self):
+        self.receipt()
+        with patch("apps.destinations.api_views.atomic_destination_contract_available",
+                   side_effect=[True, False]):
+            response = self.post(**self.configured(), delivery_contract={"auth_mode": "signed"})
+        self.assertEqual(response.status_code, 400, response.data)
         self.assertFalse(Endpoint.objects.exists())
 
     def test_polling_rejects_any_explicit_outage_settings(self):
