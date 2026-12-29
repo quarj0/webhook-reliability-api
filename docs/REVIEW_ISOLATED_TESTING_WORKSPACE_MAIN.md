@@ -20,5 +20,7 @@ The explicit scheduler addition changes config/settings.py, a deliberately
 protected host classifier path. Do not merge or activate this runtime until
 the exact reviewed scheduler compatibility, deployed prerequisite schema and
 owner-approved rollout path are verified. This is not authority to widen the
-classifier for arbitrary settings. The durable Testing Studio draft and real
-Production keyless dispatch remain separate runtime contracts.
+classifier for arbitrary settings. Durable Studio configuration is an additional encrypted, revision-fenced
+preference only (separate Testing and Production actor/environment AAD). A
+saved draft is not a delivery or quota change. Real Production keyless dispatch
+and actual managed Testing network delivery remain separate runtime contracts.
