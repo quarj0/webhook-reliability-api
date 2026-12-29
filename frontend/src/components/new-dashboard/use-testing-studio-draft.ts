@@ -49,8 +49,13 @@ export function useTestingStudioDraft(actor:string, workspace:string, project:st
         if (!controller.signal.aborted) setPhase("unavailable");
       }
     };
+    const reauthorizeRestoredPage = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener("pageshow", reauthorizeRestoredPage);
     void restore();
     return () => {
+      window.removeEventListener("pageshow", reauthorizeRestoredPage);
       controller.abort();
       if (lifetime.current === controller) {
         cursor.current = null;
