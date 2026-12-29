@@ -269,6 +269,93 @@ CREATE CONSTRAINT TRIGGER require_versioned_bearer_origin_nonce
  AFTER INSERT ON hookstride_data.versioned_bearer_receipt_origins
  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION hookstride_data.require_versioned_bearer_origin_nonce();
 
+-- Reciprocal receipt witness: once a project has versioned lineage, every
+-- bearer-provider receipt must commit an exact fresh origin and nonce in
+-- the same transaction as its independent funding/hold witness. Capture
+-- provider identity at INSERT (not a mutable deferred source lookup).
+ALTER TABLE hookstride_data.inbound_receipts
+ ADD COLUMN versioned_bearer_provider text
+ CHECK(versioned_bearer_provider IN('telegram','chargebee'));
+
+CREATE FUNCTION hookstride_data.stamp_versioned_bearer_receipt_provider()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $guard$
+DECLARE project_target uuid; current_target uuid; source_provider text; workspace uuid;
+BEGIN
+ IF TG_OP='UPDATE' THEN
+   IF NEW.versioned_bearer_provider IS DISTINCT FROM OLD.versioned_bearer_provider
+      OR (OLD.versioned_bearer_provider IS NOT NULL AND
+        (NEW.id,NEW.project_id,NEW.source_id,NEW.external_id,NEW.fingerprint,
+         NEW.routed,NEW.accepted_at,NEW.versioned_acceptance_xid)
+        IS DISTINCT FROM (OLD.id,OLD.project_id,OLD.source_id,OLD.external_id,OLD.fingerprint,
+         OLD.routed,OLD.accepted_at,OLD.versioned_acceptance_xid))
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer receipt provider immutable'; END IF;
+   RETURN NEW;
+ END IF;
+ NEW.versioned_bearer_provider:=NULL;
+ SELECT p.versioned_billing_target_id,s.account_id INTO project_target,workspace
+ FROM hookstride_data.projects p LEFT JOIN public.webhooks_project s ON s.id=p.id
+ WHERE p.id=NEW.project_id;
+ IF project_target IS NULL THEN RETURN NEW; END IF;
+ IF workspace IS NULL OR NOT pg_try_advisory_xact_lock(
+      hashtextextended('hookstride-go-escrow:'||workspace::text,0))
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer source scope busy'; END IF;
+ SELECT p.versioned_billing_target_id INTO current_target
+ FROM hookstride_data.projects p JOIN public.webhooks_project s ON s.id=p.id
+ WHERE p.id=NEW.project_id AND s.account_id=workspace FOR SHARE OF p,s NOWAIT;
+ IF current_target IS DISTINCT FROM project_target
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer source scope differs'; END IF;
+ SELECT src.provider INTO source_provider
+ FROM public.ingress_incomingsource src
+ WHERE src.id=NEW.source_id AND src.project_id=NEW.project_id FOR SHARE NOWAIT;
+ IF source_provider IN('telegram','chargebee')
+ THEN NEW.versioned_bearer_provider:=source_provider; END IF;
+ RETURN NEW;
+EXCEPTION WHEN lock_not_available THEN
+ RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer source scope busy';
+END;
+$guard$;
+REVOKE ALL ON FUNCTION hookstride_data.stamp_versioned_bearer_receipt_provider() FROM PUBLIC;
+CREATE TRIGGER stamp_versioned_bearer_receipt_provider
+ BEFORE INSERT OR UPDATE ON hookstride_data.inbound_receipts
+ FOR EACH ROW EXECUTE FUNCTION hookstride_data.stamp_versioned_bearer_receipt_provider();
+
+CREATE FUNCTION hookstride_data.require_versioned_bearer_receipt_origin()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $guard$
+DECLARE project_target uuid; workspace uuid; current_provider text;
+BEGIN
+ SELECT p.versioned_billing_target_id,s.account_id,src.provider INTO project_target,workspace,current_provider
+ FROM hookstride_data.projects p JOIN public.webhooks_project s ON s.id=p.id
+ LEFT JOIN public.ingress_incomingsource src ON src.project_id=s.id AND src.id=NEW.source_id
+ WHERE p.id=NEW.project_id;
+ IF NEW.versioned_bearer_provider IS NULL THEN
+   -- A source inserted or reclassified afterwards cannot create an
+   -- unstamped bearer receipt in the same transaction either.
+   IF project_target IS NOT NULL AND current_provider IN('telegram','chargebee')
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned bearer receipt lacks provider stamp'; END IF;
+   RETURN NULL;
+ END IF;
+ IF project_target IS NULL OR workspace IS NULL
+    OR NEW.versioned_acceptance_xid IS DISTINCT FROM pg_current_xact_id()
+    OR NOT EXISTS(SELECT FROM hookstride_data.versioned_bearer_receipt_origins o
+       JOIN hookstride_data.versioned_bearer_edge_nonces n ON n.nonce=o.first_nonce
+       WHERE o.receipt_id=NEW.id AND o.project_id=NEW.project_id AND o.source_id=NEW.source_id
+         AND o.external_key=NEW.external_id AND o.fingerprint=NEW.fingerprint
+         AND o.workspace_id=workspace AND o.target_id=project_target AND o.provider=NEW.versioned_bearer_provider
+         AND o.acceptance_xid=NEW.versioned_acceptance_xid
+         AND n.receipt_id=o.receipt_id AND n.proof_digest=o.first_proof_digest
+         AND n.proof_xid=o.acceptance_xid AND NOT n.duplicate
+         AND n.runtime_manifest_digest=o.runtime_manifest_digest
+         AND n.edge_profile_sha256=o.edge_profile_sha256)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='versioned bearer receipt lacks current proof'; END IF;
+ RETURN NULL;
+END;
+$guard$;
+REVOKE ALL ON FUNCTION hookstride_data.require_versioned_bearer_receipt_origin() FROM PUBLIC;
+CREATE CONSTRAINT TRIGGER require_versioned_bearer_receipt_origin
+ AFTER INSERT ON hookstride_data.inbound_receipts
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+ EXECUTE FUNCTION hookstride_data.require_versioned_bearer_receipt_origin();
+
 CREATE FUNCTION hookstride_data.versioned_bearer_proof_tables_private()
 RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $acl$
 DECLARE owner_oid oid; relation oid; fn oid; caller oid; wrapper oid;
@@ -310,6 +397,8 @@ BEGIN
    'hookstride_data.guard_versioned_bearer_origin()'::regprocedure::oid,
    'hookstride_data.guard_versioned_bearer_nonce()'::regprocedure::oid,
    'hookstride_data.require_versioned_bearer_origin_nonce()'::regprocedure::oid,
+   'hookstride_data.require_versioned_bearer_receipt_origin()'::regprocedure::oid,
+   'hookstride_data.stamp_versioned_bearer_receipt_provider()'::regprocedure::oid,
    'hookstride_data.versioned_bearer_proof_tables_private()'::regprocedure::oid,
    'hookstride_data.bind_versioned_bearer_receipt(uuid,uuid,uuid,bytea,text,text,text,text,uuid,boolean,uuid,bytea,timestamptz,text,text)'::regprocedure::oid,
    'hookstride_data.versioned_bearer_proof_role()'::regprocedure::oid,

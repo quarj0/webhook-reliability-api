@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, time, timedelta
 
 from django.db import DatabaseError, transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
@@ -61,7 +62,13 @@ def workspace_downgrade_state(workspace_id, *, team=None, plan=None):
         state = "retain_flex"
     elif ProjectSubscription.objects.filter(
         project__account_id=workspace_id, project__environment=Project.Environment.PRODUCTION,
-        provider=ProjectSubscription.Provider.DIRECT, plan_code="flex",
+        provider=ProjectSubscription.Provider.DIRECT,
+    ).filter(
+        Q(plan_code="flex")
+        # A Flex purchase can survive in metadata on the same subscription
+        # after Team activation. Never advertise those credits as spendable
+        # or promise an unconditional Free fallback while they are dormant.
+        | Q(plan_code__in=["team", "free"], metadata__flex_credits__gt=0)
     ).exists():
         # The legacy entitlement deliberately suspends default Free authority
         # after an inactive direct Flex history. Do not market a Free fallback
