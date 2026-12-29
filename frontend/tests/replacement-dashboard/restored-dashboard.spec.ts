@@ -1505,12 +1505,12 @@ test("Team Free card uses explicit scoped nonrenewal and never changes paid acce
       method:"POST",path:"/api/control/projects/11111111-1111-1111-1111-111111111111/billing/workspace-downgrade",
       body:{target_plan:"free",expected_paid_until:"2027-01-27T18:56:23Z",confirm:true},
     }]);
-    await expect(renewal.getByRole("button",{name:"Enable",exact:true})).toBeVisible();
+    await expect(renewal.getByRole("button",{name:"Enable",exact:true})).toHaveCount(0);
     await expect(button).toHaveCount(0);
   }finally{await context.close();}
 });
 
-test("Compact Team Disable confirms existing authority; already-off sandbox Enable explains ineligibility",async({browser})=>{
+test("Compact Team Disable confirms existing authority; one-time USD checkout explains manual renewal",async({browser})=>{
   const enabled=await teamBillingBrowser(browser,"disable");
   try{
     await expect(enabled.renewal.getByRole("button",{name:"Disable",exact:true})).toBeVisible();
@@ -1520,7 +1520,8 @@ test("Compact Team Disable confirms existing authority; already-off sandbox Enab
       await dialog.accept();
     });
     await enabled.renewal.getByRole("button",{name:"Disable",exact:true}).click();
-    await expect(enabled.renewal.getByRole("button",{name:"Enable",exact:true})).toBeVisible();
+    await expect(enabled.renewal.getByRole("button",{name:"Disable",exact:true})).toHaveCount(0);
+    await expect(enabled.renewal.getByRole("button",{name:"Enable",exact:true})).toHaveCount(0);
     expect(enabled.mutations).toEqual([{
       method:"DELETE",path:"/api/control/projects/11111111-1111-1111-1111-111111111111/billing/workspace-team-renewal",body:null,
     }]);
@@ -1536,9 +1537,9 @@ test("Compact Team Disable confirms existing authority; already-off sandbox Enab
     await expect(off.renewal.getByText(/Free event capacity may not restore until/)).toHaveCount(1);
     await expect(off.renewal).toContainText("up to 24 hours when credit holding is available");
     await expect(off.free.getByRole("button",{name:"Downgrade to Free"})).toHaveCount(0);
-    await off.renewal.getByRole("button",{name:"Enable",exact:true}).click();
-    await expect(off.renewal).toContainText("Automatic renewal is not supported by the current USD checkout");
-    await expect(off.renewal).toContainText(/USD\s*35\.00 per 30 days/);
+    await expect(off.renewal.getByRole("button",{name:"Enable",exact:true})).toHaveCount(0);
+    await expect(off.renewal).toContainText("USD checkout supports one-time payments only");
+    await expect(off.renewal).toContainText("select Team again");
     await expect(off.renewal.getByRole("button",{name:"Review Team checkout"})).toHaveCount(0);
     expect(off.mutations).toEqual([]);
   }finally{await off.context.close();}
