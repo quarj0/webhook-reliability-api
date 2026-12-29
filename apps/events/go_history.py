@@ -1,12 +1,12 @@
 """Read-only access to Go delivery history after Django checks project membership."""
 
-import asyncio
 import json
 from contextlib import suppress
 from time import monotonic
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import anyio
 import httpx
 from asgiref.sync import async_to_sync
 from django.conf import settings
@@ -143,13 +143,16 @@ def private_history_v2_url(path):
 async def _bounded_private_response(url, params, headers, *, timeout, cap, analytics=False):
     # One cancellation scope covers DNS, connect, headers, every body chunk
     # and stream cleanup. A peer cannot extend it by trickling bytes.
-    async with asyncio.timeout(timeout):
+    with anyio.fail_after(timeout):
         async with httpx.AsyncClient(
             timeout=timeout, follow_redirects=False, trust_env=False,
         ) as client:
-            async with client.stream("GET", url, params=params, headers=headers) as response:
+            async with client.stream(
+                "GET", url, params=params, headers={**headers, "Accept-Encoding": "identity"},
+            ) as response:
                 if (response.headers.get_list("X-Hookstride-Data-Plane") != ["go"]
-                        or response.headers.get_list("X-Hookstride-Private-History-V2") != ["1"]):
+                        or response.headers.get_list("X-Hookstride-Private-History-V2") != ["1"]
+                        or response.headers.get_list("Content-Encoding") not in ([], ["identity"])):
                     raise GoHistoryUnavailable
                 status = response.status_code
                 if status == 400:
@@ -158,7 +161,7 @@ async def _bounded_private_response(url, params, headers, *, timeout, cap, analy
                     raise GoHistoryUnavailable
                 body = bytearray()
                 limit = cap if status == 200 else 1024
-                async for chunk in response.aiter_bytes():
+                async for chunk in response.aiter_raw():
                     if len(body) + len(chunk) > limit:
                         raise GoHistoryUnavailable
                     body.extend(chunk)
@@ -185,7 +188,7 @@ def bounded_private_json(project, path, params, *, timeout, cap, analytics=False
                 raise AnalyticsWindowTooLarge
             raise GoHistoryUnavailable
         return value
-    except (TimeoutError, httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
+    except (TimeoutError, httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, RecursionError):
         raise GoHistoryUnavailable from None
 
 

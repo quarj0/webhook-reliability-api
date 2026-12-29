@@ -66,7 +66,10 @@ def transport(monkeypatch, scope, function, *, analytics=False):
     real_client = httpx.AsyncClient
 
     async def async_response(request):
-        return await sync_to_async(response, thread_sensitive=True)(request)
+        assert request.headers["Accept-Encoding"] == "identity"
+        value = await sync_to_async(response, thread_sensitive=True)(request)
+        return httpx.Response(value.status_code, headers=value.headers,
+                              stream=httpx.ByteStream(value.content))
 
     def make_client(**kwargs):
         return real_client(transport=httpx.MockTransport(async_response), **kwargs)
@@ -322,3 +325,39 @@ def test_private_read_has_total_deadline_and_closes_trickle(scope, monkeypatch):
             go_history.bounded_private_json(scope[1], path, {}, timeout=0.06, cap=4096)
         assert monotonic() - started < 0.5
     assert closed == [True, True]
+
+    async def compressed(request):
+        return httpx.Response(200, headers={
+            "X-Hookstride-Data-Plane": "go",
+            "X-Hookstride-Private-History-V2": "1",
+            "Content-Encoding": "gzip",
+        }, stream=Trickle())
+
+    monkeypatch.setattr(go_history.httpx, "AsyncClient", lambda **kwargs:
+                        real_client(transport=httpx.MockTransport(compressed), **kwargs))
+    with pytest.raises(go_history.GoHistoryUnavailable):
+        go_history.bounded_private_json(scope[1], "delivery-metrics/", {}, timeout=1, cap=4096)
+    assert closed == [True, True, True]
+
+    async def oversized(request):
+        return httpx.Response(200, headers={
+            "X-Hookstride-Data-Plane": "go",
+            "X-Hookstride-Private-History-V2": "1",
+        }, stream=httpx.ByteStream(b"x" * 4097))
+
+    monkeypatch.setattr(go_history.httpx, "AsyncClient", lambda **kwargs:
+                        real_client(transport=httpx.MockTransport(oversized), **kwargs))
+    with pytest.raises(go_history.GoHistoryUnavailable):
+        go_history.bounded_private_json(scope[1], "workspace-allowance/", {}, timeout=1, cap=4096)
+
+
+    async def deeply_nested(request):
+        return httpx.Response(200, headers={
+            "X-Hookstride-Data-Plane": "go",
+            "X-Hookstride-Private-History-V2": "1",
+        }, stream=httpx.ByteStream(b"[" * 1500 + b"0" + b"]" * 1500))
+
+    monkeypatch.setattr(go_history.httpx, "AsyncClient", lambda **kwargs:
+                        real_client(transport=httpx.MockTransport(deeply_nested), **kwargs))
+    with pytest.raises(go_history.GoHistoryUnavailable):
+        go_history.bounded_private_json(scope[1], "workspace-allowance/", {}, timeout=1, cap=4096)
