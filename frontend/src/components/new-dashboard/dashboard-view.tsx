@@ -74,6 +74,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     handleRotateEndpointSecret,
     handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret,
     secretAction, rotationUnconfirmed, secretReauthRequired,
+    activeStepup, stepupCode, setStepupCode, stepupError, startStepup, submitStepup, closeStepup, liveDestinationBusy,
     handleCreateDestination,
     handleCreateProject,
     handleConfirmDeleteProject,
@@ -805,6 +806,14 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     handleCopyEndpointSecret={handleCopyEndpointSecret}
                     hideEndpointSecret={hideEndpointSecret}
                     secretAction={secretAction}
+                    activeStepup={activeStepup}
+                    stepupCode={stepupCode}
+                    setStepupCode={setStepupCode}
+                    stepupError={stepupError}
+                    startStepup={startStepup}
+                    submitStepup={submitStepup}
+                    closeStepup={closeStepup}
+                    liveDestinationBusy={liveDestinationBusy}
                     rotationUnconfirmed={rotationUnconfirmed}
                     secretReauthRequired={secretReauthRequired}
                     handleUpdateEndpointAutoReplay={

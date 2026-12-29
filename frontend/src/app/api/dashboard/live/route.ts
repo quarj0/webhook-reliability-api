@@ -596,16 +596,36 @@ async function destinationMutation(token: string, body: Row) {
   const action = body.destination_action;
   const projectId = body.project_id;
   if (typeof projectId !== "string" || !uuid.test(projectId) ||
-      !["create", "edit", "status", "auto_replay", "delete", "rotate", "reveal"].includes(String(action))) return failure(400);
+      !["create", "edit", "status", "auto_replay", "delete", "rotate", "reveal", "challenge"].includes(String(action))) return failure(400);
   const common = ["destination_action", "project_id"];
   const replayFields = ["auto_replay_enabled", "auto_replay_trigger", "auto_replay_max_replays"];
   const allowed = action === "create" ? [...common, "name", "url", "signing_protocol", "transport", ...replayFields] :
     [...common, "destination_id", ...(action === "edit" ? ["name", "url"] :
       action === "status" ? ["is_active"] : action === "auto_replay" ? ["auto_replay_enabled"] :
-      action === "delete" ? ["confirmation_name"] : action === "rotate" ? ["confirm", "expected_updated_at"] : [])];
+      action === "delete" ? ["confirmation_name"] : action === "rotate" ? ["confirm", "expected_updated_at", "challenge", "code"] :
+      action === "reveal" ? ["challenge","code"] : action === "challenge" ? ["operation","expected_updated_at","confirm"] : [])];
   if (Object.keys(body).some(k => !allowed.includes(k))) return failure(400);
   const id = body.destination_id;
   if (action !== "create" && (typeof id !== "string" || !uuid.test(id))) return failure(400);
+  if (action === "challenge") {
+    if (!["reveal","rotate"].includes(String(body.operation)) ||
+        typeof body.expected_updated_at !== "string" || body.expected_updated_at.length > 40 ||
+        !Number.isFinite(Date.parse(body.expected_updated_at)) ||
+        (body.operation === "rotate" ? body.confirm !== true : "confirm" in body)) return failure(400);
+    try {
+      const response = await djangoFetch(
+        "/control/v2/projects/" + projectId + "/destinations/" + id + "/dashboard-secret-challenge/",
+        {method:"POST", signal:AbortSignal.timeout(15000), body:JSON.stringify({
+          operation:body.operation, expected_updated_at:body.expected_updated_at,
+          ...(body.operation === "rotate" ? {confirm:true} : {}),
+        })}, token);
+      const data:unknown = await response.json().catch(()=>null);
+      if (response.status !== 201) return failure(response.status);
+      if (!record(data) || typeof data.challenge !== "string" || !uuid.test(data.challenge) ||
+          !["totp","email"].includes(String(data.method)) || data.expires_in !== 300) return failure(502);
+      return reply({challenge:data.challenge, method:data.method, expires_in:300},201);
+    } catch { return failure(503); }
+  }
   // The dedicated dashboard action validates current browser session, exact
   // Production scope, HTTP endpoint and role in one locked source transaction.
   // No sequential inventory/detail/OPTIONS requests or fallback to legacy rotate.
@@ -614,6 +634,10 @@ async function destinationMutation(token: string, body: Row) {
         typeof body.expected_updated_at !== "string" ||
         body.expected_updated_at.length > 40 || !Number.isFinite(Date.parse(body.expected_updated_at))))
       return failure(400);
+    const hasProof = "challenge" in body || "code" in body;
+    if (hasProof && (typeof body.challenge !== "string" || !uuid.test(body.challenge) ||
+        typeof body.code !== "string" || !/^[0-9]{6}(?:[0-9]{2})?$/.test(body.code))) return failure(400);
+    const proof = hasProof ? {challenge:body.challenge,code:body.code} : {};
     const uncertain = () => reply({detail: action === "rotate"
       ? "Rotation outcome unavailable. Refresh and verify the current signing secret before trying again."
       : "Signing secret unavailable. Try again."}, 503);
@@ -621,10 +645,13 @@ async function destinationMutation(token: string, body: Row) {
       const response = await djangoFetch(
         "/control/v2/projects/" + projectId + "/destinations/" + id + "/dashboard-" + action + "-secret/",
         {method:"POST", signal:AbortSignal.timeout(15000), body:JSON.stringify(action === "rotate"
-          ? {confirm:true, expected_updated_at:body.expected_updated_at} : {})}, token);
+          ? {confirm:true, expected_updated_at:body.expected_updated_at,...proof} : proof)}, token);
       const data: unknown = await response.json().catch(() => null);
       if (response.status === 403 && record(data) && data.code === "DESTINATION_REAUTH_REQUIRED")
-        return reply({detail:"Sign in again to verify this sensitive action.", code:data.code}, 403);
+        return reply({detail:"Verify this sensitive action.", code:data.code,
+          ...(["totp","email"].includes(String(data.method)) ? {method:data.method} : {})}, 403);
+      if (response.status === 403 && hasProof)
+        return reply({detail:"Invalid, expired or unavailable verification.",code:"DESTINATION_VERIFICATION_INVALID"},403);
       if (response.status === 409 && action === "rotate")
         return reply({detail:"Destination changed or rotation unavailable. Verify the current signing secret before retrying."}, 409);
       if (!response.ok) return response.status >= 500 ? uncertain() : failure(response.status);

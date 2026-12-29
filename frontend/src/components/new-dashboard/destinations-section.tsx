@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { PlanUpgradeNotice, usePlanRestriction, usePlanRestrictionResolver } from './plan-upgrade';
 import { DestinationIdRow } from './destination-id-row';
+import { DestinationSecretStepupDialog } from './destination-secret-stepup-dialog';
 import { DestinationHealth } from "./destination-health";
 import { DestinationMTLS } from './destination-mtls';
 import { SignedDestinationTest } from './signed-destination-test';
@@ -21,6 +22,7 @@ export function DestinationsSection({
   activeProjectId, setRevealedSecrets,
   handleRotateEndpointSecret, handleUpdateEndpointAutoReplay, copyToClipboard, copiedId,
   handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret, secretAction, rotationUnconfirmed, secretReauthRequired,
+  activeStepup, stepupCode, setStepupCode, stepupError, startStepup, submitStepup, closeStepup, liveDestinationBusy,
   testRequestIds,
 }) {
   const [policyDrafts, setPolicyDrafts] = useState({});
@@ -34,6 +36,10 @@ export function DestinationsSection({
   const testKey = testDestination ? `${testDestination.projectId}:${testDestination.id}` : null;
   return (
                 <div className="space-y-4">
+                  {live && activeStepup && <DestinationSecretStepupDialog
+                    pending={activeStepup} code={stepupCode} setCode={setStepupCode}
+                    error={stepupError} start={startStepup} submit={submitStepup}
+                    close={closeStepup} busy={liveDestinationBusy}/>}
                   {live && secretReauthRequired && <div role="status" className="rounded-lg border border-zinc-800 p-3 text-xs text-zinc-300">
                     Sign in again to verify sensitive signing-secret actions. <a className="underline text-indigo-400" href={"/login?next=" + encodeURIComponent("/dashboard?mode=production&section=destinations&destination_project=" + activeProjectId)}>Sign in again</a>
                   </div>}
