@@ -4,15 +4,46 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-var errCreditHoldFull = errors.New("credit hold buffer full")
+var (
+	errCreditHoldFull = errors.New("credit hold buffer full")
+	errCreditHoldBusy = errors.New("credit hold capacity is busy")
+)
 
 const heldCreditStatus = "held_for_credits"
+
+// Bound exhausted-credit work in each serving process: the ordinary API
+// shares its pool with native inbound, and the dedicated mTLS process has
+// its own pool and lane. PostgreSQL arbitrates exact limits across the fleet.
+type creditHoldWriterLane struct{ active atomic.Int32 }
+
+var processCreditHoldLane creditHoldWriterLane
+
+func (s postgresStore) tryCreditHoldLane() func() {
+	return processCreditHoldLane.try(s.db.Stat().MaxConns())
+}
+
+func (lane *creditHoldWriterLane) try(writers int32) func() {
+	// At the deployed 12 writers that is two slots. Run fewer on small
+	// pools, and reserve no hold slot when there is no funded headroom.
+	if writers < 2 {
+		return nil
+	}
+	limit := min(2, max(1, writers/6))
+	active := lane.active.Load()
+	if active >= limit || !lane.active.CompareAndSwap(active, active+1) {
+		// Even racing another ready writer is backpressure. Never spin
+		// or queue while the caller is retaining a shared writer.
+		return nil
+	}
+	return func() { lane.active.Add(-1) }
+}
 
 type creditHold struct {
 	id      string
@@ -27,6 +58,8 @@ func creditHoldFailure(err error) error {
 			return errQuota
 		case "HS430":
 			return errCreditHoldFull
+		case "HS432":
+			return errCreditHoldBusy
 		}
 	}
 	return err

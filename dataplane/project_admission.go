@@ -140,10 +140,20 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 	var local func()
 	status := http.StatusServiceUnavailable
 	if a.localQueue != nil {
-		ctx,cancel:=context.WithTimeout(r.Context(),a.localWait)
-		local=a.localQueue.acquire(ctx,project)
+		ctx, cancel := context.WithTimeout(r.Context(), a.localWait)
+		local = a.localQueue.acquire(ctx, project)
+		if local == nil {
+			q := a.localQueue
+			q.mu.Lock()
+			if slot := q.projects[project]; slot != nil && q.perProject > 0 && slot.active >= q.perProject {
+				status = http.StatusTooManyRequests
+			}
+			q.mu.Unlock()
+		}
 		cancel()
-	} else { local,status=a.acquire(project) }
+	} else {
+		local, status = a.acquire(project)
+	}
 	if local == nil {
 		a.reject(w, status, "project_slots")
 		return nil
@@ -310,5 +320,17 @@ func newRuntimeAdmission(ingress postgresStore, bounded bool) *projectAdmission 
 	if bounded {
 		gate.enableBoundedAuthWait(250*time.Millisecond, 8, 4)
 	}
+	return gate
+}
+
+// newDefaultRuntimeAdmission protects shared API capacity without a customer
+// feature flag or a fixed per-project request rate. Each mutation still resolves
+// and verifies its canonical project and scope; all queued work is bounded.
+func newDefaultRuntimeAdmission(ingress postgresStore) *projectAdmission {
+	// Bounded request slots allow eligible same-route writes to batch while
+	// the writer pool remains at its separately configured connection budget.
+	gate := newProjectAdmission(4, 32, ingress.resolveAdmissionProject)
+	gate.enableBoundedAuthWait(250*time.Millisecond, 8, 4)
+	gate.enableBoundedLocalWait()
 	return gate
 }

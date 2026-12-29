@@ -93,6 +93,39 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 	if err := json.Unmarshal(send("POST", path, write, "", "own", body, 201), &result); err != nil || result.ID == "" {
 		t.Fatalf("invalid acceptance: %v", err)
 	}
+	// Observe each lease renewal from a separate request while the
+	// publisher transaction is open and again after its atomic commit.
+	checkDuplicate := func() {
+		t.Helper()
+		var duplicate struct{ ID string }
+		if err := json.Unmarshal(send("POST", path, write, "", "own", body, 200), &duplicate); err != nil || duplicate.ID != result.ID {
+			t.Fatalf("renewal lost idempotency: %v", err)
+		}
+	}
+	for cycle := 0; cycle < 3; cycle++ {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO hookstride_data.api_keys(digest,project_id,scopes,expires_at)
+			VALUES($1,$2::uuid,ARRAY['events:write'],now()+interval '120 seconds')
+			ON CONFLICT (digest) DO UPDATE SET expires_at=EXCLUDED.expires_at, revoked_at=NULL
+			WHERE api_keys.project_id=EXCLUDED.project_id AND api_keys.scopes IS NOT DISTINCT FROM EXCLUDED.scopes`, writerDigest[:], owner.project); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatal(err)
+		}
+		committed := make(chan error, 1)
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			committed <- tx.Commit(ctx)
+		}()
+		checkDuplicate()
+		if err := <-committed; err != nil {
+			t.Fatal(err)
+		}
+		checkDuplicate()
+	}
+
 	send("POST", path, write, "", "own", body, 200)
 	send("GET", path+result.ID+"/", read, "", "", "", 200)
 	send("GET", path+result.ID+"/", write, "", "", "", 404)
@@ -185,7 +218,7 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 	send("GET", "/internal/v2/scoped-key-capabilities/resource/", read, owner.project, "", "", 401)
 	send("GET", "/go/api/v1/scoped-resource-key-capability/", dashboardToken, owner.project, "", "", 404)
 	send("GET", "/api/v2/scoped-resource-key-capability/", dashboardToken, owner.project, "", "", 404)
-	management := "whrks_" + strings.Repeat("e", 16) + "_" + strings.Repeat("f", 43)
+	management := "whrks_" + strings.ReplaceAll(owner.project, "-", "")[:16] + "_" + strings.Repeat("f", 43)
 	insert(management, []string{"alerts:read", "destinations:write", "routes:read", "sources:write", "usage:read"})
 	send("POST", path, management, "", "management-cannot-send", body, 401)
 	send("GET", path+result.ID+"/", management, "", "", "", 404)
@@ -227,8 +260,8 @@ func TestScopedEventKeyProductionFence(t *testing.T) {
 
 	// Verify real v2 grant subsets through the validated schema and public HTTP
 	// digest path, not the disposable SQL-fence relaxation used by other tests.
-	replay := "whrks_" + strings.Repeat("a", 16) + "_" + strings.Repeat("e", 43)
-	metrics := "whrks_" + strings.Repeat("c", 16) + "_" + strings.Repeat("g", 43)
+	replay := "whrks_" + strings.ReplaceAll(owner.project, "-", "")[:16] + "_" + strings.Repeat("e", 43)
+	metrics := "whrks_" + strings.ReplaceAll(owner.project, "-", "")[:16] + "_" + strings.Repeat("g", 43)
 	replayDigest := insert(replay, []string{"events:replay"})
 	metricsDigest := insert(metrics, []string{"metrics:read"})
 	send("GET", "/api/v2/stats/", metrics, "", "", "", 200)
