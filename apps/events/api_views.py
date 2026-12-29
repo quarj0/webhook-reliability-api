@@ -166,7 +166,9 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
         if go_history.uses_go_history(project):
             page_size = paginator.get_page_size(request)
             if dead_letter:
-                return Response(go_history.event_page(request, project, page_size, dead_letter=True))
+                return Response(
+                    go_history.event_page(request, project, page_size, dead_letter=True)
+                )
             return Response(go_history.event_page(request, project, page_size))
         queryset = _filtered_events(request, project)
         if dead_letter:

@@ -113,7 +113,8 @@ def project_history_token(project):
 
 _private_v2_marker = "X-Hookstride-Private-History-V2"
 _private_history_fixed_paths = frozenset({
-    "events/", "events/dead-letter/", "events/export/", "stats/", "delivery-metrics/", "delivery-throughput/",
+    "events/", "events/dead-letter/", "events/export/", "stats/",
+    "delivery-metrics/", "delivery-throughput/",
     "delivery-history-revision/", "delivery-security/", "destinations/observability/",
     "advanced-analytics/", "workspace-allowance/",
     "recovery-notices/", "inbound-source-volume/",
