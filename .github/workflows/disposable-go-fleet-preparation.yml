@@ -217,8 +217,9 @@ jobs:
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "destination-secret-scope.xml").findall(".//testcase")
           names = {case.get("name") for case in cases if len(case) == 0}
-          assert len(cases) == 5 and len(names) == 5, "destination secret PostgreSQL scope fixture did not pass"
+          assert len(cases) == 9 and len(names) == 9, "destination secret PostgreSQL scope fixture did not pass"
           assert "test_concurrent_destination_lock_refuses_without_rotation_or_audit" in names
+          assert "test_concurrent_stepup_code_can_reveal_only_once" in names
           PY
       - name: Verify atomic destination recovery registration and concurrent plan downgrade on PostgreSQL
         env:

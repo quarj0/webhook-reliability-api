@@ -3,7 +3,10 @@
 Existing delivery API-key endpoints remain unchanged. All lookups are project-scoped.
 """
 
+import hmac
+import secrets
 from datetime import timedelta
+from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
@@ -31,6 +34,7 @@ from apps.destinations.capabilities import (
     go_destination_payload_available,
 )
 from apps.destinations.go_test import go_destination_test_available
+from apps.destinations.models import DestinationSecretChallenge
 from apps.destinations.polling_destinations import (
     create_polling_destination,
     polling_destination_capability,
@@ -40,7 +44,9 @@ from apps.destinations.reachability import require_reachable_destination
 from apps.events.go_history import uses_go_history
 from apps.ingress.models import EndpointDeliveryContract
 from apps.ingress.serializers import EndpointDeliveryContractSerializer
+from apps.security.mfa import check_code
 from apps.security.mfa_policy import deferred_enrollment
+from apps.security.passwordless import _mail, digest, email_address, require_secure_transport
 from apps.security.saml_scope import _validated_saml_scope
 from apps.webhooks.models import Account, Endpoint, Project, generate_signing_secret
 from apps.webhooks.serializers import (
@@ -377,30 +383,27 @@ class DashboardDestinationSecretView(ControlPlaneAuthenticatedView):
                 )
                 now = timezone.now()
                 recent = now - timedelta(minutes=15)
+                if token is None:
+                    raise PermissionDenied("A current dashboard session is required.")
                 if (
-                    token is None or not token.is_usable()
+                    not token.is_usable()
                     or token.login_method not in ControlToken.LoginMethod.values
-                    or token.created_at < recent or token.created_at > now
+                    or token.created_at > now
                 ):
-                    raise PermissionDenied({
-                        "detail": "Sign in again to verify this sensitive action.",
-                        "code": "DESTINATION_REAUTH_REQUIRED",
-                    })
+                    raise AuthenticationFailed("Sign in again to continue.")
                 mfa = UserMFA.objects.select_for_update(nowait=True).filter(user=token.user).first()
-                if token.dashboard_without_mfa:
-                    verified = mfa is not None and deferred_enrollment(token.user)
+                if token.dashboard_without_mfa and deferred_enrollment(token.user):
+                    method = "email"
+                    fresh = token.created_at >= recent
+                elif (
+                    mfa is not None and mfa.confirmed_at is not None
+                    and token.mfa_verified_at is not None
+                    and mfa.confirmed_at <= token.mfa_verified_at <= now
+                ):
+                    method = "totp"
+                    fresh = token.created_at >= recent and token.mfa_verified_at >= recent
                 else:
-                    verified = (
-                        mfa is not None and mfa.confirmed_at is not None
-                        and token.mfa_verified_at is not None
-                        and recent <= token.mfa_verified_at <= now
-                        and mfa.confirmed_at <= token.mfa_verified_at
-                    )
-                if not verified:
-                    raise PermissionDenied({
-                        "detail": "Sign in again to verify this sensitive action.",
-                        "code": "DESTINATION_REAUTH_REQUIRED",
-                    })
+                    raise AuthenticationFailed("Sign in again to continue.")
                 if token.login_method == ControlToken.LoginMethod.SAML:
                     if getattr(request.auth, "saml_account_id", None) != project.account_id:
                         raise PermissionDenied("This workspace is outside the SAML session.")
@@ -411,9 +414,65 @@ class DashboardDestinationSecretView(ControlPlaneAuthenticatedView):
                     Endpoint.objects.select_for_update(nowait=True),
                     pk=destination_id, project=project, transport=Endpoint.Transport.HTTP,
                 )
-                return project, endpoint
+                return project, endpoint, token, member, mfa, method, fresh
         except DatabaseError:
             raise PermissionDenied("The current dashboard session is unavailable.") from None
+
+    @staticmethod
+    def identity(token, method):
+        address = email_address(token.user.email)
+        if method == "email" and (not address or email_address(token.user.username) != address):
+            raise PermissionDenied("The account email identity is unavailable.")
+        return address, digest("destination-secret-identity:" + address + ":" + token.user.username)
+
+    def authorize_operation(self, request, authority, operation):
+        project, endpoint, token, member, mfa, method, fresh = authority
+        supplied = "challenge" in request.data or "code" in request.data
+        if fresh and not supplied:
+            return None
+        if not supplied:
+            return Response({
+                "detail": "Verify this action inside your dashboard.",
+                "code": "DESTINATION_REAUTH_REQUIRED", "method": method,
+            }, status=403)
+        require_secure_transport(request._request)
+        try:
+            challenge_id = UUID(str(request.data.get("challenge")))
+        except (ValueError, TypeError):
+            return Response({"detail": "Invalid or expired verification."}, status=403)
+        now = timezone.now()
+        _, identity = self.identity(token, method)
+        challenge = DestinationSecretChallenge.objects.select_for_update(nowait=True).filter(
+            pk=challenge_id, session=token, endpoint=endpoint,
+            account_id=project.account_id, project_id=project.pk,
+            membership_id=member.pk, membership_updated_at=member.updated_at,
+            endpoint_revision=endpoint.updated_at, operation=operation, method=method,
+            identity_digest=identity, mfa_confirmed_at=mfa.confirmed_at,
+            expires_at__gt=now, used_at__isnull=True, attempts__lt=5,
+        ).first()
+        if challenge is None:
+            return Response({"detail": "Invalid or expired verification."}, status=403)
+        code = request.data.get("code")
+        challenge.attempts += 1
+        valid = isinstance(code, str) and code.isascii() and code.isdigit()
+        if valid and method == "totp" and len(code) == 6:
+            try:
+                check_code(token.user, code)
+            except serializers.ValidationError:
+                valid = False
+        elif valid and method == "email" and len(code) == 8:
+            valid = hmac.compare_digest(
+                challenge.code_digest, digest(f"destination-secret:{challenge.pk}:{code}"),
+            )
+        else:
+            valid = False
+        if valid or challenge.attempts >= 5:
+            challenge.used_at = now
+            challenge.code_digest = ""
+        challenge.save(update_fields=["attempts", "used_at", "code_digest"])
+        if not valid:
+            return Response({"detail": "Invalid or expired verification."}, status=403)
+        return None
 
     @staticmethod
     def audit(request, project, endpoint, action):
@@ -423,13 +482,92 @@ class DashboardDestinationSecretView(ControlPlaneAuthenticatedView):
         )
 
 
+class DestinationDashboardSecretChallengeView(DashboardDestinationSecretView):
+    @extend_schema(request=dict, responses={201: dict})
+    def post(self, request, project_id, destination_id):
+        require_secure_transport(request._request)
+        if (
+            not isinstance(request.data, dict)
+            or request.data.get("operation") not in ("reveal", "rotate")
+            or (request.data["operation"] == "reveal"
+                and set(request.data) != {"operation", "expected_updated_at"})
+            or (request.data["operation"] == "rotate" and (
+                set(request.data) != {"operation", "expected_updated_at", "confirm"}
+                or request.data["confirm"] is not True
+            ))
+        ):
+            raise serializers.ValidationError("Exact destination verification request required.")
+        revision = serializers.DateTimeField().run_validation(request.data["expected_updated_at"])
+        operation = request.data["operation"]
+        with transaction.atomic():
+            project, endpoint, token, member, mfa, method, fresh = self.locked_destination(
+                request, project_id, destination_id,
+            )
+            if endpoint.updated_at != revision:
+                return Response(
+                    {"detail": "Destination changed. Refresh before verification."}, status=409,
+                )
+            if fresh:
+                return Response(
+                    {"detail": "Verification is not required. Retry the action."}, status=409,
+                )
+            address, identity = self.identity(token, method)
+            now = timezone.now()
+            recent = DestinationSecretChallenge.objects.filter(
+                session__user=token.user, created_at__gte=now-timedelta(minutes=10),
+            )
+            if recent.count() >= 5 or recent.filter(
+                created_at__gte=now-timedelta(seconds=60),
+            ).exists():
+                return Response(
+                    {"detail": "Wait before requesting another verification."}, status=429,
+                )
+            expired = list(DestinationSecretChallenge.objects.filter(
+                session__user=token.user, expires_at__lt=now-timedelta(days=1),
+            ).order_by("expires_at").values_list("pk", flat=True)[:100])
+            if expired:
+                DestinationSecretChallenge.objects.filter(pk__in=expired).delete()
+            challenge = DestinationSecretChallenge.objects.create(
+                session=token, endpoint=endpoint, account_id=project.account_id,
+                project_id=project.pk, membership_id=member.pk,
+                membership_updated_at=member.updated_at, endpoint_revision=revision,
+                operation=operation, method=method, identity_digest=identity,
+                mfa_confirmed_at=mfa.confirmed_at, expires_at=now+timedelta(minutes=5),
+            )
+            if method == "email":
+                code = "".join(secrets.choice("0123456789") for _ in range(8))
+                challenge.code_digest = digest(f"destination-secret:{challenge.pk}:{code}")
+                challenge.save(update_fields=["code_digest"])
+        if method == "email":
+            try:
+                _mail(
+                    address, "Verify your Hookstride destination action",
+                    f"Your destination verification code is {code}. It expires in 5 minutes. "
+                    "If you did not request this action, ignore this message.",
+                )
+            except (ImproperlyConfigured, serializers.ValidationError):
+                DestinationSecretChallenge.objects.filter(pk=challenge.pk).update(
+                    used_at=timezone.now(), code_digest="",
+                )
+                return Response({"detail": "Verification email unavailable."}, status=503)
+        return Response({
+            "challenge": str(challenge.pk), "method": method, "expires_in": 300,
+        }, status=201)
+
+
 class DestinationDashboardRevealSecretView(DashboardDestinationSecretView):
     @extend_schema(request=None, responses={200: EndpointSecretRotationSerializer})
     @transaction.atomic
     def post(self, request, project_id, destination_id):
-        if not isinstance(request.data, dict) or request.data:
-            raise serializers.ValidationError("An empty request is required.")
-        project, endpoint = self.locked_destination(request, project_id, destination_id)
+        if not isinstance(request.data, dict) or set(request.data) not in (
+            set(), {"challenge", "code"},
+        ):
+            raise serializers.ValidationError("An exact verification request is required.")
+        authority = self.locked_destination(request, project_id, destination_id)
+        project, endpoint = authority[:2]
+        refusal = self.authorize_operation(request, authority, "reveal")
+        if refusal is not None:
+            return refusal
         try:
             secret = endpoint.signing_secret
         except (ValueError, ImproperlyConfigured):
@@ -447,18 +585,25 @@ class DestinationDashboardRotateSecretView(DashboardDestinationSecretView):
     def post(self, request, project_id, destination_id):
         if (
             not isinstance(request.data, dict)
-            or set(request.data) != {"confirm", "expected_updated_at"}
+            or set(request.data) not in (
+                {"confirm", "expected_updated_at"},
+                {"confirm", "expected_updated_at", "challenge", "code"},
+            )
             or request.data["confirm"] is not True
         ):
             raise serializers.ValidationError("Exact rotation confirmation is required.")
         serializer = DashboardDestinationSecretRotationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        project, endpoint = self.locked_destination(request, project_id, destination_id)
+        authority = self.locked_destination(request, project_id, destination_id)
+        project, endpoint = authority[:2]
         if endpoint.updated_at != serializer.validated_data["expected_updated_at"]:
             return Response(
                 {"detail": "Destination changed. Refresh and verify its current secret."},
                 status=status.HTTP_409_CONFLICT,
             )
+        refusal = self.authorize_operation(request, authority, "rotate")
+        if refusal is not None:
+            return refusal
         try:
             endpoint.signing_secret = generate_signing_secret(endpoint.signing_protocol)
             endpoint.save(update_fields=["signing_secret", "updated_at"])
