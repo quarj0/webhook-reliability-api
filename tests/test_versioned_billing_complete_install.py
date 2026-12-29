@@ -124,6 +124,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 "versioned_paid_configuration_receipts", "versioned_paid_owner_projection_witness",
                 "versioned_bearer_proof_runtime", "versioned_bearer_receipt_origins",
                 "versioned_bearer_edge_nonces", "versioned_bearer_source_profiles",
+                "versioned_bearer_projection_proofs",
             ):
                 cursor.execute(f"SELECT count(*) FROM hookstride_data.{relation}")
                 self.assertEqual(cursor.fetchone(), (0,), relation)
@@ -180,6 +181,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
         ):
             qa=FullBillingQA(self,manifest)
             self._exercise_bearer_receipt_proof(qa)
+            self._exercise_bearer_projection_preparation(qa)
             cases=(
                 ("flex",{"plan":"flex","event_units":25000},500,451234),
                 ("team",{"plan":"team","event_units":250000},3500,451235),
@@ -193,6 +195,161 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                     qa,manifest,plan,selection,usd_cents,provider_id,
                 )
 
+
+    def _exercise_bearer_projection_preparation(self, qa):
+        import base64
+        import hashlib
+        from uuid import uuid4
+
+        from django.db import DatabaseError
+        from django.test import override_settings
+        from psycopg import connect
+
+        from apps.controlplane.go_versioned_project_commission import (
+            _prepare_versioned_workspace_configuration_locked,
+        )
+        from apps.controlplane.passwordless import verified_user
+        from apps.ingress.models import EventRoute, IncomingSource
+        from apps.ingress.versioned_bearer_profile import attest_bearer_source_profile
+        from apps.webhooks.models import Endpoint
+        from tests.project_fixtures import create_test_project
+
+        # Actual owner configuration publication, deliberately before any
+        # Free/paid grant or permanent billing lineage. This tests the
+        # encrypted source→target projection, not admission or activation.
+        owner = verified_user(
+            email="bearer-projection-fixture@example.invalid",
+            workspace_name="Bearer projection fixture",
+        )
+        project = create_test_project(owner)
+        endpoint = Endpoint.objects.create(
+            project=project, name="Synthetic projection receiver",
+            url="https://example.com/projection",
+        )
+        providers = (
+            ("telegram", "synthetic-projection-token_123", "telegram.update"),
+            ("chargebee", "Basic " + base64.b64encode(b"synthetic:projection-secret").decode(),
+             "subscription_created"),
+        )
+        sources = []
+        for provider, secret, event_type in providers:
+            source = IncomingSource.objects.create(
+                project=project, provider=provider, go_managed=True,
+                signing_secret=secret, name=f"Synthetic {provider} projection",
+            )
+            EventRoute.objects.create(
+                source=source, endpoint=endpoint, event_pattern=event_type,
+            )
+            sources.append(source)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """INSERT INTO hookstride_data.projects
+                   (id,active,environment,monthly_limit,config_expires_at)
+                   VALUES(%s,false,'production',0,TIMESTAMPTZ '1970-01-01 00:00:00+00')""",
+                (project.pk,),
+            )
+        cfg = connection.settings_dict
+        owner_dsn = make_conninfo(
+            host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],
+            user=cfg["USER"],password=cfg["PASSWORD"],sslmode="disable",
+        )
+        with (
+            override_settings(GO_INBOUND_ORIGIN="https://api-dev.hookstride.com"),
+            connect(owner_dsn,autocommit=True) as target,
+            transaction.atomic(),
+        ):
+            self.assertEqual(
+                _prepare_versioned_workspace_configuration_locked(
+                    target, workspace_id=project.account_id, expected_target_id=qa.target,
+                    worker_login=qa.roles["replay_worker"], legacy_login=qa.legacy,
+                    publisher_login=qa.roles["replay_publisher"], delivery_key=b"d"*32,
+                    inbound_key=b"i"*32, pristine_free=True,
+                ),
+                "draining",
+            )
+        for source in sources:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT proof.activation_id,proof.snapshot_sha256,proof.config_generation,
+                              proof.source_ciphertext_sha256,proof.source_revision,
+                              proof.publication_xid=receipt.transaction_id,
+                              proof.snapshot_sha256=sha256(c.config)
+                       FROM hookstride_data.versioned_bearer_projection_proofs proof
+                       JOIN hookstride_data.versioned_delivery_configuration_receipt receipt
+                         ON receipt.project_id=proof.project_id
+                       JOIN hookstride_data.inbound_source_configs c
+                         ON c.project_id=proof.project_id AND c.id=proof.source_id
+                       WHERE proof.source_id=%s""", (source.pk,),
+                )
+                (activation,snapshot,generation,ciphertext,revision,
+                 same_xid,same_snapshot)=cursor.fetchone()
+                self.assertGreater(generation,0)
+                self.assertEqual(ciphertext,hashlib.sha256(source.signing_secret.encode()).digest())
+                self.assertEqual(revision,source.updated_at)
+                self.assertTrue(same_xid and same_snapshot)
+                args=(source.pk,project.pk,project.account_id,qa.target,activation,snapshot)
+                check=(
+                    "SELECT hookstride_data.versioned_bearer_projection_matches"
+                    "(%s,%s,%s,%s,%s,%s,%s)"
+                )
+                cursor.execute(check,(*args,False))
+                self.assertEqual(cursor.fetchone(),(True,))
+                cursor.execute(check,(*args,True))
+                self.assertEqual(cursor.fetchone(),(False,))
+                foreign=(source.pk,project.pk,uuid4(),qa.target,activation,snapshot)
+                cursor.execute(check,(*foreign,False))
+                self.assertEqual(cursor.fetchone(),(False,))
+            # A current profile alone cannot make a stale target secret
+            # authoritative, even when the source revision is unchanged.
+            with transaction.atomic():
+                rotated = IncomingSource.objects.get(pk=source.pk)
+                rotated.signing_secret = (
+                    "synthetic-rotated-projection-token_123"
+                    if source.provider=="telegram" else
+                    "Basic "+base64.b64encode(b"synthetic:rotated-projection").decode()
+                )
+                rotated.save(update_fields=["signing_secret"])
+                self.assertEqual(rotated.updated_at,source.updated_at)
+                self.assertTrue(attest_bearer_source_profile(source.pk))
+                with connection.cursor() as cursor:
+                    cursor.execute(check,(*args,False))
+                    self.assertEqual(cursor.fetchone(),(False,))
+                transaction.set_rollback(True)
+            with (
+                self.assertRaises(DatabaseError) as forged, transaction.atomic(),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "UPDATE hookstride_data.versioned_bearer_projection_proofs "
+                    "SET snapshot_sha256=sha256(convert_to('forged','UTF8')) WHERE source_id=%s",
+                    (source.pk,),
+                )
+            self.assertEqual(forged.exception.__cause__.sqlstate,"HSB02")
+            with (
+                self.assertRaises(DatabaseError) as unavailable, transaction.atomic(),
+                connection.cursor() as cursor,
+            ):
+                cursor.execute(
+                    "SELECT hookstride_data.versioned_bearer_source_scope(%s,%s,%s,%s,%s,%s)",
+                    (source.pk,project.pk,activation,snapshot,qa.target,source.provider),
+                )
+            self.assertEqual(unavailable.exception.__cause__.sqlstate,"HSB02")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT versioned_billing_target_id,versioned_delivery_target_id "
+                "FROM hookstride_data.projects WHERE id=%s",(project.pk,),
+            )
+            self.assertEqual(cursor.fetchone(),(None,qa.target))
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.event_plan_meter_lots WHERE workspace_id=%s",
+                (project.account_id,),
+            )
+            self.assertEqual(cursor.fetchone(),(0,))
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.inbound_receipts WHERE project_id=%s",
+                (project.pk,),
+            )
+            self.assertEqual(cursor.fetchone(),(0,))
 
     def _exercise_bearer_receipt_proof(self, qa):
         import base64

@@ -212,6 +212,177 @@ END;
 $profile$;
 REVOKE ALL ON FUNCTION hookstride_data.attest_versioned_bearer_source_profile(uuid,uuid,uuid,text,text,timestamptz,bytea) FROM PUBLIC;
 
+-- Per-source projection witness. Reuse the existing exact same-transaction
+-- configuration receipt (which binds complete source rows and owner-sealed
+-- target configuration). Hot-path bearer admission checks only this exact
+-- indexed source, never rescans a tenant's unlimited source inventory.
+CREATE TABLE hookstride_data.versioned_bearer_projection_proofs (
+ source_id uuid PRIMARY KEY REFERENCES hookstride_data.versioned_bearer_source_profiles(source_id) ON DELETE CASCADE,
+ project_id uuid NOT NULL, workspace_id uuid NOT NULL,
+ target_id uuid NOT NULL, activation_id uuid NOT NULL, config_generation bigint NOT NULL,
+ source_revision timestamptz NOT NULL CHECK(isfinite(source_revision)),
+ source_ciphertext_sha256 bytea NOT NULL CHECK(octet_length(source_ciphertext_sha256)=32),
+ snapshot_sha256 bytea NOT NULL CHECK(octet_length(snapshot_sha256)=32),
+ publication_xid xid8 NOT NULL DEFAULT pg_current_xact_id(),
+ CHECK(config_generation>0)
+);
+REVOKE ALL ON TABLE hookstride_data.versioned_bearer_projection_proofs FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.guard_versioned_bearer_projection_proof()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $guard$
+BEGIN
+ IF TG_OP='DELETE' THEN
+   IF EXISTS(SELECT FROM public.ingress_incomingsource r WHERE r.id=OLD.source_id AND r.is_active)
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='active bearer projection immutable'; END IF;
+   RETURN OLD;
+ END IF;
+ IF TG_OP='UPDATE' THEN
+   IF (NEW.source_id,NEW.project_id,NEW.workspace_id,NEW.target_id)
+      IS DISTINCT FROM (OLD.source_id,OLD.project_id,OLD.workspace_id,OLD.target_id)
+     OR NEW.config_generation<=OLD.config_generation
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer projection generation differs'; END IF;
+ END IF;
+ IF current_user<>session_user OR session_user::regrole::oid<>
+      (SELECT nspowner FROM pg_namespace WHERE nspname='hookstride_data')
+    OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.ingress_incomingsource'::regclass)
+    OR NEW.publication_xid IS DISTINCT FROM pg_current_xact_id()
+    OR NOT pg_try_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||NEW.workspace_id::text,0))
+    OR NOT EXISTS(SELECT FROM hookstride_data.versioned_bearer_source_profiles profile
+      JOIN public.ingress_incomingsource src ON src.id=profile.source_id AND src.project_id=profile.project_id
+      JOIN hookstride_data.projects p ON p.id=profile.project_id
+      JOIN public.webhooks_project source ON source.id=p.id AND source.account_id=profile.workspace_id
+        AND source.django_admission_epoch=p.delivery_authority_handoff_epoch
+      JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id AND b.workspace_id=profile.workspace_id
+      JOIN hookstride_data.versioned_delivery_configuration_receipt receipt ON receipt.project_id=p.id
+      JOIN hookstride_data.managed_inbound_authority own ON own.project_id=p.id
+      JOIN hookstride_data.inbound_source_configs c ON c.project_id=p.id AND c.id=src.id
+      WHERE profile.source_id=NEW.source_id AND profile.project_id=NEW.project_id
+        AND profile.workspace_id=NEW.workspace_id AND profile.target_id=NEW.target_id
+        AND profile.source_revision=NEW.source_revision AND profile.ciphertext_sha256=NEW.source_ciphertext_sha256
+        AND profile.validated_xid=NEW.publication_xid AND src.is_active
+        AND p.versioned_delivery_target_id=NEW.target_id AND p.config_generation=NEW.config_generation
+        AND receipt.workspace_id=NEW.workspace_id AND receipt.target_id=NEW.target_id
+        AND receipt.generation=NEW.config_generation AND receipt.transaction_id=NEW.publication_xid
+        AND receipt.handoff_epoch=p.delivery_authority_handoff_epoch
+        AND receipt.expires_at=p.config_expires_at
+        AND own.activation_id=NEW.activation_id AND own.prepared_allocation_id IS NULL
+        AND c.control_revision=NEW.source_revision AND sha256(c.config)=NEW.snapshot_sha256
+        AND p.active AND p.environment='production' AND source.is_active AND source.environment='production'
+        AND receipt.expires_at>clock_timestamp()
+        AND own.expires_at>clock_timestamp() AND c.expires_at>clock_timestamp()
+      FOR SHARE OF profile,src,p,source,b,receipt,own,c NOWAIT)
+    OR NOT hookstride_data.versioned_bearer_source_profile_current(
+      NEW.source_id,NEW.project_id,NEW.workspace_id,NEW.target_id)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer projection proof unavailable'; END IF;
+ RETURN NEW;
+END;
+$guard$;
+REVOKE ALL ON FUNCTION hookstride_data.guard_versioned_bearer_projection_proof() FROM PUBLIC;
+CREATE TRIGGER guard_versioned_bearer_projection_proof
+ BEFORE INSERT OR UPDATE OR DELETE ON hookstride_data.versioned_bearer_projection_proofs
+ FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_versioned_bearer_projection_proof();
+
+CREATE FUNCTION hookstride_data.versioned_bearer_projection_matches(
+ requested_source uuid,requested_project uuid,requested_workspace uuid,requested_target uuid,
+ requested_activation uuid,requested_snapshot bytea,require_billing_lineage boolean
+) RETURNS boolean LANGUAGE sql SET search_path=pg_catalog AS $projection$
+ SELECT EXISTS(SELECT FROM hookstride_data.versioned_bearer_projection_proofs proof
+     JOIN hookstride_data.versioned_bearer_source_profiles profile
+       ON profile.source_id=proof.source_id AND profile.project_id=proof.project_id
+         AND profile.workspace_id=proof.workspace_id AND profile.target_id=proof.target_id
+         AND profile.source_revision=proof.source_revision
+         AND profile.ciphertext_sha256=proof.source_ciphertext_sha256
+     JOIN hookstride_data.projects p ON p.id=proof.project_id
+       AND p.versioned_delivery_target_id=proof.target_id
+       AND (require_billing_lineage=false OR p.versioned_billing_target_id=proof.target_id)
+       AND p.config_generation=proof.config_generation
+     JOIN public.webhooks_project source ON source.id=p.id AND source.account_id=proof.workspace_id
+       AND source.django_admission_epoch=p.delivery_authority_handoff_epoch
+     JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id AND b.workspace_id=proof.workspace_id
+     JOIN hookstride_data.versioned_delivery_configuration_receipt receipt ON receipt.project_id=p.id
+       AND receipt.workspace_id=proof.workspace_id AND receipt.target_id=proof.target_id
+       AND receipt.generation=proof.config_generation AND receipt.transaction_id=proof.publication_xid
+       AND receipt.handoff_epoch=p.delivery_authority_handoff_epoch
+       AND receipt.expires_at=p.config_expires_at
+     JOIN hookstride_data.managed_inbound_authority own ON own.project_id=p.id
+       AND own.activation_id=proof.activation_id AND own.prepared_allocation_id IS NULL
+     JOIN hookstride_data.inbound_source_configs c ON c.project_id=p.id AND c.id=proof.source_id
+       AND c.control_revision=proof.source_revision AND sha256(c.config)=proof.snapshot_sha256
+     WHERE require_billing_lineage IS NOT NULL AND proof.source_id=requested_source AND p.id=requested_project
+       AND proof.workspace_id=requested_workspace AND proof.target_id=requested_target
+       AND proof.activation_id=requested_activation AND proof.snapshot_sha256=requested_snapshot
+       AND p.active AND p.environment='production' AND source.is_active AND source.environment='production'
+       AND p.config_expires_at>clock_timestamp() AND own.expires_at>clock_timestamp()
+       AND c.expires_at>clock_timestamp()
+       AND hookstride_data.versioned_bearer_source_profile_current(
+         requested_source,requested_project,requested_workspace,requested_target));
+$projection$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_bearer_projection_matches(uuid,uuid,uuid,uuid,uuid,bytea,boolean) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.record_versioned_bearer_projections(
+ tenant uuid,workspace uuid,target uuid,generation bigint,expected_inbound jsonb
+) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $publish$
+DECLARE src record; profile hookstride_data.versioned_bearer_source_profiles%ROWTYPE;
+ activation uuid; encrypted_digest bytea; observed hookstride_data.versioned_bearer_projection_proofs%ROWTYPE;
+BEGIN
+ -- Preserve the exact existing configuration path for projects with no
+ -- active bearer provider; this is not a new global feature gate.
+ IF NOT EXISTS(SELECT FROM public.ingress_incomingsource r WHERE r.project_id=tenant
+    AND r.provider IN('telegram','chargebee') AND r.is_active) THEN RETURN; END IF;
+ IF current_user<>session_user OR session_user::regrole::oid<>
+    (SELECT nspowner FROM pg_namespace WHERE nspname='hookstride_data')
+    OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.ingress_incomingsource'::regclass)
+    OR NOT hookstride_data.versioned_mtls_source_physical_pin_matches()
+    OR jsonb_typeof(expected_inbound) IS DISTINCT FROM 'object'
+    OR NOT pg_try_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||workspace::text,0))
+    OR NOT EXISTS(SELECT FROM hookstride_data.versioned_delivery_configuration_receipt receipt
+      JOIN hookstride_data.projects p ON p.id=receipt.project_id
+       AND p.versioned_delivery_target_id=receipt.target_id AND p.config_generation=receipt.generation
+      JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id AND b.workspace_id=receipt.workspace_id
+      JOIN public.webhooks_project s ON s.id=p.id AND s.account_id=b.workspace_id
+      WHERE p.id=tenant AND b.workspace_id=workspace AND receipt.target_id=target
+        AND receipt.generation=generation AND receipt.transaction_id=pg_current_xact_id()
+        AND receipt.expires_at=p.config_expires_at AND receipt.expires_at>clock_timestamp()
+        AND p.active AND s.is_active AND p.environment='production' AND s.environment='production')
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer projection receipt unavailable'; END IF;
+ FOR src IN SELECT r.id,r.updated_at FROM public.ingress_incomingsource r
+   WHERE r.project_id=tenant AND r.provider IN('telegram','chargebee') AND r.is_active
+   ORDER BY r.id FOR SHARE NOWAIT LOOP
+   SELECT * INTO profile FROM hookstride_data.versioned_bearer_source_profiles
+   WHERE source_id=src.id AND project_id=tenant AND workspace_id=workspace AND target_id=target
+     AND source_revision=src.updated_at AND validated_xid=pg_current_xact_id() FOR SHARE NOWAIT;
+   IF NOT FOUND OR NOT hookstride_data.versioned_bearer_source_profile_current(src.id,tenant,workspace,target)
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer source profile unavailable'; END IF;
+   SELECT own.activation_id,sha256(c.config) INTO activation,encrypted_digest
+    FROM hookstride_data.managed_inbound_authority own
+    JOIN hookstride_data.inbound_source_configs c ON c.project_id=own.project_id
+    WHERE own.project_id=tenant AND c.id=src.id AND c.control_revision=src.updated_at
+      AND own.prepared_allocation_id IS NULL AND own.expires_at>clock_timestamp()
+      AND c.expires_at>clock_timestamp() AND octet_length(c.config)>0
+      AND encode(sha256(c.config),'hex')=expected_inbound->>src.id::text
+    FOR SHARE OF own,c NOWAIT;
+   IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer sealed projection unavailable'; END IF;
+   INSERT INTO hookstride_data.versioned_bearer_projection_proofs(
+      source_id,project_id,workspace_id,target_id,activation_id,config_generation,source_revision,
+      source_ciphertext_sha256,snapshot_sha256,publication_xid)
+   VALUES(src.id,tenant,workspace,target,activation,generation,profile.source_revision,
+     profile.ciphertext_sha256,encrypted_digest,pg_current_xact_id())
+   ON CONFLICT(source_id) DO UPDATE SET activation_id=EXCLUDED.activation_id,
+      config_generation=EXCLUDED.config_generation,source_revision=EXCLUDED.source_revision,
+      source_ciphertext_sha256=EXCLUDED.source_ciphertext_sha256,snapshot_sha256=EXCLUDED.snapshot_sha256,
+      publication_xid=EXCLUDED.publication_xid
+   WHERE versioned_bearer_projection_proofs.project_id=EXCLUDED.project_id
+     AND versioned_bearer_projection_proofs.workspace_id=EXCLUDED.workspace_id
+     AND versioned_bearer_projection_proofs.target_id=EXCLUDED.target_id
+   RETURNING * INTO observed;
+   IF NOT FOUND OR NOT hookstride_data.versioned_bearer_projection_matches(
+      src.id,tenant,workspace,target,activation,encrypted_digest,false)
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer projection scope differs'; END IF;
+ END LOOP;
+END;
+$publish$;
+REVOKE ALL ON FUNCTION hookstride_data.record_versioned_bearer_projections(uuid,uuid,uuid,bigint,jsonb) FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.versioned_bearer_json_unambiguous(value json,depth integer)
 RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $json$
 DECLARE child json;
@@ -274,7 +445,7 @@ REVOKE ALL ON FUNCTION hookstride_data.versioned_bearer_notification_identity(te
 CREATE FUNCTION hookstride_data.versioned_bearer_source_scope(
  p_source uuid,p_project uuid,p_activation uuid,p_snapshot bytea,p_target uuid,p_provider text
 ) RETURNS uuid LANGUAGE plpgsql SET search_path=pg_catalog AS $scope$
-DECLARE workspace uuid; current_workspace uuid;
+DECLARE workspace uuid; current_workspace uuid; versioned_scope boolean;
 BEGIN
  IF p_provider NOT IN('telegram','chargebee') OR p_provider IS NULL
     OR p_source IS NULL OR p_project IS NULL OR p_activation IS NULL
@@ -289,7 +460,8 @@ BEGIN
    RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer source scope unavailable'; END IF;
  IF NOT pg_try_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||workspace::text,0))
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer source scope busy'; END IF;
- SELECT s.account_id INTO current_workspace
+ SELECT s.account_id,(p.versioned_billing_target_id IS NOT NULL OR p.versioned_delivery_target_id IS NOT NULL)
+ INTO current_workspace,versioned_scope
  FROM public.ingress_incomingsource src
  JOIN public.webhooks_project s ON s.id=src.project_id AND s.account_id=workspace
  JOIN public.webhooks_account a ON a.id=s.account_id
@@ -309,6 +481,8 @@ BEGIN
  FOR SHARE OF src,s,a,p,b,own,c NOWAIT;
  IF current_workspace IS DISTINCT FROM workspace
     OR NOT hookstride_data.versioned_bearer_source_profile_current(p_source,p_project,workspace,p_target)
+    OR (versioned_scope AND NOT hookstride_data.versioned_bearer_projection_matches(
+       p_source,p_project,workspace,p_target,p_activation,p_snapshot,true))
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer source scope unavailable'; END IF;
  RETURN workspace;
 END;
@@ -525,7 +699,8 @@ BEGIN
    'hookstride_data.versioned_bearer_proof_runtime'::regclass::oid,
    'hookstride_data.versioned_bearer_receipt_origins'::regclass::oid,
    'hookstride_data.versioned_bearer_edge_nonces'::regclass::oid,
-   'hookstride_data.versioned_bearer_source_profiles'::regclass::oid
+   'hookstride_data.versioned_bearer_source_profiles'::regclass::oid,
+   'hookstride_data.versioned_bearer_projection_proofs'::regclass::oid
  ] LOOP
    IF NOT EXISTS(SELECT FROM pg_class c WHERE c.oid=relation AND c.relowner=owner_oid AND c.relkind='r')
       OR EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL
@@ -551,6 +726,9 @@ BEGIN
    'hookstride_data.guard_versioned_bearer_source_profile()'::regprocedure::oid,
    'hookstride_data.erase_versioned_bearer_source_profile()'::regprocedure::oid,
    'hookstride_data.versioned_bearer_source_profile_current(uuid,uuid,uuid,uuid)'::regprocedure::oid,
+   'hookstride_data.guard_versioned_bearer_projection_proof()'::regprocedure::oid,
+   'hookstride_data.versioned_bearer_projection_matches(uuid,uuid,uuid,uuid,uuid,bytea,boolean)'::regprocedure::oid,
+   'hookstride_data.record_versioned_bearer_projections(uuid,uuid,uuid,bigint,jsonb)'::regprocedure::oid,
    attest,
    'hookstride_data.versioned_bearer_json_unambiguous(json,integer)'::regprocedure::oid,
    'hookstride_data.versioned_bearer_notification_identity(text,text)'::regprocedure::oid,

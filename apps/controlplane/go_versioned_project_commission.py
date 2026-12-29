@@ -33,6 +33,8 @@ from apps.controlplane.go_project_sync import (
     sync_destinations,
 )
 from apps.destinations.models import InboundMTLSCredential
+from apps.ingress.models import IncomingSource
+from apps.ingress.versioned_bearer_profile import attest_bearer_source_profile
 from apps.webhooks.models import Project
 
 
@@ -255,6 +257,22 @@ def _prepare_versioned_workspace_configuration_locked(
                 or row[2] != project.django_admission_epoch
             ):
                 raise GoEscrowConflict("Existing versioned source handoff differs.")
+            cursor.execute(
+                "SELECT to_regprocedure('hookstride_data.record_versioned_bearer_projections"
+                "(uuid,uuid,uuid,bigint,jsonb)') IS NOT NULL"
+            )
+            if cursor.fetchone() == (True,):
+                # The profile attestation and owner-sealed target config
+                # must come from the same source publication transaction.
+                bearer_sources = IncomingSource.objects.filter(
+                    project_id=project.pk, is_active=True,
+                    provider__in=("telegram", "chargebee"),
+                ).order_by("pk").values_list("pk", flat=True)
+                for source_id in bearer_sources.iterator(chunk_size=100):
+                    if not attest_bearer_source_profile(source_id):
+                        raise GoEscrowConflict(
+                            "Versioned bearer source credential profile unavailable."
+                        )
             cursor.execute("SELECT hookstride_data.versioned_delivery_source_fingerprint(%s)",
                            (project.pk,))
             source_fingerprint=cursor.fetchone()[0]

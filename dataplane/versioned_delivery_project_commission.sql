@@ -478,6 +478,10 @@ BEGIN
  ON CONFLICT(project_id) DO UPDATE SET workspace_id=EXCLUDED.workspace_id,target_id=EXCLUDED.target_id,
     handoff_epoch=EXCLUDED.handoff_epoch,generation=EXCLUDED.generation,source_digest=EXCLUDED.source_digest,
     target_digest=EXCLUDED.target_digest,transaction_id=EXCLUDED.transaction_id,expires_at=EXCLUDED.expires_at;
+ IF to_regprocedure('hookstride_data.record_versioned_bearer_projections(uuid,uuid,uuid,bigint,jsonb)') IS NOT NULL THEN
+    EXECUTE 'SELECT hookstride_data.record_versioned_bearer_projections($1,$2,$3,$4,$5)'
+      USING tenant,workspace,target,generation,expected_inbound;
+ END IF;
 END;
 $finish$;
 REVOKE ALL ON FUNCTION hookstride_data.finish_versioned_delivery_configuration(uuid,uuid,uuid,uuid,bigint,bytea,jsonb,jsonb) FROM PUBLIC;
