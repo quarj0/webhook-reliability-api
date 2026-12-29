@@ -161,6 +161,9 @@ _BUILTIN_ENUM_CHECKS = {
     ("webhooks_endpoint", "wh_endpoint_signing_protocol_valid"): (
         "signing_protocol", ("hookstride_hmac", "standard_webhooks"),
     ),
+    ("destinations_destinationsecretchallenge", "dest_stepup_operation"): (
+        "operation", ("reveal", "rotate"),
+    ),
 }
 
 
@@ -177,12 +180,27 @@ _ENTERPRISE_REFERENCE_STATUS = (
 )
 
 
+# Exact restored rendering for the destination secret challenge guard.
+# The attempts bound is integral to the check, not a separate relaxed enum.
+_STEPUP_METHOD_ATTEMPTS = (
+    "CHECK (((attempts <= 5) AND ((method)::text = ANY "
+    "((ARRAY['totp'::character varying, 'email'::character varying])::text[]))))",
+    "CHECK (((attempts <= 5) AND ((method)::text = ANY "
+    "(ARRAY[('totp'::character varying)::text, ('email'::character varying)::text]))))",
+)
+
+
 def canonical_constraint(table, name, definition):
     if ((table, name) == (
             "billing_workspaceenterprisecontract", "enterprise_contract_reference_status",
         )
             and definition == _ENTERPRISE_REFERENCE_STATUS[1]):
         definition = _ENTERPRISE_REFERENCE_STATUS[0]
+    if ((table, name) == (
+            "destinations_destinationsecretchallenge", "dest_stepup_method_attempts",
+        )
+            and definition == _STEPUP_METHOD_ATTEMPTS[1]):
+        definition = _STEPUP_METHOD_ATTEMPTS[0]
     rule = _BUILTIN_ENUM_CHECKS.get((table, name))
     if rule is not None:
         column, values = rule
