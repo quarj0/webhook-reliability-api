@@ -2,6 +2,12 @@ name: Disposable paid publisher PostgreSQL fixture
 on:
   push:
     branches: [coder/prepare-paid-publisher-shell, release/go-v2-integrated-dev-844, release/backend-dev-reconciliation, backend-dev]
+  pull_request:
+    branches: [main]
+    paths:
+      - apps/controlplane/go_fleet_commission.py
+      - tests/test_go_workspace_escrow.py
+      - .github/workflows/paid-publisher-disposable-fixture.yml
 permissions:
   contents: read
 jobs:
