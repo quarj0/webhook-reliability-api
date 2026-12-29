@@ -84,6 +84,10 @@ func TestProductionDashboardV3HTTPRestrictedPG(t *testing.T) {
 	if json.Unmarshal(metrics["queue"], &q) != nil || string(q["failed"]) != "7" || len(metrics["events"]) == 0 || len(metrics["trend"]) == 0 {
 		t.Fatal("canonical metrics did not preserve actionable queue and historical aggregates")
 	}
+	paidMetrics := check("/internal/v2/history/delivery-metrics/?days=30")
+	if paidMetrics["authority"] != nil || paidMetrics["entitlement_retention_days"] != nil {
+		t.Fatal("private authority tuple escaped wire projection")
+	}
 	analytics := check("/internal/v2/history/advanced-analytics/?window=1h")
 	if string(analytics["environment"]) != `"production"` || string(analytics["window"]) != `"1h"` {
 		t.Fatal("analytics scope mismatch")

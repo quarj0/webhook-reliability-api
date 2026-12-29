@@ -63,6 +63,55 @@ FROM authorized CROSS JOIN result
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.api_actionable_dead_letters_v3(bytea,uuid,integer,bigint) FROM PUBLIC;
 
+-- Team analytics requires the actual finite current source purchase and exact
+-- same-database target grant. Custom remains uncommissioned in this release.
+CREATE FUNCTION hookstride_data.dashboard_analytics_authority_v3(bytea,uuid)
+RETURNS TABLE(project_id uuid,retention_days integer,authority jsonb)
+LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+ SELECT p.id,p.log_retention_days,jsonb_build_array(
+    sub.id,se.epoch,a.id,a.epoch,a.target_id,p.delivery_authority_handoff_epoch,
+    sub.current_period_end,a.expires_at,g.expires_at
+ )
+ FROM hookstride_data.dashboard_read_scope_v3($1,$2) allowed(id)
+ JOIN hookstride_data.projects p ON p.id=allowed.id
+ JOIN public.webhooks_project dp ON dp.id=p.id AND dp.is_active AND dp.environment='production'
+ JOIN public.webhooks_account acc ON acc.id=dp.account_id AND acc.is_active
+ JOIN hookstride_data.workspace_intake_projects wp ON wp.project_id=p.id AND wp.workspace_id=acc.id
+ JOIN hookstride_data.workspace_intake_grants g ON g.workspace_id=wp.workspace_id
+   AND g.allocation_id=p.delivery_authority_allocation_id
+   AND g.allocation_epoch=p.delivery_authority_grant_epoch
+ JOIN hookstride_data.workspace_intake_grant_projects gp
+   ON gp.allocation_id=g.allocation_id AND gp.project_id=p.id
+ JOIN public.billing_workspacegoallocation a ON a.id=g.allocation_id AND a.workspace_id=acc.id
+   AND a.epoch=g.allocation_epoch AND a.month=g.month AND a.units=g.allocated
+   AND a.expires_at=g.expires_at
+ JOIN hookstride_data.workspace_escrow_authority target ON target.singleton AND target.id=a.target_id
+ JOIN public.controlplane_projectsubscription sub ON sub.id=a.subscription_id
+ JOIN public.webhooks_project payer ON payer.id=sub.project_id AND payer.account_id=acc.id
+   AND payer.environment='production'
+ JOIN public.controlplane_projectsubscriptionsecurityepoch se ON se.subscription_id=sub.id
+ WHERE p.log_retention_days BETWEEN 1 AND 366
+   AND p.delivery_authority_epoch=1 AND p.delivery_authority_handoff_epoch=dp.django_admission_epoch
+   AND p.delivery_authority_handoff_epoch<>'00000000-0000-0000-0000-000000000000'::uuid
+   AND p.delivery_authority_login=to_regrole('hookstride_prod_go_worker')::oid
+   AND p.delivery_publisher_login=to_regrole('hookstride_prod_go_publisher')::oid
+   AND (SELECT count(*) FROM pg_roles r
+     WHERE r.oid IN (p.delivery_authority_login,p.delivery_publisher_login)
+       AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb
+           OR r.rolreplication OR r.rolbypassrls OR r.rolinherit)
+       AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil>statement_timestamp())
+       AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid))=2
+   AND a.source='team' AND a.project_ids @> jsonb_build_array(p.id::text)
+   AND a.consumed IS NULL AND a.refund_seal_requested_at IS NULL
+   AND isfinite(a.expires_at) AND a.expires_at>statement_timestamp()
+   AND g.sealed_at IS NULL AND isfinite(g.expires_at) AND g.expires_at>statement_timestamp()
+   AND g.month=date_trunc('month',statement_timestamp() AT TIME ZONE 'UTC')::date
+   AND sub.plan_code='team' AND sub.status='active' AND sub.provider IN ('direct','manual')
+   AND isfinite(sub.current_period_end) AND sub.current_period_end>statement_timestamp()
+   AND se.epoch<>'00000000-0000-0000-0000-000000000000'::uuid
+$$;
+REVOKE ALL ON FUNCTION hookstride_data.dashboard_analytics_authority_v3(bytea,uuid) FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.api_dashboard_metrics_v3(bytea,uuid,integer)
 RETURNS TABLE(project text,window_start timestamptz,window_end timestamptz,
  total bigint,delivered bigint,failed bigint,pending bigint,recovered bigint,
@@ -71,13 +120,16 @@ RETURNS TABLE(project text,window_start timestamptz,window_end timestamptz,
  mean_response double precision,mean_due_wait double precision,end_to_end_p95 double precision,
  queue_pending bigint,due_pending bigint,delivering bigint,expired_leases bigint,
  oldest_pending timestamptz,oldest_due timestamptz,oldest_expired timestamptz,
- retrying bigint,actionable_failed bigint,buckets jsonb)
+ retrying bigint,actionable_failed bigint,buckets jsonb,authority jsonb,entitlement_retention_days integer)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
 WITH RECURSIVE bounds AS (
     SELECT allowed.id, statement_timestamp() AS window_end,
            statement_timestamp() - make_interval(hours => $3::int * 24) AS window_start,
-           CASE WHEN $3::int = 1 THEN interval '1 hour' ELSE interval '1 day' END AS step
-    FROM hookstride_data.dashboard_read_scope_v3($1,$2) allowed(id) WHERE $3 IN (1,7,30)
+           CASE WHEN $3::int = 1 THEN interval '1 hour' ELSE interval '1 day' END AS step,
+           paid.authority,coalesce(paid.retention_days,0) AS entitlement_retention_days
+    FROM hookstride_data.dashboard_read_scope_v3($1,$2) allowed(id)
+    LEFT JOIN LATERAL hookstride_data.dashboard_analytics_authority_v3($1,$2) paid ON $3=30
+    WHERE $3 IN (1,7,30) AND ($3<>30 OR (paid.project_id=allowed.id AND paid.retention_days>=30))
 ), cohort AS (
     SELECT e.id, e.status, e.created_at,
            date_bin(b.step, e.created_at AT TIME ZONE 'UTC', timestamp '2000-01-01') AS bucket
@@ -176,59 +228,11 @@ SELECT b.id::text, b.window_start, b.window_end,
        a.total, a.succeeded, a.with_response, a.with_due_wait, a.with_duration, a.mean_duration,
        a.mean_internal, a.mean_response, a.mean_due_wait, a.end_to_end_p95,
        q.pending, q.due_pending, q.delivering, q.expired_leases,
-       q.oldest_pending, q.oldest_due, q.oldest_expired, q.retrying, q.failed, t.buckets
+       q.oldest_pending, q.oldest_due, q.oldest_expired, q.retrying, q.failed, t.buckets,
+       b.authority,b.entitlement_retention_days
 FROM bounds b CROSS JOIN events e CROSS JOIN attempts a CROSS JOIN queue q CROSS JOIN trend t
 $$;
 REVOKE ALL ON FUNCTION hookstride_data.api_dashboard_metrics_v3(bytea,uuid,integer) FROM PUBLIC;
-
--- Team analytics requires the actual finite current source purchase and exact
--- same-database target grant. Custom remains uncommissioned in this release.
-CREATE FUNCTION hookstride_data.dashboard_analytics_authority_v3(bytea,uuid)
-RETURNS TABLE(project_id uuid,retention_days integer,authority jsonb)
-LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
- SELECT p.id,p.log_retention_days,jsonb_build_array(
-    sub.id,se.epoch,a.id,a.epoch,a.target_id,p.delivery_authority_handoff_epoch,
-    sub.current_period_end,a.expires_at,g.expires_at
- )
- FROM hookstride_data.dashboard_read_scope_v3($1,$2) allowed(id)
- JOIN hookstride_data.projects p ON p.id=allowed.id
- JOIN public.webhooks_project dp ON dp.id=p.id AND dp.is_active AND dp.environment='production'
- JOIN public.webhooks_account acc ON acc.id=dp.account_id AND acc.is_active
- JOIN hookstride_data.workspace_intake_projects wp ON wp.project_id=p.id AND wp.workspace_id=acc.id
- JOIN hookstride_data.workspace_intake_grants g ON g.workspace_id=wp.workspace_id
-   AND g.allocation_id=p.delivery_authority_allocation_id
-   AND g.allocation_epoch=p.delivery_authority_grant_epoch
- JOIN hookstride_data.workspace_intake_grant_projects gp
-   ON gp.allocation_id=g.allocation_id AND gp.project_id=p.id
- JOIN public.billing_workspacegoallocation a ON a.id=g.allocation_id AND a.workspace_id=acc.id
-   AND a.epoch=g.allocation_epoch AND a.month=g.month AND a.units=g.allocated
-   AND a.expires_at=g.expires_at
- JOIN hookstride_data.workspace_escrow_authority target ON target.singleton AND target.id=a.target_id
- JOIN public.controlplane_projectsubscription sub ON sub.id=a.subscription_id
- JOIN public.webhooks_project payer ON payer.id=sub.project_id AND payer.account_id=acc.id
-   AND payer.environment='production'
- JOIN public.controlplane_projectsubscriptionsecurityepoch se ON se.subscription_id=sub.id
- WHERE p.log_retention_days BETWEEN 1 AND 366
-   AND p.delivery_authority_epoch=1 AND p.delivery_authority_handoff_epoch=dp.django_admission_epoch
-   AND p.delivery_authority_handoff_epoch<>'00000000-0000-0000-0000-000000000000'::uuid
-   AND p.delivery_authority_login=to_regrole('hookstride_prod_go_worker')::oid
-   AND p.delivery_publisher_login=to_regrole('hookstride_prod_go_publisher')::oid
-   AND (SELECT count(*) FROM pg_roles r
-     WHERE r.oid IN (p.delivery_authority_login,p.delivery_publisher_login)
-       AND r.rolcanlogin AND NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb
-           OR r.rolreplication OR r.rolbypassrls OR r.rolinherit)
-       AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil>statement_timestamp())
-       AND NOT EXISTS(SELECT FROM pg_auth_members m WHERE m.member=r.oid))=2
-   AND a.source='team' AND a.project_ids @> jsonb_build_array(p.id::text)
-   AND a.consumed IS NULL AND a.refund_seal_requested_at IS NULL
-   AND isfinite(a.expires_at) AND a.expires_at>statement_timestamp()
-   AND g.sealed_at IS NULL AND isfinite(g.expires_at) AND g.expires_at>statement_timestamp()
-   AND g.month=date_trunc('month',statement_timestamp() AT TIME ZONE 'UTC')::date
-   AND sub.plan_code='team' AND sub.status='active' AND sub.provider IN ('direct','manual')
-   AND isfinite(sub.current_period_end) AND sub.current_period_end>statement_timestamp()
-   AND se.epoch<>'00000000-0000-0000-0000-000000000000'::uuid
-$$;
-REVOKE ALL ON FUNCTION hookstride_data.dashboard_analytics_authority_v3(bytea,uuid) FROM PUBLIC;
 
 CREATE FUNCTION hookstride_data.api_advanced_analytics_v3(bytea,uuid,text)
 RETURNS TABLE(snapshot jsonb,invalid_state boolean,authority jsonb)

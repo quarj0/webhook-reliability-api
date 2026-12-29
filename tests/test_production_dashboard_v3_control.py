@@ -1,10 +1,13 @@
 """Actual Django/PG tenant, entitlement and allowance boundary for private V3."""
+import asyncio
 import hashlib
 from datetime import timedelta
+from time import monotonic
 from uuid import uuid4
 
 import httpx
 import pytest
+from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.utils import timezone
@@ -60,9 +63,19 @@ def transport(monkeypatch, scope, function, *, analytics=False):
         assert request.headers.get_list("X-Hookstride-Project") == [str(scope[1].pk)]
         assert request.headers["Authorization"].startswith("Bearer whdr_")
         return function(request)
-    with httpx.Client(transport=httpx.MockTransport(response)) as client:
-        monkeypatch.setattr(go_history, "_analytics_client" if analytics else "_client", client)
+    real_client = httpx.AsyncClient
+
+    async def async_response(request):
+        return await sync_to_async(response, thread_sensitive=True)(request)
+
+    def make_client(**kwargs):
+        return real_client(transport=httpx.MockTransport(async_response), **kwargs)
+
+    monkeypatch.setattr(go_history.httpx, "AsyncClient", make_client)
+    try:
         yield calls
+    finally:
+        monkeypatch.setattr(go_history.httpx, "AsyncClient", real_client)
 
 
 def reply(value, status=200, *, marker=True):
@@ -145,6 +158,30 @@ def test_go_v3_metrics_exact_queue_and_legacy_plan_gate(scope,monkeypatch):
         assert calls == ["/internal/v2/history/delivery-metrics/"]
         assert scope[-1].get(route(scope,"delivery-metrics/?days=30")).status_code == 403
         assert len(calls) == 1
+    finally:
+        gen.close()
+    subscription = ProjectSubscription.objects.create(
+        project=scope[1], plan_code="team", status="active", provider="direct",
+        current_period_end=timezone.now()+timedelta(days=1),
+    )
+    if connection.vendor != "postgresql":
+        ProjectSubscriptionSecurityEpoch.objects.get_or_create(
+            subscription=subscription, defaults={"epoch":uuid4()},
+        )
+
+    def revoke(request):
+        ProjectSubscription.objects.filter(pk=subscription.pk).update(
+            current_period_end=timezone.now()-timedelta(seconds=1),
+        )
+        return reply(body)
+
+    gen = transport(monkeypatch,scope,revoke)
+    calls = next(gen)
+    try:
+        response = scope[-1].get(route(scope,"delivery-metrics/?days=30"))
+        assert response.status_code in (403,503)
+        assert "events" not in response.json()
+        assert calls == ["/internal/v2/history/delivery-metrics/"]
     finally:
         gen.close()
 
@@ -235,7 +272,7 @@ def test_allowance_receipt_is_display_only_and_never_creates_source_usage(scope,
         response=scope[-1].get(route(scope,"allowance/"))
         assert response.status_code==200,response.data
         data=response.json()["allowance"]
-        assert data["workspace_allowance_live"] is True
+        assert data["workspace_allowance_live"] is True, calls
         assert data["workspace_allowance_calendar_used"]==5
         assert data["workspace_go_events_reconciled"]==2
         assert calls==["/internal/v2/history/workspace-allowance/"]
@@ -254,3 +291,34 @@ def test_allowance_receipt_is_display_only_and_never_creates_source_usage(scope,
         assert calls==["/internal/v2/history/workspace-allowance/"]
     finally:
         gen.close()
+
+
+def test_private_read_has_total_deadline_and_closes_trickle(scope, monkeypatch):
+    real_client = httpx.AsyncClient
+    closed = []
+
+    class Trickle(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(100):
+                await asyncio.sleep(0.01)
+                yield b" "
+
+        async def aclose(self):
+            closed.append(True)
+
+    async def response(request):
+        return httpx.Response(200, headers={
+            "X-Hookstride-Data-Plane": "go",
+            "X-Hookstride-Private-History-V2": "1",
+        }, stream=Trickle())
+
+    def make_client(**kwargs):
+        return real_client(transport=httpx.MockTransport(response), **kwargs)
+
+    monkeypatch.setattr(go_history.httpx, "AsyncClient", make_client)
+    for path in ("delivery-metrics/", "workspace-allowance/"):
+        started = monotonic()
+        with pytest.raises(go_history.GoHistoryUnavailable):
+            go_history.bounded_private_json(scope[1], path, {}, timeout=0.06, cap=4096)
+        assert monotonic() - started < 0.5
+    assert closed == [True, True]

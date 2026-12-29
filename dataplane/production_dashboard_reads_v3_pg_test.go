@@ -117,6 +117,16 @@ func TestDashboardReadV3RestrictedPG(t *testing.T) {
 		time.Since(*m.OldestDue) < time.Minute {
 		t.Fatalf("historic failures or actionable count changed: %+v %v", m, err)
 	}
+	if _, err := s.dashboardMetricsV3(ctx, digest, own, 30); err != nil {
+		t.Fatal("current Team 30-day history refused", err)
+	}
+	free := "11000000-0000-4000-8000-000000000007"
+	if _, err := s.dashboardMetricsV3(ctx, key(0x77), free, 1); err != nil {
+		t.Fatal("Free basic history refused", err)
+	}
+	if _, err := s.dashboardMetricsV3(ctx, key(0x77), free, 30); !errors.Is(err, errAuthorization) {
+		t.Fatal("Free digest bypassed Team 30-day authorization")
+	}
 	raw, err = s.dashboardAnalyticsV3(ctx, digest, own, "1h")
 	var analytics struct {
 		Current struct {
@@ -259,6 +269,25 @@ func TestDashboardReadV3RestrictedPG(t *testing.T) {
 	if _, err := adminPool.Exec(ctx, "UPDATE public.controlplane_projectsubscription SET current_period_end=statement_timestamp()+interval '1 day' WHERE id='88000000-0000-4000-8000-000000000001'"); err != nil {
 		t.Fatal(err)
 	}
+	_, err = s.dashboardV3Read(ctx, digest, own, 2*time.Second,
+		func(ctx context.Context, tx pgx.Tx) (json.RawMessage, int, json.RawMessage, error) {
+			var data, authority json.RawMessage
+			var retention int
+			if err := tx.QueryRow(ctx, "SELECT to_jsonb(s),authority,entitlement_retention_days FROM hookstride_data.api_dashboard_metrics_v3($1,$2::uuid,30) s", digest[:], own).Scan(&data, &authority, &retention); err != nil {
+				return nil, 0, nil, err
+			}
+			if _, err := adminPool.Exec(ctx, "UPDATE public.controlplane_projectsubscription SET current_period_end=statement_timestamp()-interval '1 second' WHERE id='88000000-0000-4000-8000-000000000001'"); err != nil {
+				return nil, 0, nil, err
+			}
+			return data, retention, authority, nil
+		})
+	if !errors.Is(err, errAuthorization) {
+		t.Fatal("expired paid authority released 30-day metrics")
+	}
+	if _, err := adminPool.Exec(ctx, "UPDATE public.controlplane_projectsubscription SET current_period_end=statement_timestamp()+interval '1 day' WHERE id='88000000-0000-4000-8000-000000000001'"); err != nil {
+		t.Fatal(err)
+	}
+
 	_, err = s.dashboardV3Read(ctx, digest, own, 2*time.Second,
 		func(ctx context.Context, tx pgx.Tx) (json.RawMessage, int, json.RawMessage, error) {
 			var raw json.RawMessage

@@ -4,15 +4,14 @@ import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime
-from time import monotonic
 from uuid import UUID
 
-import httpx
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.workspace_entitlements import active_paid_subscriptions, flex_credits
-from apps.events.go_history import _client, private_history_v2_url, project_history_token
+from apps.events.go_history import GoHistoryUnavailable, bounded_private_json
 from apps.webhooks.models import Project
 
 
@@ -58,28 +57,9 @@ def read_workspace_observation(project, allocation):
             "epoch": str(allocation.epoch),
             "scope_hash": digest,
         }
-        token = project_history_token(reader)
-        deadline = monotonic() + 3
-        with _client.stream(
-            "GET",
-            private_history_v2_url("workspace-allowance/"),
-            params=params,
-            headers={"Authorization": f"Bearer {token}", "X-Hookstride-Project": str(reader.pk)},
-        ) as response:
-            if (
-                response.status_code != 200
-                or response.headers.get_list("X-Hookstride-Data-Plane") != ["go"]
-                or response.headers.get_list("X-Hookstride-Private-History-V2") != ["1"]
-            ):
-                return None
-            content = bytearray()
-            for chunk in response.iter_bytes():
-                content.extend(chunk)
-                if len(content) > 4096 or monotonic() > deadline:
-                    return None
-            result = json.loads(content)
-        if not isinstance(result, dict) or monotonic() > deadline:
-            return None
+        result = bounded_private_json(
+            reader, "workspace-allowance/", params, timeout=3, cap=4096,
+        )
         if (
             set(result)
             != {
@@ -125,7 +105,7 @@ def read_workspace_observation(project, allocation):
         ):
             return None
         return GoAllowanceObservation(allocation.pk, result["consumed"], observed_at)
-    except httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, KeyError, AttributeError:
+    except GoHistoryUnavailable, ValidationError, ValueError, TypeError, KeyError, AttributeError:
         # Historical or partially deployed Go cannot produce a fresh receipt.
         # Do not substitute an inferred value or a public/legacy API.
         return None

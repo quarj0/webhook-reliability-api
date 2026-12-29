@@ -114,7 +114,26 @@ func (s postgresStore) dashboardMetricsV3(ctx context.Context, digest [32]byte, 
 			err := tx.QueryRow(ctx, `
 SELECT to_jsonb(s) FROM hookstride_data.api_dashboard_metrics_v3($1,$2::uuid,$3) s`,
 				digest[:], project, days).Scan(&data)
-			return data, 0, nil, err
+			if err != nil {
+				return nil, 0, nil, err
+			}
+			var receipt struct {
+				Authority json.RawMessage `json:"authority"`
+				Retention int             `json:"entitlement_retention_days"`
+			}
+			if json.Unmarshal(data, &receipt) != nil {
+				return nil, 0, nil, errAuthorization
+			}
+			if days == 30 {
+				if receipt.Retention < 30 || len(receipt.Authority) == 0 || string(receipt.Authority) == "null" {
+					return nil, 0, nil, errAuthorization
+				}
+				return data, receipt.Retention, receipt.Authority, nil
+			}
+			if receipt.Retention != 0 || string(receipt.Authority) != "null" {
+				return nil, 0, nil, errAuthorization
+			}
+			return data, 0, nil, nil
 		})
 }
 

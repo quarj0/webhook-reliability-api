@@ -73,8 +73,8 @@ DASHBOARD_INTERNAL = (
 DASHBOARD_FILES = (
     {
         "path": "dataplane/production_dashboard_reads_v3_draft.sql",
-        "blob_sha": "5c12da945c0a393b0e12674aad33fa17e4cadfd6",
-        "source_sha256": "429ca5926bc79e937070aee56b936bd5a24d9e78aec7f3a0669acc0f8a382072",
+        "blob_sha": "3ebf718316e86803137c6b49fb3f223472036efb",
+        "source_sha256": "1dc64ccafe43c40b2bc0f141f50f5b82b1f4bd0c428d5a5a8c6b420c1ddf6331",
     },
     {
         "path": "dataplane/production_dashboard_reads_v3_activation.sql",

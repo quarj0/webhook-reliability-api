@@ -67,13 +67,14 @@ jobs:
           cases=ElementTree.parse(sys.argv[1]).findall(".//testcase")
           scoped=[case for case in cases if "test_production_dashboard_v3_control" in case.attrib["classname"]]
           names={case.attrib["name"].split(" (",1)[0] for case in scoped}
-          assert len(names)==5
+          assert len(names)==6
           assert {
               "test_go_actionable_queue_exact_canonical_scope_and_no_legacy_fallback",
               "test_go_actionable_queue_refuses_late_committed_membership_revocation",
               "test_go_v3_metrics_exact_queue_and_legacy_plan_gate",
               "test_team_analytics_rechecks_authority_after_private_read",
               "test_allowance_receipt_is_display_only_and_never_creates_source_usage",
+              "test_private_read_has_total_deadline_and_closes_trickle",
           } == names
           assert not any(case.findall("skipped") for case in scoped)
           PY

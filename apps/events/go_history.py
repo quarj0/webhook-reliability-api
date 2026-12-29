@@ -1,5 +1,6 @@
 """Read-only access to Go delivery history after Django checks project membership."""
 
+import asyncio
 import json
 from contextlib import suppress
 from time import monotonic
@@ -7,6 +8,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
+from asgiref.sync import async_to_sync
 from django.conf import settings
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.utils.urls import remove_query_param, replace_query_param
@@ -16,7 +18,6 @@ from apps.webhooks.log_redaction import safe_text, safe_url, safe_value
 from apps.webhooks.models import Endpoint
 
 _client = httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False)
-_analytics_client = httpx.Client(timeout=20.0, follow_redirects=False, trust_env=False)
 ANALYTICS_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _max_response_bytes = 2 * 1024 * 1024
 _event_fields = (
@@ -139,41 +140,61 @@ def private_history_v2_url(path):
     return legacy.removesuffix("/api/v1/" + path) + "/internal/v2/history/" + path
 
 
-def _read_v3(project, path, params, *, analytics=False):
-    """Canonical scope and singleton probe markers, no legacy/public fallback."""
+async def _bounded_private_response(url, params, headers, *, timeout, cap, analytics=False):
+    # One cancellation scope covers DNS, connect, headers, every body chunk
+    # and stream cleanup. A peer cannot extend it by trickling bytes.
+    async with asyncio.timeout(timeout):
+        async with httpx.AsyncClient(
+            timeout=timeout, follow_redirects=False, trust_env=False,
+        ) as client:
+            async with client.stream("GET", url, params=params, headers=headers) as response:
+                if (response.headers.get_list("X-Hookstride-Data-Plane") != ["go"]
+                        or response.headers.get_list("X-Hookstride-Private-History-V2") != ["1"]):
+                    raise GoHistoryUnavailable
+                status = response.status_code
+                if status == 400:
+                    raise ValidationError("Invalid dashboard read filters.")
+                if status != 200 and not (analytics and status == 503):
+                    raise GoHistoryUnavailable
+                body = bytearray()
+                limit = cap if status == 200 else 1024
+                async for chunk in response.aiter_bytes():
+                    if len(body) + len(chunk) > limit:
+                        raise GoHistoryUnavailable
+                    body.extend(chunk)
+                return status, bytes(body)
+
+
+def bounded_private_json(project, path, params, *, timeout, cap, analytics=False):
     try:
         token = project_history_token(project)
-        deadline = monotonic() + (20 if analytics else 3)
-        with (_analytics_client if analytics else _client).stream(
-            "GET", private_history_v2_url(path), params=params,
-            headers={"Authorization": f"Bearer {token}", "X-Hookstride-Project": str(project.pk)},
-        ) as response:
-            if (response.headers.get_list("X-Hookstride-Data-Plane") != ["go"]
-                    or response.headers.get_list("X-Hookstride-Private-History-V2") != ["1"]):
-                raise GoHistoryUnavailable
-            if response.status_code == 400:
-                raise ValidationError("Invalid dashboard read filters.")
-            if response.status_code != 200 and not (analytics and response.status_code == 503):
-                raise GoHistoryUnavailable
-            body = bytearray()
-            for chunk in response.iter_bytes():
-                cap = 1024 if response.status_code != 200 else _max_response_bytes
-                if len(body) + len(chunk) > cap or monotonic() > deadline:
-                    raise GoHistoryUnavailable
-                body.extend(chunk)
-            value = json.loads(body)
-            if monotonic() > deadline or not isinstance(value, dict):
-                raise GoHistoryUnavailable
-            if response.status_code == 503:
-                if value == {
-                    "code": "ANALYTICS_WINDOW_TOO_LARGE",
-                    "detail": "Choose a shorter analytics window.",
-                }:
-                    raise AnalyticsWindowTooLarge
-                raise GoHistoryUnavailable
-            return value
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
+        deadline = monotonic() + timeout
+        status, body = async_to_sync(_bounded_private_response)(
+            private_history_v2_url(path), params,
+            {"Authorization": f"Bearer {token}", "X-Hookstride-Project": str(project.pk)},
+            timeout=timeout, cap=cap, analytics=analytics,
+        )
+        value = json.loads(body)
+        if monotonic() > deadline or not isinstance(value, dict):
+            raise GoHistoryUnavailable
+        if status == 503:
+            if value == {
+                "code": "ANALYTICS_WINDOW_TOO_LARGE",
+                "detail": "Choose a shorter analytics window.",
+            }:
+                raise AnalyticsWindowTooLarge
+            raise GoHistoryUnavailable
+        return value
+    except (TimeoutError, httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
         raise GoHistoryUnavailable from None
+
+
+def _read_v3(project, path, params, *, analytics=False):
+    """Canonical scope and singleton probe markers, no legacy/public fallback."""
+    return bounded_private_json(
+        project, path, params, timeout=20 if analytics else 3,
+        cap=_max_response_bytes, analytics=analytics,
+    )
 
 
 def dead_letter_page(request, project, page_size):
@@ -515,8 +536,8 @@ def delivery_metrics(project, days):
     )
 
 
-def _project_summary(project, path, fields, params=None, *, include_trend=False, reader=_read):
-    data = reader(project, path, params)
+def _project_summary(project, path, fields, params=None, *, include_trend=False, reader=None):
+    data = (reader or _read)(project, path, params)
     if data.get("project") != str(project.id) or any(
         not isinstance(data.get(key), dict) for key in fields
     ):

@@ -12,15 +12,16 @@ from django.utils.dateparse import parse_date
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
-from apps.billing.workspace_entitlements import effective_resource_plan, require_plan_feature
+from apps.billing.workspace_entitlements import require_plan_feature
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.events import go_history
+from apps.events.advanced_analytics import team_basis
 from apps.events.dashboard_v3_scope import revalidate_scope
 from apps.webhooks.actionable_dlq import actionable_failure
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
@@ -372,12 +373,11 @@ class ProjectDeliveryWindowMetricsView(ControlPlaneAuthenticatedView):
             if (set(request.query_params) - {"days"}
                     or len(request.query_params.getlist("days")) > 1):
                 raise ValidationError("Invalid dashboard metrics filters.")
-            if raw_days == "30" and effective_resource_plan(project.account_id) != "team":
-                raise PermissionDenied("Advanced analytics requires Team.")
+            basis = team_basis(project) if raw_days == "30" else None
             data = go_history.delivery_metrics_v3(project, raw_days)
             current, _ = revalidate_scope(request, project, member)
-            if raw_days == "30" and effective_resource_plan(current.account_id) != "team":
-                raise PermissionDenied("Advanced analytics requires Team.")
+            if basis is not None and team_basis(current) != basis:
+                raise go_history.GoHistoryUnavailable
             return Response(data, headers={"Cache-Control": "private, no-store"})
         if raw_days == "30":
             require_plan_feature(project, "advanced_analytics")

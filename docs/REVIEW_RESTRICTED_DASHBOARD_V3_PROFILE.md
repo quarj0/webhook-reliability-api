@@ -38,3 +38,8 @@ usage difference without changing the legacy source billing ledger or prices.
 Existing v1/public history and plan accounting behavior remains unchanged.
 Dedicated actual Django/PG scope, plan revocation and no-write receipt tests
 complement the actual Go/PG private HTTP tests. No Custom/paid activation.
+
+The 30-day metrics window independently requires current exact Team source authority in SQL
+and its private receipt is revalidated before the Go response. Basic 1/7-day windows do not
+require Team. Canonical metrics, analytics and allowance reads cancel the entire streamed
+request at the fixed deadline, including a trickling peer; no partial bytes are returned.
