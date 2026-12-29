@@ -10,7 +10,13 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.controlplane.models import AccountMembership, ControlToken, UserPublicIdentity
+from apps.controlplane.account_erasure import freeze_account
+from apps.controlplane.models import (
+    AccountErasure,
+    AccountMembership,
+    ControlToken,
+    UserPublicIdentity,
+)
 from apps.destinations.models import StudioDraft
 from apps.destinations.studio_drafts import _decrypt
 from apps.ingress.models import TestingWorkspaceProject
@@ -171,6 +177,18 @@ class StudioDraftTests(TestCase):
                     "'destinations_studiodraft'::regclass"
                 )
                 self.assertTrue(cursor.fetchone()[0])
+                # Even an accidentally granted table SELECT is not a
+                # non-owner read authority. Roll back this fixture-only role.
+                cursor.execute("CREATE ROLE studio_fixture_nonowner NOLOGIN")
+                cursor.execute(
+                    "GRANT SELECT ON destinations_studiodraft TO studio_fixture_nonowner",
+                )
+                cursor.execute("SET LOCAL ROLE studio_fixture_nonowner")
+                try:
+                    cursor.execute("SELECT count(*) FROM destinations_studiodraft")
+                    self.assertEqual(cursor.fetchone()[0], 0)
+                finally:
+                    cursor.execute("RESET ROLE")
 
     def test_soft_project_deletion_erases_draft(self):
         self.assertEqual(self.save().status_code, 200)
@@ -180,6 +198,17 @@ class StudioDraftTests(TestCase):
             project=self.project, actor=self.user, confirmation_name=self.project.name,
         )
         self.assertFalse(StudioDraft.objects.exists())
+
+    def test_account_freeze_erases_only_its_draft_in_shared_workspace(self):
+        self.assertEqual(self.save().status_code, 200)
+        second, _ = self.session(self.second)
+        self.assertEqual(self.save(client=second).status_code, 200)
+        job = AccountErasure.objects.create(
+            user=self.user, expires_at=timezone.now() + timedelta(minutes=1), workspace_ids=[],
+        )
+        freeze_account(job)
+        self.assertFalse(StudioDraft.objects.filter(membership=self.member).exists())
+        self.assertTrue(StudioDraft.objects.filter(membership__user=self.second).exists())
 
     def test_hard_deletion_cascades_draft(self):
         self.assertEqual(self.save().status_code, 200)
