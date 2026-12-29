@@ -12,7 +12,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Q
 
 from apps.ingress.models import EventRoute, IncomingSource
-from apps.ingress.native_setup import NATIVE_SETUP_PROVIDERS
+from apps.ingress.native_setup import NATIVE_SETUP_PROVIDERS, valid_native_secret
 from apps.ingress.route_conditions import (
     advanced_route_available,
     condition_signature,
@@ -101,7 +101,8 @@ def seal_managed_sources(project_id, key, *, fleet=False):
         except (ImproperlyConfigured, ValueError):
             logger.warning("A Go source could not be synchronized. Check ingress encryption.")
             continue
-        if len(secret) < 16:
+        if len(secret) < 16 or (source.provider == "standard_webhooks"
+                and not valid_native_secret(source.provider,secret)):
             continue
         nonce = os.urandom(12)
         aad = f"hookstride:go-inbound:v1:{project_id}:{source.id}".encode("ascii")

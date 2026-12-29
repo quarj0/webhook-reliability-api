@@ -12,12 +12,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
 
 func TestManagedNativeSetupRollout(t *testing.T) {
 	for _, provider := range managedNativeSetupProviders {
 		source := inboundSource{Provider: provider, Routes: []inboundRoute{{Pattern: "*"}}}
+		if provider == "standard_webhooks" {
+			source.Secret = "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+		}
 		if validManagedProvider(source, false) || !validManagedProvider(source, true) {
 			t.Fatalf("%s must be fleet-only", provider)
 		}
@@ -84,7 +88,7 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 				}
 				rr := httptest.NewRecorder()
 				handler.ServeHTTP(rr, req)
-				if rr.Code != want || rr.Header().Get("X-Hookstride-Native-Setup") != "checkout,sumsub" {
+				if rr.Code != want || rr.Header().Get("X-Hookstride-Native-Setup") != "checkout,sumsub,standard_webhooks" {
 					t.Fatalf("status=%d want=%d: %s", rr.Code, want, rr.Body.String())
 				}
 			}
@@ -140,5 +144,32 @@ func TestManagedNativeSourcesAcceptSignedEvents(t *testing.T) {
 			runClaim(t, ctx, worker, true)
 			checkAttempt(t, ctx, pool, eventID, 1, http.StatusNoContent, "delivered", "delivered")
 		})
+	}
+}
+
+func TestManagedStandardWebhookCredentialAndHeaderIdentity(t *testing.T) {
+	valid := "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
+	if !validManagedStandardSecret(valid) {
+		t.Fatal("valid canonical credential refused")
+	}
+	for _, secret := range []string{strings.TrimPrefix(valid, "whsec_"), valid + "\n", "whsec_invalid", "whsec_" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 8))} {
+		if validManagedStandardSecret(secret) {
+			t.Fatal("invalid managed standard credential accepted")
+		}
+	}
+	headers := http.Header{"Webhook-Id": []string{"fixture-notification"}, "Webhook-Timestamp": []string{"123"}, "Webhook-Signature": []string{"v1,fixture"}}
+	if id, ok := standardWebhookIdentity(headers); !ok || id != "fixture-notification" {
+		t.Fatal("exact notification identity refused")
+	}
+	for _, name := range []string{"Webhook-Id", "Webhook-Timestamp", "Webhook-Signature"} {
+		duplicate := headers.Clone()
+		duplicate.Add(name, duplicate.Get(name))
+		if _, ok := standardWebhookIdentity(duplicate); ok {
+			t.Fatal("ambiguous duplicate accepted", name)
+		}
+	}
+	headers.Set("Webhook-Id", "invalid whitespace")
+	if _, ok := standardWebhookIdentity(headers); ok {
+		t.Fatal("ambiguous identifier accepted")
 	}
 }

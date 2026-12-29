@@ -25,3 +25,26 @@ INSERT INTO public.ingress_incomingsource VALUES ('44000000-0000-4000-8000-00000
 INSERT INTO public.ingress_eventroute VALUES ('44000000-0000-4000-8000-000000000001','22000000-0000-4000-8000-000000000001',true);
 INSERT INTO hookstride_data.inbound_source_configs(id,project_id,config,commit_proof_digest,expires_at)
 VALUES ('44000000-0000-4000-8000-000000000001','11000000-0000-4000-8000-000000000001',decode('000102030405060708090a0b3c20bf7fe7dfe02fb971a7bb81d94840b3e6b704dd4f6f4c084addb52d592d8231209ecc9ff122a844944ecfa4a5584a813305ee2ef499f80ea61a2928d3c5dedd0cf64ae3fc12512c648756dfbf3ec508baf95246536358cdcdaefd5adc9bfdb9972f8fc024ba38a43e5dc73b014e12984b40d886a657ff39dd6defe18f4368d22a74b3c6b2e63c668d318c4da823b45f9086471862f629fe3a9c55d6f09b81e6e3fb66cbc597058506ab9fb1f4d9cbfcbabe47f9c5518647f5e2eb53a1d2806725e49b79b4b9a7156cf1d48871e9b4d14ec85b0d308ac15ca5aaf77165b7ca7313f99fd61033156277883885214d73d5cec4c0914855815afebf73087fd846c4182e','hex'),decode('ba9e065f74978ea4f2f13f4f3f81cf7e6ce85ddb9a3d1076ea0eb48c15ef3c3e','hex'),now()+interval '1 day');
+
+-- A second disposable workspace and independently scoped Standard Webhooks
+-- source; cross-tenant signature attempts must never consume either roster.
+INSERT INTO hookstride_data.projects(id,active,config_expires_at,delivery_authority_login,delivery_publisher_login,delivery_authority_epoch,delivery_authority_handoff_epoch,delivery_authority_allocation_id,delivery_authority_grant_epoch)
+VALUES ('11000000-0000-4000-8000-000000000002',true,now()+interval '1 day','hookstride_prod_go_worker'::regrole::oid,
+    'hookstride_prod_go_publisher'::regrole::oid,1,'11100000-0000-4000-8000-000000000002','11200000-0000-4000-8000-000000000002',1);
+INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id)
+VALUES ('11000000-0000-4000-8000-000000000002','11300000-0000-4000-8000-000000000002');
+INSERT INTO hookstride_data.workspace_intake_grants(workspace_id,month,allocation_id,allocation_epoch,allocated,expires_at)
+VALUES ('11300000-0000-4000-8000-000000000002',date_trunc('month',now() AT TIME ZONE 'UTC')::date,'11200000-0000-4000-8000-000000000002',1,2,now()+interval '1 day');
+INSERT INTO hookstride_data.workspace_intake_grant_projects(allocation_id,project_id)
+VALUES ('11200000-0000-4000-8000-000000000002','11000000-0000-4000-8000-000000000002');
+INSERT INTO hookstride_data.destinations(project_id,id) VALUES ('11000000-0000-4000-8000-000000000002','22000000-0000-4000-8000-000000000002');
+INSERT INTO hookstride_data.managed_inbound_authority(project_id,activation_id,expires_at)
+VALUES ('11000000-0000-4000-8000-000000000002','44200000-0000-4000-8000-000000000002',now()+interval '1 day');
+INSERT INTO public.ingress_incomingsource VALUES ('44000000-0000-4000-8000-000000000002','11000000-0000-4000-8000-000000000002',true);
+INSERT INTO public.ingress_eventroute VALUES ('44000000-0000-4000-8000-000000000002','22000000-0000-4000-8000-000000000002',true);
+INSERT INTO hookstride_data.inbound_source_configs(id,project_id,config,commit_proof_digest,expires_at)
+VALUES ('44000000-0000-4000-8000-000000000002','11000000-0000-4000-8000-000000000002',decode('0c0d0e0f1011121314151617e3dc00bc5d4cde67031a78e5a1bb16ca6533dddedb490b9aab8fc2d0d490edca1cc75a15d1f516512fc33c70c28e6aa8e33cdeb2ddd62e917fce4a6c8add7a88361a70fbc19fe861c5489a43703c3aa50a18fc7761e63006a61dfff93c8807ebc7cca8815953288653af58d188f04091134b234b901d451b0a8bb7b84fdf974b5c958e09557aae4679a672c210940361fbc2464de89c9a0c41e958da20b299161a290fa5aa7169d894908773e0a4b89f1734e58c01f26d8a7f030fd9b1b09e5cd5c06097256f200b8c2620af7c383d33e32bf93f2a6bce660ede9fa2a599c70064ac22515d12eb203342b5edc2ddba04c0a2bf1f4a181aa5228e9494b633914590226c61ead16631f82d29e396a41f170ba3a2b8aa9f60a6fd6b8cd1d140832c91','hex'),decode('9586636d415e77ddb26ef2596a44a3fb997ef147d539cebe3e3bf0743c063cd6','hex'),now()+interval '1 day');
+INSERT INTO public.ingress_incomingsource VALUES ('44000000-0000-4000-8000-000000000003','11000000-0000-4000-8000-000000000001',true);
+INSERT INTO public.ingress_eventroute VALUES ('44000000-0000-4000-8000-000000000003','22000000-0000-4000-8000-000000000001',true);
+INSERT INTO hookstride_data.inbound_source_configs(id,project_id,config,commit_proof_digest,expires_at)
+VALUES ('44000000-0000-4000-8000-000000000003','11000000-0000-4000-8000-000000000001',decode('18191a1b1c1d1e1f20212223683d2974f973477b35338df963ebf06320c9ca76b666c534535a18b0bc0fef5a425f1eeb93b814ec96c1da0189fd3ba7925d8b35ac4e318e4a0f50a19d0f860513faa76711d9595f933fd36b42a351594ca6e5abf43243062fe0e12a34ca750092645acdeb928a9f880991f5a6a4f145b987e94a25d1a06a8b747b4dbaaa398880457366d9bbcade676ed64da8439a847a3fcfda02ff42717d3026a6b87f9ae530ec1dea30a86f70d04938822396de9a272e61873fbfbf040962079816a896c1f4c0ea6bd68f7d988017c53f223c6399deec006297e4605e564e5558fd9533c789cd13b87053c65215793049e9f1a4fa3b07545f7d350717c65665960e6af50e02d229c3e91cd87aca2bae2893b3ea39030d3108c8a596e0aa09115675109dc660','hex'),decode('849a579bcf84950cda7b3227e1522911b904420305e5c0f47a0bcb3d760e9e03','hex'),now()+interval '1 day');
