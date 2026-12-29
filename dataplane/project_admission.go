@@ -37,6 +37,7 @@ type projectAdmission struct {
 	localWait time.Duration
 	rate func(context.Context, string) (bool, error)
 	rateRetryAfter string
+	eventRate func(context.Context, string, int) (int, error)
 	observeBusy func(string) // Optional internal fixture instrumentation; never exposed over HTTP.
 }
 
@@ -130,6 +131,9 @@ func (a *projectAdmission) wrap(scope string, next http.HandlerFunc) http.Handle
 			return
 		}
 		defer release()
+		if scope == admissionWriteScope && a.eventRate != nil {
+			r = r.WithContext(context.WithValue(r.Context(), eventRateKey{}, eventBudget{project, a.eventRate}))
+		}
 		next(w, r)
 	}
 }

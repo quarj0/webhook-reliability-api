@@ -20,18 +20,15 @@ def refresh(tmp_path):
         'HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID HOOKSTRIDE_GO_INBOUND_CONFIG_FILE; do\n'
         '  if printenv "$name" >/dev/null 2>&1; then exit 90; fi\n'
         'done\n'
-        'if [ "$2" = commission_go_fleet ] && [ "$3" = --check ]; then\n'
+        'if [ "$2" = refresh_go_fleet ]; then\n'
         '  if [ "${FAIL_SECOND_CHECK:-0}" = 1 ] && '
-        '[ "$(grep -c "commission_go_fleet --check" "$CALLS")" -gt 1 ]; then exit 1; fi\n'
-        '  exit "${CHECK_EXIT:-0}"\n'
-        'fi\n'
-        'if [ "$2" = prepare_go_fleet ]; then\n'
+        '[ "$(grep -c "refresh_go_fleet --apply" "$CALLS")" -gt 1 ]; then exit 1; fi\n'
+        '  [ "${CHECK_EXIT:-0}" = 0 ] || exit 1\n'
         '  if [ "${IGNORE_CORE_TERM:-0}" = 1 ]; then trap "" TERM; fi\n'
         '  echo running >> "$CORE_RUNNING"\n'
         '  /bin/sleep "${PREPARE_DELAY:-0}"\n'
-        '  exit "${PREPARE_EXIT:-0}"; fi\n'
-        'if [ "$2" = commission_go_fleet ] && [ "$3" = --apply ]; then '
-        'exit "${APPLY_EXIT:-0}"; fi\n'
+        '  [ "${PREPARE_EXIT:-0}" = 0 ] || exit 1\n'
+        '  exit "${APPLY_EXIT:-0}"; fi\n'
         'if [ "$2" = sweep_go_credit_holds ]; then\n'
         '  if [ -f "$MARKER" ]; then echo ready; else echo absent; fi >> "$SWEEP_MARKERS"\n'
         '  if [ "$(grep -c "sweep_go_credit_holds" "$CALLS")" = 1 ]; then\n'
@@ -131,9 +128,7 @@ def test_fleet_refresh_discovers_all_projects_without_a_pilot(refresh):
     )
     assert result.returncode == 0, result.stderr
     assert calls == [
-        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
-        f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
-        f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py refresh_go_fleet --apply --expected-target-id {TARGET}",
         f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
@@ -148,9 +143,7 @@ def test_fleet_refresh_discards_retired_injected_settings(refresh, settings):
     result, calls = refresh(**settings)
     assert result.returncode == 0, result.stderr
     assert calls == [
-        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
-        f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
-        f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py refresh_go_fleet --apply --expected-target-id {TARGET}",
         f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
@@ -162,8 +155,7 @@ def test_failed_target_preparation_does_not_run_legacy_sync(refresh):
     )
     assert result.returncode != 0
     assert calls == [
-        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
-        f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py refresh_go_fleet --apply --expected-target-id {TARGET}",
         f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
@@ -193,7 +185,7 @@ def test_failed_preflight_prevents_preparation_and_commissioning(refresh):
     result, calls = refresh(HOOKSTRIDE_GO_FLEET_TARGET_ID=TARGET, CHECK_EXIT="1")
     assert result.returncode != 0
     assert calls == [
-        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
+        f"manage.py refresh_go_fleet --apply --expected-target-id {TARGET}",
         f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
@@ -205,9 +197,7 @@ def test_hold_sweep_failure_never_makes_funded_runtime_unhealthy(refresh):
     assert "existing funded delivery is unaffected" in result.stderr
     assert "Sweep exit=1 budget=0s" in result.stderr
     assert calls == [
-        f"manage.py commission_go_fleet --check --expected-target-id {TARGET}",
-        f"manage.py prepare_go_fleet --apply --expected-target-id {TARGET}",
-        f"manage.py commission_go_fleet --apply --expected-target-id {TARGET}",
+        f"manage.py refresh_go_fleet --apply --expected-target-id {TARGET}",
         f"manage.py sweep_go_credit_holds --expected-target-id {TARGET}",
     ]
 
@@ -350,3 +340,36 @@ def test_config_sync_startup_grace_retains_real_readiness_and_steady_checks():
         }
         assert sync["depends_on"]["init-schema"]["condition"] == "service_completed_successfully"
         assert services["go-worker"]["depends_on"]["config-sync"]["condition"] == "service_healthy"
+
+
+@pytest.mark.parametrize("fail_at", [0, 1, 2, None])
+def test_single_startup_preserves_phase_order_and_stops_on_failure(fail_at):
+    from contextlib import nullcontext
+    from unittest.mock import patch
+
+    from django.core.management import call_command
+    from django.core.management.base import CommandError
+
+    calls = []
+
+    def phase(**options):
+        mode = "apply" if options["apply"] else "check"
+        command = "prepare" if "batch_size" in options else "commission"
+        calls.append((command, mode, str(options["expected_target_id"])))
+        if len(calls) - 1 == fail_at:
+            raise CommandError("phase failed")
+
+    expected = [
+        ("commission", "check", TARGET),
+        ("prepare", "apply", TARGET),
+        ("commission", "apply", TARGET),
+    ]
+    module = "apps.controlplane.management.commands"
+    outcome = pytest.raises(CommandError) if fail_at is not None else nullcontext()
+    with (
+        patch(f"{module}.commission_go_fleet.Command.handle", side_effect=phase),
+        patch(f"{module}.prepare_go_fleet.Command.handle", side_effect=phase),
+        outcome,
+    ):
+        call_command("refresh_go_fleet", "--apply", "--expected-target-id", TARGET)
+    assert calls == expected[:None if fail_at is None else fail_at + 1]

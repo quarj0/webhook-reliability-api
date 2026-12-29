@@ -29,9 +29,14 @@ from apps.billing.go_escrow import (
     upgrade_free_to_team,
 )
 from apps.billing.models import WorkspaceGoAllocation
-from apps.billing.plan_policy import FEATURE_PLANS, polling_consumer_group_limit
+from apps.billing.plan_policy import (
+    FEATURE_PLANS,
+    WORKSPACE_EVENT_RATES,
+    polling_consumer_group_limit,
+)
 from apps.billing.workspace_entitlements import (
     active_paid_subscriptions,
+    commercial_plan,
     feature_tier,
     workspace_project_allowance,
 )
@@ -536,7 +541,18 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
             sealed, _, expired = _target_grant(cursor, allocation, seal=False)
             if sealed is not None or expired:
                 raise GoEscrowConflict("The target grant is sealed or expired.")
-            tier = feature_tier(workspace_id)
+            plan = commercial_plan(workspace_id)
+            tier = "team" if plan == "custom" else plan
+            # Shared across projects. Preserve virtual debt on renewals and plan changes.
+            rate = WORKSPACE_EVENT_RATES[plan]
+            cursor.execute(
+                """INSERT INTO hookstride_data.workspace_event_rates AS r
+                       (workspace_id, events_per_second) VALUES (%s, %s)
+                   ON CONFLICT (workspace_id) DO UPDATE
+                   SET events_per_second = EXCLUDED.events_per_second
+                   WHERE r.events_per_second <> EXCLUDED.events_per_second""",
+                (workspace_id, rate),
+            )
             from apps.billing.workspace_entitlements import history_days
             retention = history_days(workspace_id, allocation.source)
             for project_id in scope:
@@ -552,6 +568,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                     """UPDATE hookstride_data.projects p
                        SET active = true, monthly_limit = NULL,
                            config_generation = config_generation + 1,
+                           event_rate_generation = config_generation + 1,
                            polling_admission_epoch = CASE WHEN %s THEN polling_admission_epoch
                                                           ELSE NULL END,
                            polling_lease_epoch = CASE WHEN %s THEN polling_lease_epoch

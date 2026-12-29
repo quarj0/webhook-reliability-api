@@ -763,6 +763,15 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
             with patch("apps.controlplane.go_fleet_commission._target_grant", check_order):
                 self.assertEqual(commission_workspace(self.target, **args), "refreshed")
         self.assertCountEqual(checked, scope)
+        with self.target.transaction():
+            self.assertEqual(self.target.execute(
+                "SELECT count(*) FROM hookstride_data.projects WHERE id=ANY(%s) "
+                "AND event_rate_generation=config_generation", (scope,),
+            ).fetchone(), (len(scope),))
+            self.assertEqual(self.target.execute(
+                "SELECT events_per_second FROM hookstride_data.workspace_event_rates "
+                "WHERE workspace_id=%s", (self.owner.pk,),
+            ).fetchone(), (10,))
         grant = WorkspaceGoAllocation.objects.get(workspace=self.owner)
         self.assertEqual(grant.units, 7)
         with self.target.transaction():

@@ -127,3 +127,16 @@ DROP TRIGGER IF EXISTS workspace_intake_usage_guard ON hookstride_data.monthly_u
 CREATE TRIGGER workspace_intake_usage_guard
 AFTER INSERT OR UPDATE ON hookstride_data.monthly_usage
 FOR EACH ROW EXECUTE FUNCTION hookstride_data.reserve_workspace_intake();
+
+-- Traffic admission only. Never debit the commercial grant here.
+CREATE TABLE IF NOT EXISTS hookstride_data.workspace_event_rates (
+    workspace_id uuid PRIMARY KEY,
+    events_per_second integer NOT NULL CHECK (events_per_second IN (10,50,100,200)),
+    next_at timestamptz NOT NULL DEFAULT '-infinity'
+);
+
+-- A legacy publisher can advance config_generation without updating rates.
+-- Its project must not inherit an earlier, potentially higher entitlement.
+ALTER TABLE hookstride_data.projects
+    ADD COLUMN IF NOT EXISTS event_rate_generation bigint
+    CHECK (event_rate_generation IS NULL OR event_rate_generation <= config_generation);
