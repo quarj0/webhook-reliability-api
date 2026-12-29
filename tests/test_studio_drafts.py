@@ -10,7 +10,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.controlplane.models import AccountMembership, ControlToken
+from apps.controlplane.models import AccountMembership, ControlToken, UserPublicIdentity
 from apps.destinations.models import StudioDraft
 from apps.destinations.studio_drafts import _decrypt
 from apps.ingress.models import TestingWorkspaceProject
@@ -61,7 +61,12 @@ class StudioDraftTests(TestCase):
             user=user, name=name, expires_at=timezone.now() + timedelta(minutes=5),
         )
         client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION=f"Bearer {raw}")
+        client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {raw}",
+            HTTP_X_HOOKSTRIDE_STUDIO_ACTOR=str(UserPublicIdentity.for_user(user)),
+            HTTP_X_HOOKSTRIDE_STUDIO_WORKSPACE=str(self.workspace.pk),
+            HTTP_X_HOOKSTRIDE_PROJECT_ENVIRONMENT="v1:production",
+        )
         return client, token
 
     def url(self, project=None):
@@ -116,6 +121,9 @@ class StudioDraftTests(TestCase):
         self.assertEqual(StudioDraft.objects.count(), 1)
         second, _ = self.session(self.second)
         self.assertIsNone(second.get(self.url()).data["draft"])
+        self.assertEqual(second.get(
+            self.url(), HTTP_X_HOOKSTRIDE_STUDIO_ACTOR=str(UserPublicIdentity.for_user(self.user)),
+        ).status_code, 403)
         self.assertIsNone(self.client.get(self.url(self.sibling)).data["draft"])
         self.assertEqual(self.client.get(self.url(self.testing)).status_code, 404)
         self.assertEqual(self.client.put(

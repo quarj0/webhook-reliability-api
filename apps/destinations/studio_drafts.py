@@ -25,7 +25,7 @@ from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership, ControlToken
+from apps.controlplane.models import AccountMembership, ControlToken, UserPublicIdentity
 from apps.webhooks.models import Account, Endpoint, Project
 
 from .go_test import GoTestInput, StudioTextField, TEST_STUDIO_WORKFLOW
@@ -153,7 +153,16 @@ def _locked_scope(request, project_id):
     verified = ControlPlaneTokenAuthentication().authenticate(request, touch_last_used=False)
     if verified is None or (verified[0].pk, verified[1].pk) != (member.user_id, token.pk):
         raise AuthenticationFailed("Invalid or revoked dashboard session.")
-    return project, member
+    actor = UserPublicIdentity.objects.filter(user_id=member.user_id).values_list(
+        "public_id", flat=True,
+    ).first()
+    if (
+        actor is None or request.headers.get("X-Hookstride-Studio-Actor") != str(actor)
+        or request.headers.get("X-Hookstride-Studio-Workspace") != str(project.account_id)
+        or request.headers.get("X-Hookstride-Project-Environment") != "v1:production"
+    ):
+        raise PermissionDenied("This Studio configuration belongs to another dashboard scope.")
+    return project, member, str(actor)
 
 
 class StudioDraftView(ControlPlaneAuthenticatedView):
@@ -168,7 +177,7 @@ class StudioDraftView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict, 403: dict, 404: dict, 503: dict})
     @transaction.atomic
     def get(self, request, project_id):
-        project, member = _locked_scope(request, project_id)
+        project, member, actor = _locked_scope(request, project_id)
         if request.query_params or "X-Hookstride-Delivery-Key" in request.headers:
             return Response({"detail": "Use your dashboard session."}, status=400)
         row = StudioDraft.objects.filter(membership=member, project=project).first()
@@ -179,7 +188,7 @@ class StudioDraftView(ControlPlaneAuthenticatedView):
             except (ValueError, TypeError, UnicodeError, binascii.Error, RecursionError):
                 return Response({"detail": "Saved Studio configuration is unavailable."}, status=503)
         return Response({
-            "project": str(project.pk), "workspace": str(project.account_id),
+            "project": str(project.pk), "workspace": str(project.account_id), "actor": actor,
             "environment": project.environment, "revision": str(row.revision) if row else None,
             "draft": draft,
         })
@@ -189,7 +198,7 @@ class StudioDraftView(ControlPlaneAuthenticatedView):
     })
     @transaction.atomic
     def put(self, request, project_id):
-        project, member = _locked_scope(request, project_id)
+        project, member, actor = _locked_scope(request, project_id)
         if (
             request.query_params or "X-Hookstride-Delivery-Key" in request.headers
             or not isinstance(request.data, dict) or set(request.data) != _FIELDS
@@ -224,6 +233,6 @@ class StudioDraftView(ControlPlaneAuthenticatedView):
                 membership=member, project=project, revision=revision, ciphertext=ciphertext,
             )
         return Response({
-            "project": str(project.pk), "workspace": str(project.account_id),
+            "project": str(project.pk), "workspace": str(project.account_id), "actor": actor,
             "environment": project.environment, "revision": str(revision),
         })
