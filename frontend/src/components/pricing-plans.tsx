@@ -62,7 +62,8 @@ export function PricingPlans() {
           <p className="pricing-footnote">
             Project limits apply per workspace; other resource limits apply per project.{" "}
             <UsageMeteringNote />{" "}
-            See our <a href="/billing-policy">billing policy</a> for details.
+            See our <a href="/billing-policy">billing policy</a> and{" "}
+            <a href="/docs/platform-limits">platform limits and delivery behavior</a> for details.
           </p>
         </div>
       </section>
