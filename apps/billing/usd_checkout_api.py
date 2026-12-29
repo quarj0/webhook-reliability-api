@@ -21,8 +21,10 @@ from .control_api import _owner
 from .models import UsdCheckoutQuote
 from .purchase_terms import snapshot_plan
 from .renewal import (
+    _workspace_team_renewals,
     checkout_integration_identity,
     note_unissued_checkout,
+    renewal_available,
     reserve_checkout,
 )
 from .usd_fx import FX_ATTRIBUTION_URL, FX_NAME, observed_rate
@@ -41,6 +43,7 @@ class QuoteSerializer(serializers.Serializer):
 
 
 class ConfirmSerializer(serializers.Serializer):
+    renew_team = serializers.BooleanField(default=False)
     quote_id = serializers.UUIDField()
 
 
@@ -147,6 +150,7 @@ class UsdQuoteView(SandboxBillingView):
         return Response({
             **_shape(offer),
             "quote_id": str(quote.pk),
+            "team_renewal_available": offer.plan_code == "team" and renewal_available(),
             "amount_minor": settlement.amount_minor,
             "currency": settlement.currency,
             "expires_at": expiry,
@@ -162,6 +166,9 @@ class UsdCheckoutView(SandboxBillingView):
         serializer = ConfirmSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         quote_id = serializer.validated_data["quote_id"]
+        renew = serializer.validated_data["renew_team"]
+        if renew and request.data.get("renew_team") is not True:
+            raise ValidationError("Explicit renewal consent is required.")
         identity = checkout_integration_identity()
         with transaction.atomic():
             lock_workspace(project.account_id)
@@ -170,6 +177,8 @@ class UsdCheckoutView(SandboxBillingView):
                 UsdCheckoutQuote.objects.select_for_update(), pk=quote_id,
                 project=project, owner=request.user,
             )
+            if renew and (quote.plan_code != "team" or not renewal_available()):
+                raise ValidationError("Team renewal is unavailable.")
             if quote.record_id:
                 if quote.integration_identity != identity:
                     return _pending()
@@ -180,6 +189,9 @@ class UsdCheckoutView(SandboxBillingView):
                     or record.provider_status in ("success", "failed", "abandoned")
                     or record.checkout_absent_at is not None
                 ):
+                    return _changed()
+                pending = (record.subscription.metadata or {}).get("renewal_reference")
+                if renew != (pending == record.external_id):
                     return _changed()
                 if quote.authorization_url:
                     return Response({
@@ -213,9 +225,12 @@ class UsdCheckoutView(SandboxBillingView):
                     and subscription.current_period_end > now)
             ):
                 raise PermissionDenied("Use the existing prepaid plan before switching plans.")
+            if quote.plan_code == "team" and _workspace_team_renewals(project.account_id).exists():
+                return _changed()
             record = reserve_checkout(
                 project, request.user, reference="whr_" + secrets.token_hex(16),
-                plan_code=quote.plan_code, plan=quote.plan, auto_renew=False,
+                plan_code=quote.plan_code, plan=quote.plan, auto_renew=renew,
+                usd_consent=(quote.list_amount_minor, identity) if renew else None,
             )
             quote.record = record
             quote.integration_identity = identity
@@ -223,6 +238,7 @@ class UsdCheckoutView(SandboxBillingView):
         try:
             reply = _paystack("/transaction/initialize", payload={
                 "email": request.user.email,
+                **({"channels": ["card"]} if renew else {}),
                 "amount": str(record.amount_minor),
                 "currency": record.currency,
                 "reference": record.external_id,

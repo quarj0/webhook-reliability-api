@@ -181,7 +181,9 @@ def pending_renewal(subscription):
     ).exists()
 
 
-def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=False):
+def reserve_checkout(
+    project, user, *, reference, plan_code, plan, auto_renew=False, usd_consent=None,
+):
     """Serialize manual checkout reservation with the renewal scheduler."""
     from rest_framework.exceptions import ValidationError
 
@@ -227,9 +229,12 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
             ),
         )
         if auto_renew:
+            consent = {"owner_id": str(user.pk), "email": user.email}
+            if usd_consent:
+                consent["usd_minor"], consent["integration"] = usd_consent
             sub.metadata = {
                 **sub.metadata, "renewal_reference": reference,
-                "renewal_consent": seal({"owner_id": str(user.pk), "email": user.email}),
+                "renewal_consent": seal(consent),
             }
             sub.save(update_fields=["metadata", "updated_at"])
         return record
@@ -245,6 +250,8 @@ def still_owner(subscription, owner_id, email):
 
 def apply_verified_consent(subscription, record, payment, plan):
     """Called only after verified success, inside settlement's workspace lock."""
+    subscription.metadata = dict(subscription.metadata or {})
+    subscription.metadata.pop("usd_requote", None)
     if record.plan_code != "team":
         clear_renewal(subscription)
         return
@@ -278,6 +285,19 @@ def reserve_renewal(subscription_id):
     from apps.billing.views import _plan_catalog
 
     initial = ProjectSubscription.objects.select_related("project").get(pk=subscription_id)
+    # Fetch FX outside the workspace lock. Recheck consent and terms under lock.
+    initial_token = (initial.metadata or {}).get("renewal_token", "")
+    original = unseal(initial_token) if renewal_available() else None
+    observation = None
+    if isinstance(original, dict) and "usd_minor" in original:
+        from . import usd_checkout_api as usd
+        if (not usd.usd_checkout_scope()
+                or original.get("integration") != checkout_integration_identity()):
+            return None
+        try:
+            observation = usd.observed_rate()
+        except ValueError:
+            return None
     with transaction.atomic():
         lock_workspace(initial.project.account_id)
         sub = (ProjectSubscription.objects.select_for_update()
@@ -299,7 +319,28 @@ def reserve_renewal(subscription_id):
             clear_renewal(sub)
             sub.save(update_fields=["metadata", "updated_at"])
             return None
-        plan = _plan_catalog().get("team")
+        if (sub.metadata or {}).get("renewal_token") != initial_token:
+            return None
+        if "usd_minor" in consent:
+            if observation is None:
+                return None
+            plans, offers = usd._catalog()
+            offer = next((item for item in offers if item.plan_code == "team"), None)
+            if not offer:
+                return None
+            try:
+                settlement = usd.quote_offer(offer, observation, now=timezone.now())
+            except ValueError:
+                return None
+            plan = usd._terms(plans, offer, settlement.amount_minor)
+            if (offer.list_amount_minor != consent["usd_minor"]
+                    or settlement.amount_minor != consent.get("amount_minor")):
+                clear_renewal(sub)
+                sub.metadata["usd_requote"] = True
+                sub.save(update_fields=["metadata", "updated_at"])
+                return None
+        else:
+            plan = _plan_catalog().get("team")
         # A pre-snapshot consent predates the quota field. The expiry task
         # preserves the purchased quota before resetting the operational one.
         metadata = sub.metadata or {}

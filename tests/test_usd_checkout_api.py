@@ -169,3 +169,86 @@ class UsdCheckoutTests(TestCase):
     def test_live_key_cannot_issue_a_quote(self):
         self.assertEqual(self.quote(plan_code="team").status_code, 404)
         self.rate.assert_not_called()
+
+    def activate_recurring_team(self):
+        from cryptography.fernet import Fernet
+
+        keys = override_settings(PAYSTACK_RENEWAL_ENCRYPTION_KEY=Fernet.generate_key().decode())
+        keys.enable()
+        self.addCleanup(keys.disable)
+        quote = self.quote(plan_code="team").json()
+        self.assertTrue(quote["team_renewal_available"])
+        with patch(f"{API}._paystack", return_value={
+            "authorization_url": "https://checkout.paystack.com/test-session",
+        }) as provider:
+            response = self.client.post(
+                f"{self.url}/usd-checkout/", {"quote_id": quote["quote_id"], "renew_team": True},
+                format="json", secure=True,
+            )
+            self.assertEqual(response.status_code, 201, response.data)
+            self.assertEqual(provider.call_args.kwargs["payload"]["channels"], ["card"])
+            self.assertEqual(self.confirm(quote["quote_id"]).status_code, 409)
+        record = BillingRecord.objects.get()
+        payment = {
+            "status": "success", "reference": record.external_id, "amount": record.amount_minor,
+            "currency": "GHS", "customer": {"email": self.owner.email},
+            "authorization": {
+                "channel": "card", "reusable": True, "authorization_code": "AUTH_fixture",
+            },
+        }
+        with patch("apps.billing.views._paystack", return_value=payment):
+            result = self.client.post(
+                f"{self.url}/verify/", {"reference": record.external_id},
+                format="json", secure=True,
+            )
+        self.assertEqual(result.status_code, 200, result.data)
+        sub = record.subscription
+        sub.refresh_from_db()
+        self.assertIn("renewal_token", sub.metadata)
+        sub.current_period_end = timezone.now() - timedelta(seconds=1)
+        sub.save(update_fields=["current_period_end"])
+        return sub, record.amount_minor
+
+    def test_usd_changed_rate_needs_new_checkout(self):
+        from apps.billing.renewal import reserve_renewal
+
+        sub, _ = self.activate_recurring_team()
+        self.rate.return_value = RateObservation(Decimal("12.3"), timezone.now())
+        self.assertIsNone(reserve_renewal(sub.pk))
+        sub.refresh_from_db()
+        self.assertTrue(sub.metadata["usd_requote"])
+        self.assertNotIn("renewal_token", sub.metadata)
+        self.assertEqual(BillingRecord.objects.count(), 1)
+
+    def test_usd_rate_outage_then_same_amount_reserved_once(self):
+        from apps.billing.renewal import reserve_renewal
+
+        sub, amount = self.activate_recurring_team()
+        self.rate.side_effect = ValueError("no FX")
+        self.assertIsNone(reserve_renewal(sub.pk))
+        self.rate.side_effect = None
+        self.assertEqual(reserve_renewal(sub.pk)["amount"], str(amount))
+        self.assertIsNone(reserve_renewal(sub.pk))
+
+    def test_usd_lower_amount_also_requires_confirmation(self):
+        from apps.billing.renewal import reserve_renewal
+
+        sub, _ = self.activate_recurring_team()
+        self.rate.return_value = RateObservation(Decimal("10.9"), timezone.now())
+        self.assertIsNone(reserve_renewal(sub.pk))
+        self.rate.return_value = self.observation
+        self.assertIsNone(reserve_renewal(sub.pk))
+        self.assertEqual(BillingRecord.objects.count(), 1)
+
+    def test_usd_cancellation_during_fx_prevents_reservation(self):
+        from apps.billing.renewal import cancel_workspace_team_renewal, reserve_renewal
+
+        sub, _ = self.activate_recurring_team()
+
+        def cancel_and_return_rate():
+            cancel_workspace_team_renewal(self.project.account_id)
+            return self.observation
+
+        self.rate.side_effect = cancel_and_return_rate
+        self.assertIsNone(reserve_renewal(sub.pk))
+        self.assertEqual(BillingRecord.objects.count(), 1)

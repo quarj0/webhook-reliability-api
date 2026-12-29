@@ -185,6 +185,8 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
             revised=settings.HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG,
         )
         team_change = workspace_team_change(project.account_id)
+        if (subscription.metadata or {}).get("usd_requote") is True:
+            team_change["renewal_price_changed"] = True
         current_plan = commercial_plan(project.account_id)
         return Response(
             {
