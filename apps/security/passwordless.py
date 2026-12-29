@@ -368,8 +368,14 @@ def send_invitation(*, account, email, role, invited_by, base_url):
 
 
 @transaction.atomic
-def accept_invitation(*, token, user):
-    # Use the same workspace-first lock order as invitation creation and billing.
+def accept_invitation(*, token, user, authorize=None):
+    # Match the current user -> workspace mutation order, including verified
+    # sign-up callers that have no existing control bearer. Never use stale email.
+    user = get_user_model().objects.select_for_update(no_key=True).filter(
+        pk=user.pk, is_active=True,
+    ).first()
+    if user is None:
+        raise ValidationError("This invitation cannot be accepted by an inactive user.")
     token_digest = digest(token)
     account_id = WorkspaceInvitation.objects.filter(token_digest=token_digest).values_list(
         "account_id", flat=True,
@@ -390,6 +396,12 @@ def accept_invitation(*, token, user):
         raise ValidationError("This invitation was sent to a different email.")
     if not can_invite(invitation.account_id):
         raise ValidationError("Workspace invitations require Team or Flex.")
+    if authorize is not None:
+        # API-only original session check occurs after the actual workspace and
+        # invitation locks, immediately before any membership mutation.
+        authorize(user, invitation)
+    if invitation.expires_at <= timezone.now():
+        raise ValidationError("This invitation has expired.")
     membership, created = AccountMembership.objects.get_or_create(
         user=user,
         account=invitation.account,

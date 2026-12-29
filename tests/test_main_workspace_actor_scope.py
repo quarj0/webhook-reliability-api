@@ -1,15 +1,17 @@
 """Actual current workspace actor scope for existing invitation/member mutations."""
 from datetime import timedelta
-from threading import Thread
+from threading import Event, Thread
+from time import monotonic, sleep
 from unittest.mock import patch
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.db import close_old_connections
+from django.db import close_old_connections, connection, transaction
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, WorkspaceInvitation
+from apps.security import passwordless
 from apps.security.mfa import start_enrollment
 from apps.security.passwordless import verified_user
 from apps.webhooks.models import Account
@@ -117,3 +119,137 @@ def test_member_metadata_scope_and_late_token_revocation(scope):
         response=scope[4].get(url(scope,"team/"))
     assert response.status_code==401
     assert "members" not in response.json()
+
+
+def _accept_fixture(scope, mode):
+    user=get_user_model().objects.create_user(
+        username=f"invite-{mode}",email=f"invite-{mode}@example.invalid",
+    )
+    raw_invite="fixture-invite-token-"+mode
+    invitation=WorkspaceInvitation.objects.create(
+        account=scope[0],email=user.email,role="developer",
+        token_digest=passwordless.digest(raw_invite),invited_by=scope[1],
+        expires_at=timezone.now()+timedelta(days=1),
+    )
+    token,raw=ControlToken.issue(
+        user=user,name="Fixture invite",expires_at=timezone.now()+timedelta(minutes=10),
+    )
+    return user,invitation,token,raw,raw_invite
+
+
+def _accept_while_authority_changes(scope, mode):
+    user,invitation,token,raw,raw_invite=_accept_fixture(scope,mode)
+    session_change=mode in {"revoked","expired"}
+
+    def mutate():
+        if mode=="revoked":
+            ControlToken.objects.filter(pk=token.pk).update(
+                is_active=False,revoked_at=timezone.now(),
+            )
+        elif mode=="expired":
+            ControlToken.objects.filter(pk=token.pk).update(
+                expires_at=timezone.now()-timedelta(seconds=1),
+            )
+        elif mode=="inactive":
+            get_user_model().objects.filter(pk=user.pk).update(is_active=False)
+        else:
+            get_user_model().objects.filter(pk=user.pk).update(email="changed@example.invalid")
+
+    def request():
+        client=APIClient()
+        client.credentials(HTTP_AUTHORIZATION="Bearer "+raw)
+        return client.post("/control/v2/workspaces/invitations/accept/",
+                           {"token":raw_invite},format="json")
+
+    if connection.vendor!="postgresql":
+        # The broad SQLite suite cannot exercise row lock waits. Keep the same
+        # late-authority semantic checks; the mandatory native job requires PG.
+        original=passwordless.lock_workspace if session_change else api_views.accept_invitation
+
+        def changed(*args,**kwargs):
+            mutate()
+            return original(*args,**kwargs)
+
+        target=passwordless if session_change else api_views
+        name="lock_workspace" if session_change else "accept_invitation"
+        with patch.object(target,name,side_effect=changed):
+            result=request()
+        assert result.status_code in (400,401),result.data
+    else:
+        locked=Event()
+        release=Event()
+        request_ready=Event()
+        failures=[]
+        outcomes=[]
+        pids=[]
+
+        def holder():
+            try:
+                with transaction.atomic():
+                    if session_change:
+                        Account.objects.select_for_update(no_key=True).get(pk=scope[0].pk)
+                    else:
+                        get_user_model().objects.select_for_update(no_key=True).get(pk=user.pk)
+                    locked.set()
+                    if not release.wait(8):
+                        raise AssertionError("fixture release deadline")
+                    if not session_change:
+                        mutate()
+            except Exception as exc:
+                failures.append(type(exc).__name__)
+            finally:
+                close_old_connections()
+
+        def attempt():
+            try:
+                connection.ensure_connection()
+                pids.append(connection.connection.info.backend_pid)
+                request_ready.set()
+                outcomes.append(request())
+            except Exception as exc:
+                failures.append(type(exc).__name__)
+            finally:
+                close_old_connections()
+
+        hold=Thread(target=holder)
+        racing=Thread(target=attempt)
+        hold.start()
+        try:
+            assert locked.wait(5)
+            racing.start()
+            assert request_ready.wait(5)
+            deadline=monotonic()+5
+            waiting=False
+            while monotonic()<deadline:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT wait_event_type='Lock' FROM pg_stat_activity WHERE pid=%s",
+                        [pids[0]],
+                    )
+                    waiting=cursor.fetchone()==(True,)
+                if waiting:
+                    break
+                sleep(0.025)
+            assert waiting,"actual PostgreSQL row lock wait was not observed"
+            if session_change:
+                mutate()
+        finally:
+            release.set()
+            hold.join(8)
+            if racing.ident is not None:
+                racing.join(8)
+        assert not hold.is_alive() and not racing.is_alive() and not failures
+        assert len(outcomes)==1 and outcomes[0].status_code in (400,401),outcomes
+    invitation.refresh_from_db()
+    assert invitation.accepted_at is None
+    assert not AccountMembership.objects.filter(account=scope[0],user=user).exists()
+
+
+def test_invitation_accept_rechecks_original_session_after_workspace_lock(scope):
+    for mode in ("revoked","expired"):
+        _accept_while_authority_changes(scope,mode)
+
+
+def test_invitation_accept_rechecks_current_active_email_after_user_lock(scope):
+    for mode in ("inactive","changed-email"):
+        _accept_while_authority_changes(scope,mode)

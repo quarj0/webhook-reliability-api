@@ -4,6 +4,7 @@ on:
     branches: [main, review/main-scoped-workspace-actor-20261229]
     paths:
       - apps/workspaces/api_views.py
+      - apps/security/passwordless.py
       - tests/test_main_workspace_actor_scope.py
       - tests/test_workspace_invitation_delivery.py
       - .github/workflows/main-scoped-workspace-actor-postgres.yml
@@ -11,6 +12,7 @@ on:
     branches: [main]
     paths:
       - apps/workspaces/api_views.py
+      - apps/security/passwordless.py
       - tests/test_main_workspace_actor_scope.py
       - tests/test_workspace_invitation_delivery.py
       - .github/workflows/main-scoped-workspace-actor-postgres.yml
@@ -64,6 +66,8 @@ jobs:
               "test_admin_cannot_revoke_admin_invitation_or_cross_workspace",
               "test_late_committed_admin_downgrade_cannot_send_or_create_invitation",
               "test_member_metadata_scope_and_late_token_revocation",
+              "test_invitation_accept_rechecks_original_session_after_workspace_lock",
+              "test_invitation_accept_rechecks_current_active_email_after_user_lock",
           } == names
           assert not any(case.findall("skipped") for case in scoped)
           PY

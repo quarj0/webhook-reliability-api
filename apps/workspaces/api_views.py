@@ -287,11 +287,23 @@ class WorkspaceAcceptInvitationView(ControlPlaneAuthenticatedView):
     def post(self, request):
         serializer = AcceptInvitationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        def authorize(user, invitation):
+            original = ControlToken.objects.select_for_update(no_key=True).filter(
+                pk=getattr(request.auth,"pk",None),user_id=user.pk,
+            ).first()
+            verified = ControlPlaneTokenAuthentication().authenticate(request)
+            if (original is None or verified is None
+                    or (verified[0].pk,verified[1].pk) != (user.pk,original.pk)
+                    or email_address(verified[0].email) != email_address(invitation.email)):
+                raise AuthenticationFailed("Session expired or revoked.")
+
         membership = accept_invitation(
             token=serializer.validated_data["token"],
             user=request.user,
+            authorize=authorize,
         )
-        return Response({"joined": True, "account_id": str(membership.account_id)})
+        return Response({"joined": True, "account_id": str(membership.account_id)},
+                        headers={"Cache-Control":"private, no-store"})
 
 
 class WorkspaceResendInvitationView(ControlPlaneAuthenticatedView):
@@ -378,7 +390,7 @@ class WorkspaceTransferOwnerView(ControlPlaneAuthenticatedView):
         locked_user_ids = {request.user.pk}
         if target_user_id is not None:
             locked_user_ids.add(target_user_id)
-        active_users = set(get_user_model().objects.select_for_update().filter(
+        active_users = set(get_user_model().objects.select_for_update(no_key=True).filter(
             pk__in=locked_user_ids, is_active=True,
         ).order_by("pk").values_list("pk", flat=True))
         _locked_admin(request, account_id)
