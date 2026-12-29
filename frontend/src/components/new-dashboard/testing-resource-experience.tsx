@@ -210,7 +210,7 @@ function TestingStudioForm({scope,actor,inv,busy,onRun,onReset}:{
   const targets=mode==="source"?sources:destinations;
   return <form className="space-y-3" onSubmit={e=>{e.preventDefault();void onRun(preference.draft,()=>preference.save(true));}}>
     <fieldset className="space-y-3" disabled={busy||preference.loading}>
-      <label className="block text-xs text-zinc-400">Simulation target<select className={input} value={mode} onChange={e=>{
+      <label className="block text-xs text-zinc-400">Simulation target<select aria-label="Simulation target" className={input} value={mode} onChange={e=>{
         const selected=e.target.value as "source"|"destination";
         preference.edit({mode:selected,target:(selected==="source"?sources:destinations)[0]?.id??""});
       }}><option value="source">Saved source routing</option><option value="destination">Direct Testing receiver</option></select></label>
@@ -222,7 +222,7 @@ function TestingStudioForm({scope,actor,inv,busy,onRun,onReset}:{
         value={eventType} onChange={e=>preference.edit({event_type:e.target.value})}/></label>
       <label className="block text-xs text-zinc-400">JSON payload<textarea className={input+" font-mono"} rows={5}
         required value={data} onChange={e=>preference.edit({payload_json:e.target.value})}/></label>
-      <label className="block text-xs text-zinc-400">Simulated receiver response<select className={input} value={httpStatus}
+      <label className="block text-xs text-zinc-400">Simulated receiver response<select aria-label="Simulated receiver response" className={input} value={httpStatus}
         onChange={e=>preference.edit({http_status:Number(e.target.value)})}>{[200,202,400,401,429,500,503].map(code=><option key={code} value={code}>HTTP {code}</option>)}</select></label>
       <p role="status" className="text-xs text-zinc-400">{preference.message}</p>
       {preference.canSave&&<button type="button" className="text-indigo-300 underline text-xs" onClick={()=>void preference.save()}>Save configuration</button>}

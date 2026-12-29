@@ -212,3 +212,21 @@ test("Testing draft BFF accepts only exact Testing session scope on real loopbac
     expect((await ctx.request.get(`${tls}/api/projects/${project}/studio-draft`,{headers})).status()).toBe(400);
   }finally{await ctx.close();}
 });
+
+
+
+test("actual Testing Studio fails closed rather than dispatching a seeded preview",async({page,context})=>{
+  const site="http://127.0.0.1:3213";
+  await context.addCookies([{name:"hookstride_web_session",value:cookie("whrctl_fixture_new_testing_owner_session"),url:site,httpOnly:true}]);
+  const unexpected:string[]=[];
+  await context.route("**/api/dashboard/testing**",route=>{
+    const request=route.request(),u=new URL(request.url());
+    if(request.method()!=="GET"||u.searchParams.get("section")!=="workspaces")unexpected.push(request.url());
+    return route.fulfill({status:403,json:{}});
+  });
+  await page.goto("/dashboard?mode=testing&section=test-studio");
+  await expect(page.getByText("Testing is unavailable for this workspace.")).toBeVisible();
+  await expect(page.getByRole("button",{name:/Dispatch signed simulation|Dispatch Signed Test Event|Record simulation/})).toHaveCount(0);
+  await expect(page.getByLabel("JSON event payload")).toHaveCount(0);
+  expect(unexpected).toEqual([]);
+});

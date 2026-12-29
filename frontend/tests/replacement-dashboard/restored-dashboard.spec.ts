@@ -139,6 +139,10 @@ for (const [name, viewport, mobile] of [
     });
     await page.route('**/api/dashboard/account?page=1', route => route.fulfill({json:accountFixture()}));
     await page.route('**/api/dashboard/live', route => route.fulfill({json:{user:accountFixture().user,projects:[],memberships:[]}}));
+    await page.route('**/api/dashboard/testing?section=workspaces', route => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({json:{user:accountFixture().user,projects:[],memberships:[],capabilities:{}}});
+    });
     await page.route('**/api/account/authenticator', route => {
       expect(route.request().method()).toBe('GET');
       return route.fulfill({json:{enabled:false,can_enable:true}});
@@ -189,7 +193,7 @@ test('testing resources remain isolated by project and environment', async ({ pa
     return route.fulfill({json:{sources:[{slug:'stripe',display_name:'Stripe',category:'payments',
       scheme:'hmac',signature_header:'Stripe-Signature'}]}});
   });
-  await page.goto('/dashboard');
+  await page.goto('/dashboard-test');
   await navigate(page, 'Inbound Sources');
   await expect(page.getByRole('heading', {name:'Inbound Webhook Sources (4)', exact:true})).toBeVisible();
   const selector = page.locator('aside select').first();
@@ -394,7 +398,7 @@ test('routing evaluates persisted connection filters without dispatch', async ({
 
 test('automatic recovery processes failed test delivery only after endpoint recovers', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard-test');
   await navigate(page,'Test Webhook Studio');
   await page.getByLabel('Target Destination').selectOption('ep_01');
   await page.getByLabel('Event Type',{exact:true}).fill('acceptance.recovery');

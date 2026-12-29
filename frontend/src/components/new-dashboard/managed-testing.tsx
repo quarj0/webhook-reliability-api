@@ -279,14 +279,15 @@ export function ManagedTestingContent({ state, nav, navTitle, inventoryLoading, 
       nav === "projects" ? <ProjectEditor key={state.workspace?.account_id} state={state}/> :
       state.project && state.workspace ? <TestingResourceExperience key={state.actor+":"+state.workspace.account_id+":"+state.project.id+":"+state.project.role}
         actor={state.actor} workspace={state.workspace.account_id} project={state.project.id} role={state.project.role} nav={nav}
-        fallback={["overview", "logs", "test-studio"].includes(nav) ?
+        fallback={["overview", "logs"].includes(nav) ?
           <Simulations key={state.project.id} workspace={state.workspace.account_id}
             project={state.project} studio={nav === "test-studio"}/> :
           <section className={card}><h2 className="text-sm font-semibold">{navTitle}</h2>
             <p className="text-xs text-zinc-400">This feature is unavailable in Testing.</p></section>}
       /> :
       <section className={card}><p>No Testing projects yet.</p>
-        <button type="button" className={primary} onClick={() => onNavigate("projects")}>Open Projects Settings</button>
+        {nav === "test-studio" ? <p className="text-xs text-zinc-400">A managed Testing project is required to save and dispatch configurations.</p> :
+          <button type="button" className={primary} onClick={() => onNavigate("projects")}>Open Projects Settings</button>}
       </section>)}
   </>;
 }
