@@ -6,6 +6,7 @@ const projectId='11111111-1111-1111-1111-111111111111';
 const workspaceId='22222222-2222-2222-2222-222222222222';
 const receiver='33333333-3333-3333-3333-333333333333';
 const paused='44444444-4444-4444-4444-444444444444';
+const optedOut='66666666-6666-4666-8666-666666666666';
 const missing='55555555-5555-5555-5555-555555555555';
 const policy={
   included:true, available:true, default_enabled:true, window_hours:24, max_replays_per_event:1,
@@ -82,33 +83,37 @@ test('Production displays server recovery settings without enabling preview swee
     const section=q.get('section');
     if(section==='recovery-settings'){
       requests.push(q.get('project')||'');
-      return route.fulfill({json:{project:projectId,policy:parseDashboardRecoverySettings(policy)}});
+      return route.fulfill({json:{project:projectId,policy:parseDashboardRecoverySettings({...policy,
+        destinations:[...policy.destinations,{id:optedOut,name:'Manual receiver',active:true,enabled:false,effective:false}],
+      })}});
     }
     if(section==='destinations')return route.fulfill({json:{results:[
       {id:receiver,name:'Live recovery receiver',url:'https://receiver.example.invalid',is_active:true,auto_replay_available:true,auto_replay_enabled:true},
       {id:paused,name:'Paused recovery receiver',url:'https://paused.example.invalid',is_active:false,auto_replay_available:true,auto_replay_enabled:true},
+      {id:optedOut,name:'Manual receiver',url:'https://manual.example.invalid',is_active:true,auto_replay_available:true,auto_replay_enabled:false},
       {id:missing,name:'Unknown recovery receiver',url:'https://unknown.example.invalid',is_active:true,auto_replay_available:true,auto_replay_enabled:true},
-    ],count:3,hasNext:false,capabilities:{edit:true}}});
+    ],count:4,hasNext:false,capabilities:{edit:true}}});
     if(section==='sources')return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
     if(section==='logs')return route.fulfill({json:{results:[],count:0}});
     if(section)return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
     return route.fulfill({json:{user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Project',slug:'project',environment:'production',role:'owner',is_active:true}]}});
   });
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=production&section=overview');
   await expect(page.getByRole('row').filter({hasText:'Live recovery receiver'})).toContainText('Auto-Replay ON');
   await expect(page.getByRole('row').filter({hasText:'Paused recovery receiver'})).toContainText('Auto-Replay Paused');
+  await expect(page.getByRole('row').filter({hasText:'Manual receiver'})).toContainText('Manual Only');
   await expect(page.getByRole('row').filter({hasText:'Unknown recovery receiver'})).toContainText('Auto-Replay Unavailable');
   await page.locator('nav').getByRole('button',{name:/^Destinations/}).click();
   await expect(page.getByText('Eligible HTTP 5xx failures • 24h recovery window',{exact:true})).toBeVisible();
-  await expect(page.getByRole('option',{name:'Cap: 1 replay',exact:true})).toHaveCount(2);
-  await expect(page.getByRole('option',{name:'Trigger: Successful Delivery',exact:true})).toHaveCount(2);
+  await expect(page.getByRole('option',{name:'Cap: 1 replay',exact:true})).toHaveCount(3);
+  await expect(page.getByRole('option',{name:'Trigger: Successful Delivery',exact:true})).toHaveCount(3);
   await expect(page.getByRole('option',{name:'Trigger: Scheduled Backoff Sweeps',exact:true})).toHaveCount(0);
   await expect(page.getByRole('option',{name:'Cap: 10 replays',exact:true})).toHaveCount(0);
   await page.locator('nav').getByRole('button',{name:/^DLQ & Auto-Replay/}).click();
-  await expect(page.getByText('Confirmed Auto-Replay Active on 1/3 Destinations',{exact:true})).toBeVisible();
+  await expect(page.getByText('Confirmed Auto-Replay Active on 1/4 Destinations',{exact:true})).toBeVisible();
   expect(requests).toEqual([projectId]);
   await page.locator('aside').getByRole('button',{name:'Testing',exact:true}).click();
-  await expect(page.getByText('Confirmed Auto-Replay Active on 1/3 Destinations',{exact:true})).toHaveCount(0);
+  await expect(page.getByText('Confirmed Auto-Replay Active on 1/4 Destinations',{exact:true})).toHaveCount(0);
   expect(requests).toEqual([projectId]);
 });
 
@@ -146,7 +151,7 @@ test('verified Flex runtime saves an explicit trigger and cap pair, without clai
     if(section) return route.fulfill({json:{usage:{allowance:{effective_plan:'flex',events_remaining:37}},metrics:null}});
     return route.fulfill({json:{user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Project',slug:'project',environment:'production',role:'owner',is_active:true}]}});
   });
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=production&section=overview');
   await page.locator('nav').getByRole('button',{name:/^Destinations/}).click();
   const trigger=page.getByLabel('Auto-Replay trigger');
   const cap=page.getByLabel('Auto-Replay cap');
