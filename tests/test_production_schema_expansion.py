@@ -266,3 +266,83 @@ def test_initial_check_replacements_require_one_exact_chain():
     reviewed = {"migrations": [{"app": "webhooks", "name": "0021_scoped_event_key_issuance"}]}
     with pytest.raises(CommandError, match="one exact chain"):
         command._verify_initial_replacement_catalog(reviewed, applying=False)
+
+
+@pytest.mark.parametrize("model,name,kind,value,kwargs", [
+    ("billingrecord", "provider_status", models.CharField, "", {"max_length": 20, "blank": True}),
+    ("billingrecord", "team_allowance_window", models.CharField, "calendar_month",
+     {"max_length": 20}),
+    ("billingrecord", "unissued_checkout_identity", models.CharField, "",
+     {"max_length": 64, "blank": True}),
+    ("controltoken", "dashboard_without_mfa", models.BooleanField, False, {}),
+    ("usermfa", "enrollment_deferred", models.BooleanField, False, {}),
+])
+def test_exact_controlplane_legacy_defaults_only(monkeypatch, model, name, kind, value, kwargs):
+    from apps.controlplane.management.commands import production_expand_schema as command
+
+    migration = migrations.Migration("0014_legacy_overlap_defaults", "controlplane")
+    before = kind(default=value, **kwargs)
+    exact = migrations.AlterField(model, name, kind(default=value, db_default=value, **kwargs))
+    migration.operations = [exact] * 5
+    monkeypatch.setattr(
+        command, "_source_sha256", lambda _: command.CONTROLPLANE_LEGACY_DEFAULT_SHA256,
+    )
+    assert command._reviewed_controlplane_default(migration, exact, before)
+    wrong = not value if kind is models.BooleanField else "other"
+    for operation in (
+        migrations.AlterField(model, name, kind(default=value, db_default=wrong, **kwargs)),
+        migrations.AlterField(
+            model, name, kind(default=value, db_default=value, null=True, **kwargs),
+        ),
+        migrations.AlterField(model, name, kind(default=wrong, db_default=value, **kwargs)),
+        migrations.AlterField(model, "other", kind(default=value, db_default=value, **kwargs)),
+    ):
+        assert not command._reviewed_controlplane_default(migration, operation, before)
+    assert not command._reviewed_controlplane_default(
+        migration, exact, kind(default=wrong, **kwargs),
+    )
+    migration.name = "0014_other"
+    assert not command._reviewed_controlplane_default(migration, exact, before)
+    migration.name = "0014_legacy_overlap_defaults"
+    monkeypatch.setattr(command, "_source_sha256", lambda _: "0" * 64)
+    assert not command._reviewed_controlplane_default(migration, exact, before)
+
+
+def test_exact_cli_writer_default_and_atomic_chain(monkeypatch):
+    from apps.controlplane.management.commands import production_expand_schema as command
+
+    migration = migrations.Migration("0021_clidevice_legacy_writer_default", "controlplane")
+    before = models.CharField(max_length=20, blank=True, default="", editable=False)
+    exact = migrations.AlterField(
+        "controltoken", "purpose",
+        models.CharField(max_length=20, blank=True, default="", db_default="", editable=False),
+    )
+    reversibility = migrations.RunPython(migrations.RunPython.noop)
+    migration.operations = [reversibility, exact, reversibility]
+    monkeypatch.setattr(command, "_source_sha256", lambda _: command.CLI_WRITER_DEFAULT_SHA256)
+    assert command._reviewed_controlplane_default(migration, exact, before)
+    assert not command._reviewed_controlplane_default(
+        migration, migrations.AlterField("controltoken", "purpose", models.CharField(
+            max_length=20, blank=True, default="", db_default="cli", editable=False,
+        )), before,
+    )
+    migration.operations = [exact]
+    assert not command._reviewed_controlplane_default(migration, exact, before)
+
+    entries = [
+        {"app": app, "name": name, "source_sha256": digest, "operations": list(ops)}
+        for app, name, digest, ops in command._CLI_WRITER_CHAIN
+    ]
+    command._verify_cli_writer_chain({"migrations": entries})
+    legacy = {"app": "controlplane", "name": "0014_legacy_overlap_defaults"}
+    command._verify_cli_writer_chain({"migrations": [legacy, *entries]})
+    with pytest.raises(CommandError, match="legacy writer defaults must precede"):
+        command._verify_cli_writer_chain({"migrations": [*entries, legacy]})
+    command._verify_cli_writer_chain({"migrations": []})
+    for wrong in (
+        entries[:2], entries[1:], list(reversed(entries)),
+        [*entries[:2], {**entries[-1], "source_sha256": "0" * 64}],
+        [*entries[:2], {**entries[-1], "operations": ["AlterField"]}],
+    ):
+        with pytest.raises(CommandError, match="CLI token writer migration chain"):
+            command._verify_cli_writer_chain({"migrations": wrong})

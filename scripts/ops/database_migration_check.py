@@ -164,7 +164,25 @@ _BUILTIN_ENUM_CHECKS = {
 }
 
 
+# Exact restored rendering observed for the combined auth foundation's
+# enterprise contract guard. Preserve the non-empty reference AND the full
+# ordered status predicate; no generic expression/cast rewriting.
+_ENTERPRISE_REFERENCE_STATUS = (
+    "CHECK (((NOT ((reference)::text = ''::text)) AND ((status)::text = ANY "
+    "((ARRAY['approved'::character varying, 'revoked'::character varying, "
+    "'superseded'::character varying])::text[]))))",
+    "CHECK (((NOT ((reference)::text = ''::text)) AND ((status)::text = ANY "
+    "(ARRAY[('approved'::character varying)::text, ('revoked'::character varying)::text, "
+    "('superseded'::character varying)::text]))))",
+)
+
+
 def canonical_constraint(table, name, definition):
+    if ((table, name) == (
+            "billing_workspaceenterprisecontract", "enterprise_contract_reference_status",
+        )
+            and definition == _ENTERPRISE_REFERENCE_STATUS[1]):
+        definition = _ENTERPRISE_REFERENCE_STATUS[0]
     rule = _BUILTIN_ENUM_CHECKS.get((table, name))
     if rule is not None:
         column, values = rule
