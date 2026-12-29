@@ -7,6 +7,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, transaction
 from django.db.models.deletion import ProtectedError
 from django.http import Http404
@@ -19,9 +20,11 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from apps.billing.destination_capacity import destination_capacity
+from apps.billing.workspace_entitlements import feature_tier, lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, WorkspaceAuditEvent
+from apps.destinations.auto_replay import runtime_replay_receipt, validate_auto_replay_configuration
 from apps.destinations.capabilities import (
     atomic_destination_contract_available,
     go_destination_payload_available,
@@ -52,9 +55,33 @@ class DestinationPagination(PageNumberPagination):
 
 class DestinationProvisionSerializer(EndpointCreateSerializer):
     delivery_contract = EndpointDeliveryContractSerializer(required=False, write_only=True)
+    auto_replay_trigger = serializers.ChoiceField(
+        choices=Endpoint.AutoReplayTrigger.choices, required=False, write_only=True,
+    )
+    auto_replay_max_replays = serializers.IntegerField(
+        min_value=1, max_value=10, required=False, write_only=True,
+    )
 
     class Meta(EndpointCreateSerializer.Meta):
-        fields = [*EndpointCreateSerializer.Meta.fields, "delivery_contract"]
+        fields = [
+            *EndpointCreateSerializer.Meta.fields, "delivery_contract",
+            "auto_replay_trigger", "auto_replay_max_replays",
+        ]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        configurable = {"auto_replay_trigger", "auto_replay_max_replays"} & set(attrs)
+        if configurable and not (
+            configurable == {"auto_replay_trigger", "auto_replay_max_replays"}
+            and self.initial_data.get("auto_replay_enabled") is True
+            and type(self.initial_data.get("auto_replay_max_replays")) is int
+        ):
+            raise serializers.ValidationError({
+                "auto_replay_enabled": (
+                    "Enable automatic replay and choose both a trigger and an integer replay cap."
+                ),
+            })
+        return attrs
 
     def validate_delivery_contract(self, value):
         # An explicitly supplied contract must not silently discard a credential.
@@ -67,6 +94,22 @@ class DestinationProvisionSerializer(EndpointCreateSerializer):
     @transaction.atomic
     def create(self, validated_data):
         contract_data = validated_data.pop("delivery_contract", None)
+        if "auto_replay_trigger" in validated_data:
+            project = validated_data["project"]
+            plan = feature_tier(project.account_id)
+            if runtime_replay_receipt(project, plan) is None:
+                raise PermissionDenied("This project has no verified configurable replay runtime.")
+            try:
+                config = validate_auto_replay_configuration(
+                    plan, validated_data["auto_replay_trigger"],
+                    validated_data["auto_replay_max_replays"],
+                )
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(
+                    exc.message_dict if hasattr(exc, "message_dict") else exc.messages,
+                ) from None
+            validated_data["auto_replay_trigger"] = config.trigger
+            validated_data["auto_replay_max_replays"] = config.max_replays_per_event
         endpoint = super().create(validated_data)
         if contract_data is not None:
             EndpointDeliveryContractSerializer().create({
@@ -139,6 +182,20 @@ class DestinationListView(ControlPlaneAuthenticatedView):
         require_reachable_destination(project, serializer.validated_data["url"])
         # Keep the endpoint, contract and response materialization in one transaction.
         with transaction.atomic():
+            if "auto_replay_enabled" in serializer.validated_data:
+                # Explicit outage policy must serialize with plan/role changes;
+                # project and membership are re-read under the workspace lock.
+                lock_workspace(project.account_id, require_active=True)
+                project = get_object_or_404(
+                    Project.objects.select_for_update(of=("self",)).select_related("account"),
+                    pk=project.pk, account_id=project.account_id, is_active=True,
+                    account__is_active=True,
+                )
+                membership = get_object_or_404(
+                    AccountMembership.objects.select_for_update(),
+                    account_id=project.account_id, user=request.user, is_active=True,
+                )
+                require_role(membership, AccountMembership.Role.DEVELOPER)
             endpoint = serializer.save(project=project)
             payload = {
                 "destination": EndpointSerializer(endpoint).data,

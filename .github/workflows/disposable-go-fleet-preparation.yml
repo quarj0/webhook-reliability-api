@@ -220,6 +220,24 @@ jobs:
           assert len(cases) == 5 and len(names) == 5, "destination secret PostgreSQL scope fixture did not pass"
           assert "test_concurrent_destination_lock_refuses_without_rotation_or_audit" in names
           PY
+      - name: Verify atomic destination recovery registration and concurrent plan downgrade on PostgreSQL
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/destination-registration-replay.xml" tests/test_destination_registration_replay.py
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "destination-registration-replay.xml").findall(".//testcase")
+          names = {case.get("name") for case in cases if len(case) == 0}
+          assert len(cases) == 8 and len(names) == 8, "destination registration PostgreSQL fixture did not pass"
+          assert "test_concurrent_workspace_downgrade_blocks_registration_before_insert" in names
+          PY
       - name: Verify interim Team downgrade against real source and Go paid grant
         env:
           DJANGO_PORT: ${{ job.services.django.ports[5432] }}
