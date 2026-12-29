@@ -2,6 +2,7 @@
 // @ts-nocheck
 'use client';
 
+import { ReplayTriggerHelp } from "./replay-trigger-help";
 import { PlanUpgradeNotice, usePlanRestriction } from "./plan-upgrade";
 import { sourceProviderDisplayName } from './native-source-catalog';
 import { ShieldAlert, X } from 'lucide-react';
@@ -303,6 +304,7 @@ export function DashboardOverlays({
                       <option value={5}>Max 5 Replays</option>
                       <option value={10}>Max 10 Replays</option>
                     </select>
+                    <div className="col-span-2"><ReplayTriggerHelp scheduled={newDestAutoReplayMode==="scheduled"}/></div>
                   </div>
                 )}
             </div>}

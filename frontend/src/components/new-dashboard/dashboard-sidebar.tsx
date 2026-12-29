@@ -2,7 +2,9 @@
 
 import { allowanceUsed, flexBalance, validUnits, type SidebarAllowance } from "@/lib/dashboard-allowance";
 
-import { LifeBuoy, X, type LucideIcon } from "lucide-react";
+import { useSyncExternalStore, useState } from "react";
+import { NavigationSearch } from "./navigation-search";
+import { PanelLeftClose, PanelLeftOpen, LifeBuoy, X, type LucideIcon } from "lucide-react";
 import { DashboardDate } from "../dashboard-date";
 
 export interface NavItem {
@@ -50,6 +52,11 @@ export interface DashboardSidebarProps {
   allowanceStale?: boolean;
 }
 
+const subscribeLayout = () => () => {};
+function compactPreference() {
+  try { return localStorage.getItem("hookstride:compact-nav")==="1"; } catch { return false; }
+}
+
 export function DashboardSidebar({
   workspaceDisplayName,
   currentPlan,
@@ -87,6 +94,15 @@ export function DashboardSidebar({
   const usagePct = used !== null && cap !== null && cap > 0
     ? Math.min(100, Math.round(used / cap * 100)) : 0;
 
+  const stored = useSyncExternalStore(subscribeLayout, compactPreference, () => false);
+  const [override,setCompact] = useState<boolean|null>(null);
+  const compact = override ?? stored;
+  function toggle() {
+    try { localStorage.setItem("hookstride:compact-nav",compact?"0":"1"); } catch {}
+    setCompact(!compact);
+  }
+  function navigate(id:string) { onSelectNav(id); onCloseMobile(); }
+  const search = <NavigationSearch sections={navSections} select={navigate} compact={compact && !mobileOpen}/>;
   const sidebarContent = (
     <aside className="w-64 h-full bg-[#0c0c0e] border-r border-zinc-800/90 flex flex-col justify-between overflow-hidden">
       <div className="p-4 border-b border-zinc-800/90 space-y-3 shrink-0">
@@ -103,6 +119,10 @@ export function DashboardSidebar({
               {workspaceDisplayName}
             </span>
           </div>
+          <button type="button" aria-label="Collapse sidebar" title="Collapse sidebar" onClick={toggle}
+            className="hidden lg:block shrink-0 rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white">
+            <PanelLeftClose size={16}/>
+          </button>
           <button
             type="button"
             onClick={onCloseMobile}
@@ -113,6 +133,7 @@ export function DashboardSidebar({
           </button>
         </div>
 
+        {search}
         <div className="space-y-1">
           <span className="text-[10px] font-mono uppercase text-zinc-500 block">
             Environment
@@ -292,7 +313,20 @@ export function DashboardSidebar({
   return (
     <>
       <div className="hidden lg:block lg:h-screen lg:sticky lg:top-0 shrink-0">
-        {sidebarContent}
+        {compact ? <aside className="flex h-full w-14 flex-col items-center gap-2 border-r border-zinc-800 bg-[#0c0c0e] p-2">
+          <button type="button" title="Expand sidebar" aria-label="Expand sidebar" onClick={toggle}
+            className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-900 hover:text-white"><PanelLeftOpen size={17}/></button>
+          {search}
+          <nav className="min-h-0 w-full overflow-y-auto [scrollbar-width:none]">
+            {navSections.map(section => <div key={section.label} className="border-t border-zinc-800 py-1">
+              {section.items.map(({id,label,icon:Icon}) => <button key={id} type="button"
+                aria-label={label} title={label} aria-current={id===activeNav?"page":undefined} onClick={()=>navigate(id)}
+                className="flex h-10 w-full items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-900 hover:text-white aria-[current=page]:bg-indigo-500/20 aria-[current=page]:text-indigo-300">
+                <Icon size={16}/>
+              </button>)}
+            </div>)}
+          </nav>
+        </aside> : sidebarContent}
       </div>
 
       {mobileOpen && (

@@ -29,7 +29,11 @@ export interface SearchableEvent {
   attempts: unknown[];
 }
 
+import { InspectorRange, type DateRange } from "./inspector-range";
+
 export interface SearchableLogsSectionProps {
+  logRange: DateRange;
+  setLogRange: (next:DateRange)=>void;
   logQuery: string;
   setLogQuery: (q: string) => void;
   logSearchScope: string;
@@ -208,6 +212,7 @@ function InspectorFilter({
 }
 
 export function SearchableLogsSection({
+  logRange, setLogRange,
   logQuery,
   setLogQuery,
   logSearchScope,
@@ -342,6 +347,7 @@ export function SearchableLogsSection({
             ))}
           </div>
         </div>
+        <div className="mt-3"><InspectorRange key={logRange.preset+logRange.from+logRange.to} range={logRange} change={setLogRange} days={Number(historyDays)}/></div>
         {live && <p className="mt-2 text-[11px] text-zinc-500">Search retained metadata and HTTP attempts. Open events to inspect redacted payload and headers; raw-content search is unavailable.</p>}
       </div>
 
