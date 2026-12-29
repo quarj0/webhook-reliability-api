@@ -81,6 +81,23 @@ func admissionRejected(w http.ResponseWriter, status int) {
 }
 
 func (a *projectAdmission) reject(w http.ResponseWriter, status int, stage string) {
+	class := intakeOther503
+	switch stage {
+	case "auth_per_key":
+		class = intakeAuthPerKey
+	case "auth_global":
+		class = intakeAuthGlobal
+	case "auth_bounded_wait":
+		class = intakeAuthWait
+	case "project_slots":
+		class = intakeProjectBusy
+		if status == http.StatusTooManyRequests {
+			class = intakeProjectConcurrency
+		}
+	case "writer_queue":
+		class = intakeWriterQueue
+	}
+	markIntakeRejection(w, class)
 	if status == http.StatusServiceUnavailable && a.observeBusy != nil {
 		a.observeBusy(stage)
 	}
@@ -104,6 +121,7 @@ func (a *projectAdmission) wrap(scope string, next http.HandlerFunc) http.Handle
 		cancel()
 		authRelease()
 		if err != nil {
+			markIntakeRejection(w, intakeAuthUnconfirmed)
 			writeStoreError(w, err)
 			return
 		}
@@ -181,11 +199,13 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		cancel()
 		if err != nil {
 			release()
+			markIntakeRejection(w, intakeRateUnconfirmed)
 			writeStoreError(w, err)
 			return nil
 		}
 		if !allowed {
 			release()
+			markIntakeRejection(w, intakeRateLimit)
 			retry := a.rateRetryAfter
 			if retry == "" {
 				retry = "60"

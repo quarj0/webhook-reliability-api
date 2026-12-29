@@ -52,6 +52,7 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		var err error
 		src, ok, err = a.managedSources.get(r.Context(), id)
 		if err != nil {
+			markIntakeRejection(w, intakeSourceUnconfirmed)
 			writeStoreError(w, err)
 			return
 		}
@@ -115,6 +116,7 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		}
 		store, ok := a.inbound.(inboundBatchAcceptor)
 		if !ok {
+			markIntakeRejection(w, intakeBatchUnavailable)
 			writeError(w, 503, "batched inbound intake is unavailable")
 			return
 		}
