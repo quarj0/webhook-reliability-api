@@ -13,13 +13,14 @@ function fixtureCookie(token = 'whrctl_fixture_not_a_real_token', expiresAt = Da
   return Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString('base64url');
 }
 
-test('live destination controls persist only accepted backend changes and display one-time secrets', async ({page,context})=>{
+test('live destination controls persist only accepted backend changes and display secrets only after explicit authorized actions', async ({page,context})=>{
   await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3213'});
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   const destinationId='55555555-5555-5555-5555-555555555555';
   const secret='whsec_' + Buffer.alloc(32,9).toString('base64');
   const rotated='whsec_' + Buffer.alloc(32,8).toString('base64');
   let items: Record<string,unknown>[]=[];
+  let currentSecret=secret, revision='2026-01-01T00:00:00Z';
   let protectedDelete=true;
   await page.route('**/api/dashboard/delivery-stream**',route=>route.fulfill({status:204}));
   const writes: Record<string,unknown>[]=[];
@@ -31,10 +32,11 @@ test('live destination controls persist only accepted backend changes and displa
       writes.push(body);
       switch(body.destination_action){
         case 'create':
-          items=[{id:destinationId,transport:"http",name:body.name,url:body.url,is_active:true,signing_protocol:body.signing_protocol,auto_replay_available:true,auto_replay_enabled:false}];
+          items=[{id:destinationId,transport:"http",name:body.name,url:body.url,is_active:true,signing_protocol:body.signing_protocol,auto_replay_available:true,auto_replay_enabled:false,updated_at:revision}];
           return route.fulfill({status:201,json:{destination:items[0],signing_secret:secret}});
         case 'edit':
-          items=[{...items[0],name:body.name,url:body.url}];
+          revision='2026-01-01T00:00:01Z';
+          items=[{...items[0],name:body.name,url:body.url,updated_at:revision}];
           return route.fulfill({json:{destination:items[0]}});
         case 'status':
           items=[{...items[0],is_active:body.is_active}];
@@ -42,8 +44,14 @@ test('live destination controls persist only accepted backend changes and displa
         case 'auto_replay':
           items=[{...items[0],auto_replay_enabled:body.auto_replay_enabled}];
           return route.fulfill({json:{destination:items[0]}});
+        case 'reveal':
+          return route.fulfill({json:{id:destinationId,signing_secret:currentSecret}});
         case 'rotate':
-          return route.fulfill({json:{id:destinationId,signing_secret:rotated}});
+          expect(body.confirm).toBe(true);
+          expect(body.expected_updated_at).toBe(revision);
+          currentSecret=rotated;revision='2026-01-01T00:00:02Z';
+          items=[{...items[0],updated_at:revision}];
+          return route.fulfill({json:{id:destinationId,updated_at:revision,projection_state:'pending'}});
         case 'delete':
           if(protectedDelete)return route.fulfill({status:409,json:{detail:'Pause it instead to preserve history.'}});
           items=[];
@@ -53,7 +61,7 @@ test('live destination controls persist only accepted backend changes and displa
     }
     if(url.searchParams.get('section')==='billing')return route.fulfill({json:{allowance:{effective_plan:'team',events_remaining:37}}});
     if(url.searchParams.get('section')==='logs')return route.fulfill({json:{results:[],count:0,hasNext:false}});
-    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true,test:true,standardWebhooks:true}}});
+    if(url.searchParams.get('section')==='destinations')return route.fulfill({json:{results:items,count:items.length,page:1,hasNext:false,hasPrevious:false,capabilities:{create:true,edit:true,remove:true,rotate:true,reveal:true,test:true,standardWebhooks:true}}});
     if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team',events_remaining:37}},metrics:null}});
     return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{create:true,deletion:true},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
@@ -66,13 +74,18 @@ test('live destination controls persist only accepted backend changes and displa
   await expect(dialog.getByLabel('Signing Protocol')).toHaveValue('hookstride_hmac');
   await dialog.getByLabel('Signing Protocol').selectOption('standard_webhooks');
   await dialog.getByRole('button',{name:'Create Destination',exact:true}).click();
-  await expect(page.getByTestId('one-time-destination-secret')).toHaveText(secret);
+  await expect(page.getByRole('heading',{name:'Live Receiver',exact:true})).toBeVisible();
+  await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
   const copy=page.getByRole('button',{name:'Copy Signing Secret',exact:true});
+  await expect(copy).toBeEnabled();
   await copy.click();
   await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(secret);
-  await page.getByTitle('Toggle Secret Visibility').click();
-  await expect(copy).toBeDisabled();
-  await expect(page.getByRole('heading',{name:'Live Receiver',exact:true})).toBeVisible();
+  await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Reveal Signing Secret',exact:true}).click();
+  await expect(page.getByTestId('one-time-destination-secret')).toHaveText(secret);
+  await page.getByRole('button',{name:'Hide Signing Secret',exact:true}).click();
+  await expect(copy).toBeEnabled();
+  await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
   const testId = '4d444444-4444-4444-4444-444444444444';
   const requests: Record<string,unknown>[] = [];
   await page.route('**/api/projects/'+projectId+'/destinations/'+destinationId+'/go-test*',async route=>{
@@ -121,11 +134,15 @@ test('live destination controls persist only accepted backend changes and displa
   await dialog.getByLabel('Display name').fill('Renamed Receiver');
   await dialog.getByRole('button',{name:'Save Changes'}).click();
   await expect(page.getByRole('heading',{name:'Renamed Receiver',exact:true})).toBeVisible();
-  await page.getByTitle('Rotate Signing Secret').click();
-  await expect(page.getByTestId('one-time-destination-secret')).toHaveText(rotated);
+  page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:'Rotate Signing Secret',exact:true}).click();
+  await expect(page.getByText(/Update the receiving endpoint with the current signing secret/)).toBeVisible();
+  await expect(page.getByText(rotated,{exact:true})).toHaveCount(0);
   await copy.click();
   await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(rotated);
-  await page.getByTitle('Toggle Secret Visibility').click();
+  await page.getByRole('button',{name:'Reveal Signing Secret',exact:true}).click();
+  await expect(page.getByTestId('one-time-destination-secret')).toHaveText(rotated);
+  await page.getByRole('button',{name:'Hide Signing Secret',exact:true}).click();
   await page.getByRole('button',{name:'Delete destination Renamed Receiver'}).click();
   await dialog.getByRole('button',{name:'Confirm Deletion'}).click();
   await expect(page.getByText('Pause it instead to preserve history.',{exact:true})).toBeVisible();
@@ -133,7 +150,7 @@ test('live destination controls persist only accepted backend changes and displa
   protectedDelete=false;
   await dialog.getByRole('button',{name:'Confirm Deletion'}).click();
   await expect(page.getByRole('heading',{name:'No outbound destinations yet'})).toBeVisible();
-  expect(writes.map(x=>x.destination_action)).toEqual(['create','status','status','auto_replay','edit','rotate','delete','delete']);
+  expect(writes.map(x=>x.destination_action)).toEqual(['create','reveal','reveal','status','status','auto_replay','edit','rotate','reveal','reveal','delete','delete']);
   expect(writes.every(x=>x.project_id===projectId)).toBe(true);
   expect(writes[0].signing_protocol).toBe('standard_webhooks');
   expect(writes.slice(1).some(x=>x.signing_protocol!==undefined)).toBe(false);
