@@ -77,8 +77,7 @@ export function useLiveWorkspaceTeam(workspaceId: string | null) {
     if (!team?.canInvite || !['admin', 'developer', 'viewer'].includes(role) ||
         (role === 'admin' && team.role !== 'owner')) return false;
     return write('/team', { email, role }, (value) => {
-      const result = value as { sent?: unknown; id?: unknown } | null;
-      return result?.sent === true && typeof result.id === 'string' && validInviteId.test(result.id);
+      return confirmedInvitation(value, workspaceId);
     });
   }
 
@@ -103,8 +102,7 @@ export function useLiveWorkspaceTeam(workspaceId: string | null) {
   function resendInvitation(id: string) {
     if (!team?.canInvite || !canCancelInvitation(id)) return false;
     return write('/invitations/' + encodeURIComponent(id) + '/resend', {}, (value) => {
-      const result = value as { sent?: unknown; id?: unknown } | null;
-      return result?.sent === true && typeof result.id === 'string' && validInviteId.test(result.id) && result.id !== id;
+      return confirmedInvitation(value, workspaceId, id);
     });
   }
   function transferOwner(id: string, email: string, code: string) {
@@ -121,4 +119,12 @@ export function useLiveWorkspaceTeam(workspaceId: string | null) {
 
 function isUpdated(value: unknown) {
   return (value as { updated?: unknown } | null)?.updated === true;
+}
+
+function confirmedInvitation(value: unknown, workspaceId: string | null, previousId?: string) {
+  const result = value as { sent?: unknown; id?: unknown; workspace_id?: unknown; email_dispatch?: unknown; expires_at?: unknown } | null;
+  return result?.sent === true && result.workspace_id === workspaceId &&
+    result.email_dispatch === 'provider_accepted' && typeof result.id === 'string' &&
+    validInviteId.test(result.id) && result.id !== previousId &&
+    typeof result.expires_at === 'string' && Number.isFinite(Date.parse(result.expires_at));
 }

@@ -15,7 +15,7 @@ import { useLiveWorkspaceTeam } from '../new-dashboard/use-live-workspace-team';
 import { ProjectHardening } from '../new-dashboard/security-section';
 import { accountProfileDisplay, publicAccountId } from '@/lib/account-profile';
 import { WorkspaceLifecycle, OwnershipActions } from '../new-dashboard/workspace-team-section';
-import { WorkspaceSAMLSettings } from '../new-dashboard/workspace-saml-settings';
+import { WorkspaceSSOPanel } from '../new-dashboard/workspace-saml-settings';
 import { ProvisioningStatus } from '../new-dashboard/projects-section';
 import { LiveAccountMfa } from '../new-dashboard/live-account-mfa';
 import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore, useRef } from 'react';
@@ -4150,9 +4150,9 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
                         try {
                           if (await liveWorkspaceRoster.sendInvitation(inviteEmail.trim().toLowerCase(), inviteRole)) {
                             setInviteEmail('');
-                            triggerToast('Invitation sent', `Workspace invitation sent to ${inviteEmail.trim()}.`);
+                            triggerToast('Invitation accepted for delivery', 'The email service accepted the invitation. Inbox delivery is not confirmed.');
                           }
-                        } catch (error) { triggerToast('Invitation failed', error.message || 'The invitation could not be sent.'); }
+                        } catch (error) { triggerToast('Invitation not confirmed', error.message || 'Invitation email acceptance could not be confirmed.'); }
                         return;
                       }
                       setTeamMembers((prev) => [
@@ -4240,7 +4240,7 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
                 </table>
               </div>
               {liveWorkspaceEnabled && <WorkspaceLifecycle key={'management:'+liveWorkspaceId} inventory={inventory} workspaceId={liveWorkspaceId} busy={liveWorkspaceRoster.saving} onChange={inventory.refresh} />}
-              {liveWorkspaceEnabled && liveWorkspaceRoster.team?.role === 'owner' && <WorkspaceSAMLSettings key={'saml:'+liveWorkspaceId} team={liveWorkspaceRoster.team} />}
+              {liveWorkspaceEnabled && liveWorkspaceRoster.team?.role === 'owner' && <WorkspaceSSOPanel key={'saml:'+liveWorkspaceId} team={liveWorkspaceRoster.team} />}
             </div>
           )}
 

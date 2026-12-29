@@ -46,7 +46,7 @@ async function handle(request: NextRequest, context: Context, method: "GET" | "P
     }, token);
     if (upstream.status === 204) return reply({ success: true }, 200);
     if (!upstream.ok) return reply({ detail: upstream.status === 403 ?
-      "Enterprise SSO needs an approved custom contract, workspace ownership and a fresh MFA sign-in." :
+      "Enterprise SSO requires an eligible Team plan or approved Custom agreement, workspace ownership and a fresh MFA sign-in." :
       upstream.status === 400 ? "The IdP configuration or member binding is invalid." :
       "Workspace SSO is unavailable." }, [400, 401, 403, 404, 429].includes(upstream.status) ? upstream.status : 503);
     const value = await readResponse(upstream) as Record<string, unknown>;
