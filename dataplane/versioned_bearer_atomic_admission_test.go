@@ -31,6 +31,7 @@ func TestVersionedBearerAtomicAdmissionHTTPS(t *testing.T) {
 	if os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
 		t.Fatal("disposable hosted fixture required")
 	}
+	holdMode := os.Getenv("HOOKSTRIDE_BEARER_ADMISSION_MODE") == "hold"
 	sourceID := os.Getenv("HOOKSTRIDE_BEARER_ADMISSION_SOURCE")
 	project := os.Getenv("HOOKSTRIDE_BEARER_ADMISSION_PROJECT")
 	provider := os.Getenv("HOOKSTRIDE_BEARER_ADMISSION_PROVIDER")
@@ -81,6 +82,10 @@ func TestVersionedBearerAtomicAdmissionHTTPS(t *testing.T) {
 	default:
 		t.Fatal("unsupported synthetic provider")
 	}
+	if holdMode {
+		if provider!="telegram" {t.Fatal("held fixture requires Telegram")}
+		raw=[]byte(`{"update_id":64232,"message":{"payload":"`+strings.Repeat("x",65536)+`"}}`)
+	}
 	key:=bytes.Repeat([]byte{19},32)
 	path:="/ingest/v2/"+sourceID+"/"
 	origin:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
@@ -112,7 +117,11 @@ func TestVersionedBearerAtomicAdmissionHTTPS(t *testing.T) {
 			if errors.As(err,&pgErr){t.Errorf("actual bearer admission refused SQLSTATE %s",pgErr.Code)}
 			http.Error(w,"unavailable",503);return
 		}
-		writeJSON(w,200,json.RawMessage(encoded))
+		var receipt inboundResult
+		if json.Unmarshal(encoded,&receipt)!=nil {http.Error(w,"invalid receipt",503);return}
+		status:=http.StatusOK
+		if receipt.Status=="held_for_credits"&&!receipt.Duplicate {status=http.StatusAccepted}
+		writeJSON(w,status,json.RawMessage(encoded))
 	}))
 	defer origin.Close()
 	var calls atomic.Int32
@@ -122,6 +131,7 @@ func TestVersionedBearerAtomicAdmissionHTTPS(t *testing.T) {
 		"e8f823b1-86ca-4eba-a7fe-8f66f3ff9832",
 		"e8f823b1-86ca-4eba-a7fe-8f66f3ff9833",
 	}
+	if holdMode {for i:=range nonces {nonces[i]="d"+nonces[i][1:]}}
 	// Nonces are globally unique across the two independent source tests.
 	if provider=="chargebee" {
 		nonces=append(nonces,"e8f823b1-86ca-4eba-a7fe-8f66f3ff9834")
@@ -150,6 +160,7 @@ func TestVersionedBearerAtomicAdmissionHTTPS(t *testing.T) {
 	defer edge.Close()
 	var receipt string
 	statuses:=[]int{200,409,200,401}
+	if holdMode {statuses[0]=202}
 	if provider=="chargebee" {statuses=append(statuses,200)}
 	for i,expected:=range statuses{
 		bodyForRequest:=raw
@@ -166,13 +177,14 @@ func TestVersionedBearerAtomicAdmissionHTTPS(t *testing.T) {
 		body,err:=io.ReadAll(res.Body)
 		res.Body.Close()
 		if err!=nil||res.StatusCode!=expected {t.Fatalf("admission response status %d want %d",res.StatusCode,expected)}
-		if expected!=200 {continue}
+		if expected!=200&&expected!=202 {continue}
 		var got inboundResult
 		routed:=1
 		if i==4 {routed=0}
 		if json.Unmarshal(body,&got)!=nil||!uuidPattern.MatchString(got.ID)||got.Routed!=routed||got.Duplicate!=(i==2){
 			t.Fatal("invalid admission receipt")
 		}
+		if holdMode && (got.Status!="held_for_credits"||got.CreditHoldExpiresAt==nil) {t.Fatal("held receipt state unavailable")}
 		if i==0 {receipt=got.ID}else if i==2&&got.ID!=receipt {t.Fatal("duplicate receipt changed")}else if i==4&&got.ID==receipt {t.Fatal("distinct zero-route receipt reused")}
 	}
 	if calls.Load()!=int32(len(statuses)) {t.Fatal("unexpected admission request count")}

@@ -418,6 +418,307 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                        WHERE r.project_id=%s""",(project.pk,),
                 )
                 self.assertEqual(cursor.fetchone(),(True,))
+            self._exercise_bearer_held_replenishment(
+                qa,manifest,owner,project,sources[0],endpoint,free,target,role_args,dsn,profile,
+            )
+
+
+    def _exercise_bearer_held_replenishment(
+        self,qa,manifest,owner,project,source,endpoint,free,target,role_args,dsn,profile,
+    ):
+        import hashlib
+        from datetime import timedelta
+        from decimal import Decimal
+        from unittest.mock import patch
+        from uuid import uuid4
+
+        from django.utils import timezone
+        from psycopg import connect
+
+        from apps.billing.event_plan_runtime import activate_paid_event_plan
+        from apps.billing.models import EventPlanCheckoutQuote, EventPlanPurchase
+        from apps.billing.usd_pricing import RateObservation
+        from apps.billing.views import _reconcile_verified_payment
+        from apps.controlplane.go_versioned_project_commission import (
+            _prepare_versioned_workspace_configuration_locked,
+        )
+        from apps.controlplane.models import BillingRecord
+        from apps.ingress.models import IncomingSource
+        from tests.test_billing_payment_intents import client_for, initialize
+
+        workspace=project.account_id
+        # Actual owner-only synthetic debits, not a counter rewrite or
+        # customer traffic. The existing Free lot already consumed five.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT lot_id FROM hookstride_data.event_plan_meter_lots WHERE free_period_id=%s",
+                (free.pk,),
+            )
+            lot=cursor.fetchone()[0]
+        for first in range(0,12499,500):
+            with transaction.atomic(),connection.cursor() as cursor:
+                cursor.execute(
+                    """UPDATE hookstride_data.event_plan_meter_lots
+                       SET authority_until=least(clock_timestamp()+interval '100 seconds',
+                                                 period_ends_at)
+                       WHERE lot_id=%s""",(lot,),
+                )
+                for index in range(first,min(first+500,12499)):
+                    receipt=uuid4()
+                    size=65537 if index==12498 else 262144
+                    cursor.execute(
+                        "SELECT * FROM hookstride_data.event_plan_meter_debit"
+                        "(%s,%s,%s,%s,%s,%s,%s)",
+                        (workspace,qa.target,project.pk,receipt,"outbound",size,
+                         hashlib.sha256(receipt.bytes).hexdigest()),
+                    )
+                    self.assertEqual(
+                        cursor.fetchone(),("payload-64kib-v1",2 if index==12498 else 4,False),
+                    )
+        qa.observe_roles()
+        qa.observe_private_wire()
+        qa.observe_hold_notice()
+        with connect(dsn,autocommit=True) as bearer:
+            bearer.execute(
+                "SELECT hookstride_data.versioned_bearer_admission_heartbeat(%s,%s)",
+                (qa.target,manifest),
+            )
+        with qa.observed_mtls_edge():
+            with transaction.atomic():
+                _prepare_versioned_workspace_configuration_locked(
+                    target,workspace_id=workspace,expected_target_id=qa.target,**role_args,
+                )
+            with connect(qa.dsn("inbound_scope"),autocommit=True) as publisher:
+                self.assertEqual(publisher.execute(
+                    "SELECT hookstride_data.publish_versioned_inbound_source(%s,%s,%s,%s)",
+                    (qa.target,manifest,project.pk,source.pk),
+                ).fetchone(),(True,))
+            qa.go_test("TestVersionedBearerAtomicAdmissionHTTPS",{
+                "HOOKSTRIDE_BEARER_ADMISSION_MODE":"hold",
+                "HOOKSTRIDE_BEARER_ADMISSION_DSN":dsn,
+                "HOOKSTRIDE_BEARER_ADMISSION_SOURCE":str(source.pk),
+                "HOOKSTRIDE_BEARER_ADMISSION_PROJECT":str(project.pk),
+                "HOOKSTRIDE_BEARER_ADMISSION_TARGET":str(qa.target),
+                "HOOKSTRIDE_BEARER_ADMISSION_MANIFEST":manifest,
+                "HOOKSTRIDE_BEARER_ADMISSION_PROVIDER":"telegram",
+                "HOOKSTRIDE_BEARER_ADMISSION_PROFILE":profile,
+            })
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT h.id,r.id,i.event_id,o.first_nonce,o.acceptance_xid
+                       FROM hookstride_data.event_plan_holds h
+                       JOIN hookstride_data.inbound_receipts r ON r.id=h.inbound_receipt_id
+                       JOIN hookstride_data.event_plan_hold_items i ON i.hold_id=h.id
+                       JOIN hookstride_data.versioned_bearer_receipt_origins o ON o.receipt_id=r.id
+                       WHERE h.project_id=%s AND r.external_id='64232' AND h.state='held'
+                         AND r.credit_hold_status='held_for_credits'""",(project.pk,),
+                )
+                hold,receipt,event,nonce,origin_xid=cursor.fetchone()
+                cursor.execute(
+                    "SELECT consumed FROM hookstride_data.event_plan_meter_lots WHERE lot_id=%s",
+                    (lot,),
+                )
+                self.assertEqual(cursor.fetchone(),(49999,))
+                cursor.execute(
+                    "SELECT count(*) FROM hookstride_data.delivery_outbox WHERE event_id=%s",
+                    (event,),
+                )
+                self.assertEqual(cursor.fetchone(),(0,))
+                cursor.execute(
+                    "SELECT count(*) FROM hookstride_data.event_plan_meter_receipts "
+                    "WHERE receipt_id=%s",
+                    (receipt,),
+                )
+                self.assertEqual(cursor.fetchone(),(0,))
+            with transaction.atomic(),connection.cursor() as cursor:
+                IncomingSource.objects.filter(pk=source.pk).update(provider="chargebee")
+                cursor.execute(
+                    """SELECT hookstride_data.versioned_bearer_held_origin_matches(
+                         %s,src.provider,p.activation_id,p.snapshot_sha256)
+                       FROM public.ingress_incomingsource src
+                       JOIN hookstride_data.event_plan_inbound_source_projection p
+                         ON p.source_id=src.id
+                       WHERE src.id=%s""",(hold,source.pk),
+                )
+                self.assertEqual(cursor.fetchone(),(False,))
+                transaction.set_rollback(True)
+            # Explicit synthetic historical expired receipt, analogous to
+            # the existing signed hold expiry fixture. No clock override.
+            expired_receipt,expired_hold,expired_event=uuid4(),uuid4(),uuid4()
+            body='{"update_id":64233,"message":{"synthetic":true}}'
+            fingerprint=hashlib.sha256(body.encode()).digest()
+            accepted=timezone.now()-timedelta(hours=25)
+            expires=accepted+timedelta(hours=24)
+            with transaction.atomic(),connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT activation_id,snapshot_sha256
+                       FROM hookstride_data.event_plan_inbound_source_projection
+                       WHERE source_id=%s""",
+                    (source.pk,),
+                )
+                activation,snapshot=cursor.fetchone()
+                cursor.execute(
+                    """INSERT INTO hookstride_data.inbound_receipts(
+                       project_id,source_id,external_id,id,fingerprint,routed,accepted_at)
+                       VALUES(%s,%s,'64233',%s,%s,1,%s)""",
+                    (project.pk,source.pk,expired_receipt,fingerprint,accepted),
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.event_plan_holds(
+                       id,workspace_id,project_id,target_id,runtime_manifest_digest,hold_kind,
+                       inbound_receipt_id,inbound_source_id,inbound_raw_bytes,inbound_routed,
+                       inbound_event_type,receipt_scope,receipt_key,fingerprint,items,stored_bytes,
+                       accepted_at,expires_at)
+                       VALUES(%s,%s,%s,%s,%s,'inbound',%s,%s,%s,1,'telegram.update',
+                              %s,'64233',%s,1,4096,%s,%s)""",
+                    (expired_hold,workspace,project.pk,qa.target,manifest,expired_receipt,
+                     source.pk,len(body.encode()),f"inbound:{source.pk}",
+                     fingerprint,accepted,expires),
+                )
+                cursor.execute(
+                    "INSERT INTO hookstride_data.event_plan_hold_schedule VALUES(%s,%s)",
+                    (expired_hold,accepted),
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.events(
+                       id,project_id,destination_id,event_type,payload,status,created_at,
+                       idempotency_key,source_id,credit_hold_expires_at,versioned_hold_id)
+                       VALUES(%s,%s,%s,'telegram.update',%s::jsonb,'held_for_credits',
+                              %s,%s,%s,%s,%s)""",
+                    (expired_event,project.pk,endpoint.pk,body,accepted,
+                     f"inbound:{expired_receipt}",source.pk,expires,expired_hold),
+                )
+                cursor.execute(
+                    """INSERT INTO hookstride_data.event_plan_hold_items(
+                       hold_id,event_id,destination_id,queue_kind,raw_bytes,body_digest)
+                       VALUES(%s,%s,%s,'http',%s,sha256(convert_to((%s::jsonb)::text,'UTF8')))""",
+                    (expired_hold,expired_event,endpoint.pk,len(body.encode()),body),
+                )
+                cursor.execute(
+                    """UPDATE hookstride_data.inbound_receipts SET versioned_hold_id=%s,
+                       credit_hold_status='held_for_credits',credit_hold_expires_at=%s
+                       WHERE id=%s AND source_id=%s""",
+                    (expired_hold,expires,expired_receipt,source.pk),
+                )
+                cursor.execute(
+                    "UPDATE hookstride_data.credit_hold_runtime SET active_items=active_items+1, "
+                    "active_bytes=active_bytes+4096 WHERE singleton",
+                )
+                cursor.execute(
+                    """SELECT hookstride_data.bind_versioned_bearer_receipt(
+                       %s,%s,%s,%s,'telegram',%s,'64233','telegram.update',%s,false,%s,%s,%s,
+                       'api-qa.example.com',%s)""",
+                    (source.pk,project.pk,activation,snapshot,body,expired_receipt,uuid4(),
+                     hashlib.sha256(uuid4().bytes).digest(),timezone.now(),profile),
+                )
+                self.assertEqual(cursor.fetchone(),(True,))
+            # The prior full fixture already approved the exact Team policy
+            # and sandbox evidence. Repeat the real quote, consent and actual
+            # reconciliation flow with no external provider call.
+            client=client_for(owner)
+            prefix=f"/control/v2/projects/{project.pk}/billing/"
+            preview=client.post(
+                prefix+"pricing-preview/",{"plan":"team","event_units":250000},
+                format="json",secure=True,
+            )
+            self.assertEqual(preview.status_code,200,preview.data)
+            with (
+                patch("apps.billing.event_plan_api.observed_rate",
+                      return_value=RateObservation(Decimal("10"),timezone.now())),
+                patch("apps.billing.event_plan_api._paystack",side_effect=initialize),
+            ):
+                quote=client.post(
+                    prefix+"event-plans/quote/",{"preview_quote":preview.data["quote"]},
+                    format="json",secure=True,
+                )
+                self.assertEqual(quote.status_code,201,quote.data)
+                initial=client.post(prefix+"event-plans/payment-intent/",{
+                    "quote_id":quote.data["quote_id"],"terms_digest":quote.data["terms_digest"],
+                    "terms_version":quote.data["terms_version"],
+                    "expected_amount_minor":quote.data["amount_minor"],
+                    "currency":"GHS","accepted":True,
+                },format="json",secure=True,HTTP_IDEMPOTENCY_KEY=str(uuid4()))
+                self.assertEqual(initial.status_code,201,initial.data)
+            charge=BillingRecord.objects.get(external_id=initial.data["reference"])
+            paid_quote=EventPlanCheckoutQuote.objects.get(intent__charge=charge)
+            payment={
+                "reference":charge.external_id,"amount":charge.amount_minor,
+                "currency":charge.currency,"status":"success","domain":"test",
+                "paid_at":paid_quote.intent.created_at.isoformat(),
+            }
+            with patch("apps.billing.views._paystack",return_value=payment):
+                self.assertEqual(_reconcile_verified_payment(charge.external_id),"succeeded")
+            purchase=EventPlanPurchase.objects.get(record=charge)
+            def prepare(wid,tid,expected_manifest):
+                self.assertEqual((wid,tid,expected_manifest),(workspace,qa.target,manifest))
+                _prepare_versioned_workspace_configuration_locked(
+                    target,workspace_id=wid,expected_target_id=tid,**role_args,
+                )
+            purchase=activate_paid_event_plan(
+                workspace_id=workspace,purchase_id=purchase.pk,target_id=qa.target,
+                prepare_delivery=prepare,
+            )
+            self.assertIsNotNone(purchase.activated_at)
+            # No edge heartbeat can stand in for historical receipt evidence.
+            # Expire only the disposable role lease, not the source or worker.
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """UPDATE hookstride_data.versioned_bearer_proof_runtime
+                       SET authority_until=clock_timestamp()-interval '1 second' WHERE singleton""",
+                )
+                cursor.execute(
+                    "SELECT hookstride_data.versioned_bearer_admission_role_commissioned(true)",
+                )
+                self.assertEqual(cursor.fetchone(),(False,))
+            with connect(qa.dsn("inbound_scope"),autocommit=True) as publisher:
+                self.assertEqual(publisher.execute(
+                    "SELECT hookstride_data.publish_versioned_inbound_source(%s,%s,%s,%s)",
+                    (qa.target,manifest,project.pk,source.pk),
+                ).fetchone(),(True,))
+            with connect(qa.dsn("hold_worker"),autocommit=True) as worker:
+                worker.execute(
+                    "SELECT hookstride_data.event_plan_hold_heartbeat(%s,%s)",(qa.target,manifest),
+                )
+                self.assertEqual(worker.execute(
+                    "SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",
+                    (expired_hold,qa.target),
+                ).fetchone(),("expired",))
+                self.assertEqual(worker.execute(
+                    "SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",(hold,qa.target),
+                ).fetchone(),("released",))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT r.credit_hold_status,e.status,m.units,o.first_nonce,o.acceptance_xid,
+                              EXISTS(SELECT FROM hookstride_data.delivery_outbox q
+                                     WHERE q.event_id=e.id)
+                       FROM hookstride_data.inbound_receipts r
+                       JOIN hookstride_data.events e ON e.versioned_hold_id=r.versioned_hold_id
+                       JOIN hookstride_data.event_plan_meter_receipts m ON m.receipt_id=r.id
+                         AND m.project_id=r.project_id
+                       JOIN hookstride_data.versioned_bearer_receipt_origins o ON o.receipt_id=r.id
+                       WHERE r.id=%s AND e.id=%s""",(receipt,event),
+                )
+                self.assertEqual(cursor.fetchone(),("released","pending",2,nonce,origin_xid,True))
+                cursor.execute(
+                    "SELECT count(*) FROM hookstride_data.versioned_bearer_edge_nonces "
+                    "WHERE receipt_id=%s",
+                    (receipt,),
+                )
+                self.assertEqual(cursor.fetchone(),(2,))
+                cursor.execute(
+                    """SELECT r.credit_hold_status,e.status,e.payload='null'::jsonb,
+                              NOT EXISTS(SELECT FROM hookstride_data.event_plan_meter_receipts m
+                                         WHERE m.receipt_id=r.id),
+                              NOT EXISTS(SELECT FROM hookstride_data.delivery_outbox q
+                                         WHERE q.event_id=e.id)
+                       FROM hookstride_data.inbound_receipts r
+                       JOIN hookstride_data.events e ON e.versioned_hold_id=r.versioned_hold_id
+                       WHERE r.id=%s AND e.id=%s""",(expired_receipt,expired_event),
+                )
+                self.assertEqual(
+                    cursor.fetchone(),("expired_for_credits","expired_for_credits",True,True,True),
+                )
+
 
     def _exercise_bearer_projection_preparation(self, qa):
         import base64
