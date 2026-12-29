@@ -85,9 +85,14 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
     }catch(error){say(error instanceof Error?error.message:"Could not confirm the update.");}
     finally{setBusy(false);}
   }
-  async function copy(value:string,label="Value"){
+  async function copy(value:string,label="Value",manualField?:HTMLInputElement){
     try{await navigator.clipboard.writeText(value);say(label+" copied to clipboard.");}
-    catch{say("Clipboard unavailable. Select the value and copy it manually.");}
+    catch{
+      if(manualField?.isConnected){
+        manualField.focus();manualField.select();
+        say("Clipboard unavailable. DNS value selected for manual copy.");
+      }else say("Clipboard unavailable. Select the value and copy it manually.");
+    }
   }
   // During a rolling upgrade the previous backend's proof and exact saved
   // hostname remain the source of the same TXT record. No routing records
@@ -102,7 +107,10 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
         <input className={field+" mt-0 font-mono text-xs"} aria-label={"DNS record "+label} readOnly
           value={value} onFocus={e=>e.target.select()}/>
         <button type="button" className={secondary+" shrink-0 inline-flex items-center gap-1"}
-          aria-label={"Copy DNS record "+label} onClick={()=>copy(value,"DNS "+label)}>
+          aria-label={"Copy DNS record "+label} onClick={e=>{
+            const manualField=e.currentTarget.parentElement?.querySelector("input");
+            void copy(value,"DNS "+label,manualField??undefined);
+          }}>
           <Copy size={13} aria-hidden="true"/> Copy
         </button>
       </div>

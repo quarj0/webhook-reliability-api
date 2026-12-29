@@ -442,15 +442,25 @@ test("Portal DNS records are separately copyable and verify exact saved ownershi
   for(const [label,value] of [["Type",record.type],["Name",record.name],["Value",record.value]]){
     await expect(section.getByRole("textbox",{name:"DNS record "+label})).toHaveValue(value);
     await section.getByRole("button",{name:"Copy DNS record "+label}).click();
-    await expect(page.getByRole("status")).toContainText("DNS "+label+" copied");
+    await expect(page.getByRole("status").filter({hasText:"DNS "+label+" copied"})).toBeVisible();
     expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(value);
   }
+  await page.evaluate(()=>{
+    Object.defineProperty(navigator.clipboard,"writeText",{
+      configurable:true,value:()=>Promise.reject(new DOMException("Denied","NotAllowedError")),
+    });
+  });
+  const manual=section.getByRole("textbox",{name:"DNS record Value"});
+  await section.getByRole("button",{name:"Copy DNS record Value"}).click();
+  await expect(page.getByRole("status").filter({hasText:"DNS value selected for manual copy"})).toBeVisible();
+  await expect(manual).toBeFocused();
+  expect(await manual.evaluate((field:HTMLInputElement)=>[field.selectionStart,field.selectionEnd])).toEqual([0,proof.length]);
   await expect(section.getByText("Auto or DNS provider default")).toBeVisible();
   await expect(section.getByText("HTTPS setup is separate.")).toBeVisible();
   await expect(section.getByText(/Automatic DNS setup is not yet connected/)).toBeVisible();
   await expect(section.getByRole("button",{name:/Configure automatically/})).toHaveCount(0);
   await section.getByRole("button",{name:"Verify domain",exact:true}).click();
-  await expect(page.getByRole("status")).toContainText("TXT proof not found");
+  await expect(page.getByRole("status").filter({hasText:"TXT proof not found"})).toBeVisible();
   await expect(section.getByText("Pending verification")).toBeVisible();
   deny=false;
   await section.getByRole("button",{name:"Verify domain",exact:true}).click();
