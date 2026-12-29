@@ -113,6 +113,8 @@ test("only live workspace owner sees SAML settings and binds an exact persistent
   const openTeam = () => page.locator("nav").getByRole("button", { name: /^Workspace & Team/ }).click();
   await openTeam();
   await expect(page.getByRole("heading", { name: "Enterprise SAML SSO" })).toBeVisible();
+  expect(reads).toBe(0);
+  await page.getByRole("button", { name: "Open SSO settings" }).click();
   await page.getByLabel("Exact company email domain").fill("example.com");
   await page.getByRole("button", { name: "Request DNS proof" }).click();
   await expect(page.getByText("hookstride-sso=fixture", { exact: true })).toBeVisible();

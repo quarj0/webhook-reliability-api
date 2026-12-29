@@ -152,7 +152,7 @@ export async function GET(request: NextRequest) {
     if (gate) return gate;
     return referenceInventory(token,projectId,page,inventory,Number(sourcePage));
   }
-  if (section === "logs" || section === "event-detail") {
+  if (section === "logs" || section === "event-detail" || section === "dead-letter") {
     if(!projectId||!uuid.test(projectId)||query.getAll("project").length!==1||query.getAll("section").length!==1)return invalid();
     const [gate, inventory] = await preflight();
     if (gate) return gate;
@@ -323,11 +323,12 @@ export async function GET(request: NextRequest) {
         new URLSearchParams(ids.map(id => ["destination", id])))
       : Promise.resolve(null);
     const canAdmin = projects.some(p => p.id === projectId && ["owner","admin"].includes(String(p.role)));
-    const [create, edit, remove, rotate, observed, mtls] = await Promise.all([
+    const [create, edit, remove, rotate, reveal, observed, mtls] = await Promise.all([
       canManage && supportsMethod(token, root + "destinations/", "POST"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/", "PATCH"),
       canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/", "DELETE"),
-      canManage && first && supportsMethod(token, root + "destinations/" + first.id + "/rotate-secret/", "POST"),
+      canManage && firstHTTP && supportsMethod(token, root + "destinations/" + firstHTTP.id + "/dashboard-rotate-secret/", "POST"),
+      canManage && firstHTTP && supportsMethod(token, root + "destinations/" + firstHTTP.id + "/dashboard-reveal-secret/", "POST"),
       observationRequest,
       canAdmin && firstHTTP ? read(token, root + "destinations/" + firstHTTP.id + "/mtls/") : null,
     ]);
@@ -341,7 +342,7 @@ export async function GET(request: NextRequest) {
       ...destinationMetadata(destination), observation: observations?.get(destination.id) ?? null,
     })), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
-      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, test: canManage, testStudio: canManage, standardWebhooks: !!create && result.standardWebhooks === true, pollingCreate: !!create && !!result.pollingGroupLimit, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)}, pollingGroupLimit: result.pollingGroupLimit ?? 0 });
+      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, reveal: !!reveal, test: canManage, testStudio: canManage, standardWebhooks: !!create && result.standardWebhooks === true, pollingCreate: !!create && !!result.pollingGroupLimit, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)}, pollingGroupLimit: result.pollingGroupLimit ?? 0 });
   }
   const path = section === "billing" ? "usage/" : "events/?page_size=25";
   const result = await read(token, root + path);
@@ -595,22 +596,90 @@ async function destinationMutation(token: string, body: Row) {
   const action = body.destination_action;
   const projectId = body.project_id;
   if (typeof projectId !== "string" || !uuid.test(projectId) ||
-      !["create", "edit", "status", "auto_replay", "delete", "rotate"].includes(String(action))) return failure(400);
+      !["create", "edit", "status", "auto_replay", "delete", "rotate", "reveal", "challenge"].includes(String(action))) return failure(400);
   const common = ["destination_action", "project_id"];
-  const allowed = action === "create" ? [...common, "name", "url", "signing_protocol", "transport"] :
+  const replayFields = ["auto_replay_enabled", "auto_replay_trigger", "auto_replay_max_replays"];
+  const allowed = action === "create" ? [...common, "name", "url", "signing_protocol", "transport", ...replayFields] :
     [...common, "destination_id", ...(action === "edit" ? ["name", "url"] :
       action === "status" ? ["is_active"] : action === "auto_replay" ? ["auto_replay_enabled"] :
-      action === "delete" ? ["confirmation_name"] : [])];
+      action === "delete" ? ["confirmation_name"] : action === "rotate" ? ["confirm", "expected_updated_at", "challenge", "code"] :
+      action === "reveal" ? ["challenge","code"] : action === "challenge" ? ["operation","expected_updated_at","confirm"] : [])];
   if (Object.keys(body).some(k => !allowed.includes(k))) return failure(400);
   const id = body.destination_id;
   if (action !== "create" && (typeof id !== "string" || !uuid.test(id))) return failure(400);
+  if (action === "challenge") {
+    if (!["reveal","rotate"].includes(String(body.operation)) ||
+        typeof body.expected_updated_at !== "string" || body.expected_updated_at.length > 40 ||
+        !Number.isFinite(Date.parse(body.expected_updated_at)) ||
+        (body.operation === "rotate" ? body.confirm !== true : "confirm" in body)) return failure(400);
+    try {
+      const response = await djangoFetch(
+        "/control/v2/projects/" + projectId + "/destinations/" + id + "/dashboard-secret-challenge/",
+        {method:"POST", signal:AbortSignal.timeout(15000), body:JSON.stringify({
+          operation:body.operation, expected_updated_at:body.expected_updated_at,
+          ...(body.operation === "rotate" ? {confirm:true} : {}),
+        })}, token);
+      const data:unknown = await response.json().catch(()=>null);
+      if (response.status !== 201) return failure(response.status);
+      if (!record(data) || typeof data.challenge !== "string" || !uuid.test(data.challenge) ||
+          !["totp","email"].includes(String(data.method)) || data.expires_in !== 300) return failure(502);
+      return reply({challenge:data.challenge, method:data.method, expires_in:300},201);
+    } catch { return failure(503); }
+  }
+  // The dedicated dashboard action validates current browser session, exact
+  // Production scope, HTTP endpoint and role in one locked source transaction.
+  // No sequential inventory/detail/OPTIONS requests or fallback to legacy rotate.
+  if (action === "reveal" || action === "rotate") {
+    if (action === "rotate" && (body.confirm !== true ||
+        typeof body.expected_updated_at !== "string" ||
+        body.expected_updated_at.length > 40 || !Number.isFinite(Date.parse(body.expected_updated_at))))
+      return failure(400);
+    const hasProof = "challenge" in body || "code" in body;
+    if (hasProof && (typeof body.challenge !== "string" || !uuid.test(body.challenge) ||
+        typeof body.code !== "string" || !/^[0-9]{6}(?:[0-9]{2})?$/.test(body.code))) return failure(400);
+    const proof = hasProof ? {challenge:body.challenge,code:body.code} : {};
+    const uncertain = () => reply({detail: action === "rotate"
+      ? "Rotation outcome unavailable. Refresh and verify the current signing secret before trying again."
+      : "Signing secret unavailable. Try again."}, 503);
+    try {
+      const response = await djangoFetch(
+        "/control/v2/projects/" + projectId + "/destinations/" + id + "/dashboard-" + action + "-secret/",
+        {method:"POST", signal:AbortSignal.timeout(15000), body:JSON.stringify(action === "rotate"
+          ? {confirm:true, expected_updated_at:body.expected_updated_at,...proof} : proof)}, token);
+      const data: unknown = await response.json().catch(() => null);
+      if (response.status === 403 && record(data) && data.code === "DESTINATION_REAUTH_REQUIRED")
+        return reply({detail:"Verify this sensitive action.", code:data.code,
+          ...(["totp","email"].includes(String(data.method)) ? {method:data.method} : {})}, 403);
+      if (response.status === 403 && hasProof)
+        return reply({detail:"Invalid, expired or unavailable verification.",code:"DESTINATION_VERIFICATION_INVALID"},403);
+      if (response.status === 409 && action === "rotate")
+        return reply({detail:"Destination changed or rotation unavailable. Verify the current signing secret before retrying."}, 409);
+      if (!response.ok) return response.status >= 500 ? uncertain() : failure(response.status);
+      if (!record(data) || data.endpoint !== id) return uncertain();
+      if (action === "reveal") {
+        if (typeof data.signing_secret !== "string" || !data.signing_secret || data.signing_secret.length > 256)
+          return uncertain();
+        return reply({id, signing_secret:data.signing_secret});
+      }
+      if ("signing_secret" in data || typeof data.updated_at !== "string" ||
+          !Number.isFinite(Date.parse(data.updated_at)) || data.updated_at === body.expected_updated_at ||
+          !["pending","not_required"].includes(String(data.projection_state))) return uncertain();
+      return reply({id, updated_at:data.updated_at, projection_state:data.projection_state});
+    } catch { return uncertain(); }
+  }
   if ((action === "create" || action === "edit") &&
       (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 120))
     return reply({detail:"A destination name is required."}, 400);
   if (action === "create" && body.transport !== undefined && body.transport !== "http" && body.transport !== "polling")
     return failure(400);
   let polling = action === "create" && body.transport === "polling";
-  if (polling && ("url" in body || "signing_protocol" in body)) return failure(400);
+  const registrationReplay = action === "create" && replayFields.some(field => field in body);
+  if (polling && ("url" in body || "signing_protocol" in body || registrationReplay)) return failure(400);
+  if (registrationReplay && (typeof body.auto_replay_enabled !== "boolean" ||
+      (body.auto_replay_enabled === true
+        ? typeof body.auto_replay_trigger !== "string" || typeof body.auto_replay_max_replays !== "number" ||
+          !Number.isSafeInteger(body.auto_replay_max_replays) || body.auto_replay_max_replays < 1
+        : "auto_replay_trigger" in body || "auto_replay_max_replays" in body))) return failure(400);
   if (action === "create" && !polling && !destinationUrl(body.url))
     return reply({detail:"A valid HTTPS receiver URL is required."}, 400);
   if (action === "create" && body.signing_protocol !== undefined &&
@@ -628,6 +697,15 @@ async function destinationMutation(token: string, body: Row) {
   if (!["owner", "admin", "developer"].includes(String(project.role))) return failure(403);
   const root = "/control/v2/projects/" + projectId + "/destinations/";
   const detail = root + id + "/";
+  if (registrationReplay && body.auto_replay_enabled === true) {
+    const recovery = await read(token, "/control/v2/projects/" + projectId + "/recovery-settings/");
+    if (recovery.status !== 200) return failure(recovery.status);
+    const policy = parseDashboardRecoverySettings(recovery.data);
+    if (!policy?.available || !policy.configurable) return reply({detail:"Automatic replay is unavailable for this project."},409);
+    if (!policy.available_triggers.some(trigger => trigger === body.auto_replay_trigger) ||
+        (body.auto_replay_max_replays as number) > policy.plan_max_replays_per_event)
+      return reply({detail:"Choose a recovery trigger and replay cap included in your plan."},400);
+  }
   let standard = body.signing_protocol === "standard_webhooks";
   if (action === "create" && (standard || polling)) {
     const available = await read(token, root);
@@ -643,19 +721,23 @@ async function destinationMutation(token: string, body: Row) {
     if (!validDestination(existing.data) || existing.data.id !== id) return failure(502);
     standard = existing.data.signing_protocol === "standard_webhooks";
     polling = existing.data.transport === "polling";
-    if (polling && ["rotate","auto_replay","delete"].includes(String(action)))
+    if (polling && ["auto_replay","delete"].includes(String(action)))
       return reply({detail:"Use polling consumer management or pause this stream to preserve history."}, 409);
     if (action === "edit" && (polling ? "url" in body : !destinationUrl(body.url))) return failure(400);
     if (action === "delete" && body.confirmation_name !== existing.data.name) return failure(400);
     if (action === "auto_replay" && existing.data.auto_replay_available !== true) return reply({detail:"Automatic replay is unavailable for this destination."}, 409);
   }
-  const path = action === "create" ? root : action === "rotate" ? detail + "rotate-secret/" : detail;
-  const method = action === "create" || action === "rotate" ? "POST" : action === "delete" ? "DELETE" : "PATCH";
+  const path = action === "create" ? root : detail;
+  const method = action === "create" ? "POST" : action === "delete" ? "DELETE" : "PATCH";
   if (!await (replayMethod ?? supportsMethod(token, path, method))) return failure(405);
   const payload = action === "create" || action === "edit" ? {
     name: (body.name as string).trim(),
     ...(polling ? (action === "create" ? {transport:"polling"} : {}) : {url:body.url}),
     ...(action === "create" && standard ? {signing_protocol:"standard_webhooks"} : {}),
+    ...(registrationReplay ? body.auto_replay_enabled === true ? {
+      auto_replay_enabled:true, auto_replay_trigger:body.auto_replay_trigger,
+      auto_replay_max_replays:body.auto_replay_max_replays,
+    } : {auto_replay_enabled:false} : {}),
   } :
     action === "status" ? {is_active: body.is_active} : action === "auto_replay" ? {auto_replay_enabled: body.auto_replay_enabled} : {};
   try {
@@ -678,10 +760,6 @@ async function destinationMutation(token: string, body: Row) {
           (standard && (data.destination.signing_protocol !== "standard_webhooks" || !data.signing_secret.startsWith("whsec_"))) ||
           (!standard && data.destination.signing_protocol === "standard_webhooks")) return failure(502);
       return reply({destination: destinationMetadata(data.destination), signing_secret: data.signing_secret}, 201);
-    }
-    if (action === "rotate") {
-      if (!record(data) || data.endpoint !== id || typeof data.signing_secret !== "string" || !data.signing_secret || (standard && !data.signing_secret.startsWith("whsec_"))) return failure(502);
-      return reply({id, signing_secret: data.signing_secret});
     }
     if (!validDestination(data) || data.id !== id) return failure(502);
     return reply({destination: destinationMetadata(data)});
@@ -1074,6 +1152,27 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
       return reply({event:summary,endpoint_url:data.endpoint_url,payload_json:creditHoldStatus(data.status)?null:rawObjectMember(raw,"payload"),
         attempts,inbound:record(data.inbound)?Object.fromEntries(["message_id","source_id","source_name","provider","received_at","route_count"].filter(k=>Object.hasOwn(data.inbound as Row,k)).map(k=>[k,(data.inbound as Row)[k]])):null});
     }catch{return failure(503);}
+  }
+  if(section==="dead-letter"){
+    // Do not let an older backend silently ignore the queue filter and return history.
+    const page=query.get("page")??"1";
+    if(query.get("queue")!=="dead-letter" || !/^[1-9]\d{0,5}$/.test(page) ||
+      [...query.keys()].some(k=>!["section","project","queue","page"].includes(k)||query.getAll(k).length!==1))return failure(400);
+    const result=await read(token,root+"?"+new URLSearchParams({queue:"dead-letter",page,page_size:"25"}));
+    if(result.status!==200)return failure(result.status);
+    const data=result.data;
+    if(!record(data)||data.queue!=="dead-letter"||!Array.isArray(data.results)||
+      data.results.length>25||typeof data.count!=="number"||!Number.isSafeInteger(data.count)||data.count<data.results.length||
+      !(data.next===null||typeof data.next==="string")||!(data.previous===null||typeof data.previous==="string")||
+      !data.results.every(item=>record(item)&&item.status==="failed"&&item.transport==="http"))return failure(502);
+    const offset=(Number(page)-1)*25;
+    if((Number(page)>1&&offset>=data.count)||data.results.length!==Math.min(25,Math.max(0,data.count-offset))||
+      (data.next!==null)!==(data.count>offset+data.results.length)||
+      (data.previous!==null)!==(Number(page)>1))return failure(502);
+    const items=data.results.map(eventSummary);
+    if(items.some(item=>item===null)||new Set(items.map(item=>item?.id)).size!==items.length)return failure(502);
+    return reply({queue:"dead-letter",project:projectId,results:items,count:data.count,page:Number(page),
+      hasNext:data.next!==null,hasPrevious:data.previous!==null});
   }
   const permitted=["section","project","page","q","status","origin","event_type","http_status","http_class","endpoint","from_date","to_date"];
   if([...query.keys()].some(k=>!permitted.includes(k)||query.getAll(k).length!==1))return failure(400);

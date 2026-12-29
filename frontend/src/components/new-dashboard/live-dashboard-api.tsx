@@ -61,6 +61,10 @@ export async function liveRequest(path, options = {}) {
         : "Backend request failed.",
     );
     error.status = response.status;
+    if (["DESTINATION_REAUTH_REQUIRED","DESTINATION_VERIFICATION_INVALID"].includes(data?.code)) {
+      error.code = data.code;
+      if (["totp","email"].includes(data?.method)) error.method = data.method;
+    }
     throw error;
   }
   return data;
@@ -648,7 +652,7 @@ const resourceSets = Object.freeze({
   alerts: ["destinations", "usage"],
   overview: ["overview", "destinations", "recovery-settings", "logs"],
   logs: ["logs", "replay-capabilities", "destinations", "usage"],
-  dlq: ["logs", "replay-capabilities", "destinations", "recovery-settings", "usage"],
+  dlq: ["replay-capabilities", "destinations", "recovery-settings", "usage"],
   sources: ["sources", "destinations", "usage"], // Native source setup needs active receiver choices.
   destinations: ["destinations", "recovery-settings", "usage"],
   "test-studio": ["destinations", "usage"],
@@ -659,7 +663,7 @@ const resourceSets = Object.freeze({
 });
 const quotaOnly = Object.freeze(["usage"]);
 const primaryResource = Object.freeze({
-  overview: "overview", logs: "logs", dlq: "logs",
+  overview: "overview", logs: "logs",
   sources: "sources", destinations: "destinations", "test-studio": "destinations",
 });
 const softExpiryMs = 30_000;
@@ -748,6 +752,7 @@ function projectResourceDisplay(projectId, entries) {
     status: ep.is_active ? "Active" : "Paused",
     ...destinationObservationDisplay(ep.observation, ep.id),
     secret: "",
+    updatedAt: typeof ep.updated_at === "string" ? ep.updated_at : null,
     transport: ep.transport === "http" || ep.transport === "polling" ? ep.transport : null,
     signingProtocol: ep.transport === "polling" ? null : ep.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
     lastDelivery: "—",
@@ -791,6 +796,7 @@ function projectResourceDisplay(projectId, entries) {
     usage: entries.usage && (!entries.overview || entries.usage.fetchedAt >= entries.overview.fetchedAt)
       ? entries.usage.data : overview?.usage,
     destinationCapabilities: d?.capabilities ?? {},
+    registrationRecovery: entries["recovery-settings"]?.failed ? null : recoveryPolicy,
     replayCapabilities: replay?.project === projectId ? parseReplayCapabilities(replay.capabilities) : null,
     sourceCapabilities: ingress?.capabilities ?? {},
     shopifyAvailable: ingress?.capabilities?.createSource === true && ingress.shopifyAvailable === true,

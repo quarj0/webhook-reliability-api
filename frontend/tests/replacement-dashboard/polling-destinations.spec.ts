@@ -65,6 +65,11 @@ for (const ready of [false, true]) test(ready
   await dialog.getByRole('button',{name:'Create Destination'}).click();
   await expect(page.getByRole('heading',{name:'Private ERP'})).toBeVisible();
   await expect(page.getByText('Polling Stream',{exact:true})).toBeVisible();
+  await context.grantPermissions(['clipboard-read','clipboard-write'],{origin:'http://127.0.0.1:3213'});
+  await expect(page.getByTestId('destination-id')).toHaveText(destination);
+  await page.getByRole('button',{name:'Copy destination ID for Private ERP'}).click();
+  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(destination);
+  expect(writes).toHaveLength(1);
   expect(writes[0]).toEqual({destination_action:'create',project_id:project,name:'Private ERP',transport:'polling'});
   await expect(page.getByTestId('one-time-destination-secret')).toHaveCount(0);
   await expect(page.getByRole('button',{name:'Test',exact:true})).toHaveCount(0);

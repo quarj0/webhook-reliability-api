@@ -5,6 +5,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLiveInventory, useLiveResources, liveRequest, liveEventRecord } from './live-dashboard-api';
 import { useDeliveryStream } from './use-delivery-stream';
+import { useLiveDeadLetterQueue } from './use-live-dead-letter-queue';
 import { INITIAL_USER_ACCOUNT, INITIAL_WORKSPACE, INITIAL_PROJECTS, INITIAL_ENDPOINTS,
   INITIAL_SOURCES, INITIAL_CONNECTIONS, INITIAL_ISSUES, INITIAL_EVENTS,
   INITIAL_TEAM,
@@ -152,6 +153,18 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
   const activeProjectId = projects.some((p) => p.id === storedProjectId)
     ? storedProjectId
     : projects[0]?.id || "";
+  // The only secret-action login return hint is a canonical project ID.
+  // Consume it once, only after the new authenticated inventory establishes scope.
+  useEffect(() => {
+    if (!live || activeNav !== "destinations" || liveInventory.status !== "ready") return;
+    const url = new URL(window.location.href);
+    const project = url.searchParams.get("destination_project");
+    if (!project) return;
+    if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(project) &&
+        liveInventory.projects.some(item => item.id === project)) setActiveProjectId(project);
+    url.searchParams.delete("destination_project");
+    window.history.replaceState(null, "", url);
+  }, [live, activeNav, liveInventory.status, liveInventory.projects, setActiveProjectId]);
   const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
   const [projectToDelete, setProjectToDelete] = useState(null);
@@ -187,6 +200,11 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
   const [selectedDelivery,setSelectedDelivery]=useState(null);
   const inspectingDelivery=selectedDelivery?.scope===JSON.stringify([resourceIdentity,activeProjectId]);
   const liveResources = useLiveResources(live, activeProjectId, activeNav, resourceIdentity, durableIdentity, sourceSelection, resourceCache, inspectingDelivery);
+  const deadLetterQueue = useLiveDeadLetterQueue(live, resourceIdentity, activeProjectId, activeNav, liveResources.revision);
+  const discardDeniedQueueHistory=liveResources.discardHistory;
+  useEffect(()=>{
+    if(deadLetterQueue.denied)discardDeniedQueueHistory();
+  },[deadLetterQueue.denied,discardDeniedQueueHistory]);
   const [previewSources, setSources, clearSources, sourceRecords] =
     useScopedList(
       scope,
@@ -217,7 +235,15 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
   );
   const rawSources = live ? liveResources.sources : previewSources;
   const connections = live ? liveResources.connections : previewConnections;
-  const [liveSecrets, setLiveSecrets] = useState({});
+  const secretMemoryScope = live && activeNav === "destinations" && durableIdentity && liveResources.destinationPhase === "ready"
+    ? JSON.stringify([scope,durableIdentity]) : "";
+  const [secretMemory, setSecretMemory] = useState({scope:"", values:{}});
+  if (secretMemory.scope !== secretMemoryScope)
+    setSecretMemory({scope:secretMemoryScope, values:{}});
+  const liveSecrets = secretMemory.scope === secretMemoryScope && secretMemoryScope ? secretMemory.values : {};
+  const setLiveSecrets = (next) => setSecretMemory(prev => prev.scope === secretMemoryScope
+    ? {scope:prev.scope, values:typeof next === "function" ? next(prev.values) : next}
+    : prev);
   const activeScopeRef = useRef(scope);
   useEffect(() => {
     activeScopeRef.current = scope;
@@ -409,13 +435,15 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
     notice:liveResources.historyDenied?"Live access expired or unavailable.":unsupportedSearch?(incompatibleHTTP?"The exact status conflicts with the HTTP filter. Adjust the filter.":responseScope?"Enter an exact HTTP status between 100 and 599.":"This content scope is not available in live history. Choose metadata or exact HTTP status."):
       useServerHistory&&!matchedHistory?"Searching retained events…":matchedHistory?.error&&useServerHistory?"Could not read retained events. Try again.":null,
   }:null;
-  const events = live ? useServerHistory ? (unsupportedSearch||liveResources.historyDenied?[]:matchedHistory?.events??[]) : liveResources.events : previewEvents;
+  const events = live ? activeNav === "dlq" ? deadLetterQueue.events :
+    useServerHistory ? (unsupportedSearch||liveResources.historyDenied?[]:matchedHistory?.events??[]) : liveResources.events : previewEvents;
 
   // Bind a selected drawer and its retained payload to the same authenticated
   // actor/role, project and mode as the list. SSE denial invalidates both
   // immediately, even if a detail request is still in flight.
   const detailScope=live
-    ? resourceIdentity&&activeProjectId&&!liveResources.historyDenied?JSON.stringify([resourceIdentity,activeProjectId]):""
+    ? resourceIdentity&&activeProjectId&&!liveResources.historyDenied&&
+      !(activeNav==="dlq" && deadLetterQueue.phase==="unavailable")?JSON.stringify([resourceIdentity,activeProjectId]):""
     : "preview:"+scope;
   const selectedEventId=detailScope&&selectedDelivery?.scope===detailScope?selectedDelivery.id:null;
   const setSelectedEventId=(id)=>setSelectedDelivery(detailScope&&id?{scope:detailScope,id}:null);
@@ -746,6 +774,7 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
     setDeleteConfirmSlug,
     scope,
     liveResources,
+    deadLetterQueue,
     setSources,
     clearSources,
     setEndpoints,

@@ -86,6 +86,18 @@ export function ProductionDelivery({supportSession, inventory, resourceCache, ac
   );
 }
 
+// The actual signed-in Testing Studio uses the managed Testing inventory.
+export function TestingStudioDelivery({supportSession, activeNav, setActiveNav, setActiveEnvironment, billingReturn, clearBillingReturn}) {
+  const billing = usePreviewBillingState("Testing", INITIAL_BILLING_RECORDS, false);
+  return (
+    <LiveStateContext.Provider value={true}>
+      <EnvironmentDashboard supportSession={supportSession} activeEnvironment="Testing" live={false} authenticated managedTesting
+        activeNav={activeNav} setActiveNav={setActiveNav} setActiveEnvironment={setActiveEnvironment}
+        previewBilling={billing} billingReturn={billingReturn} clearBillingReturn={clearBillingReturn} />
+    </LiveStateContext.Provider>
+  );
+}
+
 function EnvironmentDashboard({
   supportSession, inventory, resourceCache,
   productionProject,
@@ -148,6 +160,7 @@ function EnvironmentDashboard({
     setDeleteConfirmSlug,
     scope,
     liveResources,
+    deadLetterQueue,
     setSources,
     clearSources,
     setEndpoints,
@@ -298,7 +311,8 @@ function EnvironmentDashboard({
     toast,
     setToast,
   } = useDashboardState({ inventory, resourceCache, activeEnvironment, authenticated, live, activeNav, previewBilling, productionProject, setProductionProject });
-  const testing = useManagedTesting(managedTesting, liveInventory.memberships);
+  const testing = useManagedTesting(managedTesting, liveInventory.memberships,
+    liveInventory.status === "ready" ? (publicAccountId(liveInventory.account) ?? "") : "");
   const sourceCatalog = useSourceCatalog(!managedTesting && isSandboxEnv && (activeNav === "sources" || activeNav === "test-studio"));
   const previewProviders = useMemo(() => buildPreviewProviders(sourceCatalog.groups), [sourceCatalog.groups]);
   const newSourceProvider = previewProviders.names.includes(selectedNewSourceProvider)
@@ -458,16 +472,18 @@ function EnvironmentDashboard({
     triggerToast("Workspace Updated", "Organization display name saved.");
   };
 
-  const copyToClipboard = async (text, id) => {
+  const copyToClipboard = async (text, id, failureMessage = "Select the value and copy it manually.") => {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(id);
       setTimeout(() => setCopiedId(null), 1800);
+      return true;
     } catch {
       triggerToast(
         "Clipboard Unavailable",
-        "Select the value and copy it manually.",
+        failureMessage,
       );
+      return false;
     }
   };
 
@@ -593,6 +609,7 @@ function EnvironmentDashboard({
   } = useDashboardDerived({
     events,
     live,
+    deadLetterQueue,
     liveEventDetail,
     activeProjectId,
     selectedEventId,
@@ -694,7 +711,7 @@ function EnvironmentDashboard({
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
-    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
+    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts, clearBulkResult,
   } = useDeliveryActions({
     isSandboxEnv,
     triggerToast,
@@ -710,7 +727,7 @@ function EnvironmentDashboard({
     setSelectedEventId,
     events,
     replayAccess,
-    live, scope, activeScopeRef, activeProjectId, liveResources, liveRequest,
+    live, scope, activeScopeRef, activeProjectId, liveResources, liveRequest, activeNav, deadLetterQueue,
     replayIdentity: liveResources.durableIdentity && liveInventory.status==="ready" && publicAccountId(liveInventory.account) &&
       projects.find(p=>p.id===activeProjectId)?.accountId
       ? publicAccountId(liveInventory.account)+":"+projects.find(p=>p.id===activeProjectId).accountId : "",
@@ -722,12 +739,16 @@ function EnvironmentDashboard({
     handleToggleEndpoint,
     handleUpdateEndpointAutoReplay,
     handleRotateEndpointSecret,
+    handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret,
+    secretAction, rotationUnconfirmed, secretReauthRequired,
+    activeStepup, stepupCode, setStepupCode, stepupError, startStepup, submitStepup, closeStepup, liveDestinationBusy,
     handleCreateDestination,
   } = useDestinationActions({
     live,
     activeProjectId,
     scope,
     activeScopeRef,
+    activeNav,
     liveResources,
     liveRequest,
     endpoints,
@@ -738,6 +759,7 @@ function EnvironmentDashboard({
     triggerToast,
     setLiveSecrets,
     setRevealedSecrets,
+    copyToClipboard,
     newDestName,
     newDestUrl,
     currentPlan,
@@ -885,6 +907,7 @@ function EnvironmentDashboard({
   const navSections = buildDashboardNavigation({
     events,
     dlqEvents,
+    dlqCount: live ? deadLetterQueue.count : undefined,
     sources,
     issues,
     projects,
@@ -945,11 +968,14 @@ function EnvironmentDashboard({
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
-    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
+    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts, clearBulkResult,
     canDestination,
     handleToggleEndpoint,
     handleUpdateEndpointAutoReplay,
     handleRotateEndpointSecret,
+    handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret,
+    secretAction, rotationUnconfirmed, secretReauthRequired,
+    activeStepup, stepupCode, setStepupCode, stepupError, startStepup, submitStepup, closeStepup, liveDestinationBusy,
     handleCreateDestination,
     handleCreateProject,
     handleConfirmDeleteProject,
@@ -1033,6 +1059,7 @@ function EnvironmentDashboard({
     setDeleteConfirmSlug,
     scope,
     liveResources,
+    deadLetterQueue,
     setSources,
     setConnections,
     connections,

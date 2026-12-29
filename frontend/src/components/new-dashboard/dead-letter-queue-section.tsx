@@ -7,8 +7,8 @@ import { StatusPill } from './ui-primitives';
 import { PlanUpgradeNotice } from './plan-upgrade';
 export function DeadLetterQueueSection({
   dlqEvents, autoReplayEnabledCount, endpoints, setActiveNav, handleBulkReplay,
-  replayAccess, isSandboxEnv, setSelectedEventId, live, handleReplayEvent, liveResources,
-  canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
+  replayAccess, isSandboxEnv, setSelectedEventId, live, handleReplayEvent, deadLetterQueue,
+  canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts, clearBulkResult,
 }) {
   return (
           <div className="space-y-4">
@@ -17,7 +17,7 @@ export function DeadLetterQueueSection({
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-semibold text-zinc-100">
-                    Dead Letter Queue & Outage Recovery ({dlqEvents.length})
+                    Dead Letter Queue & Outage Recovery ({live ? deadLetterQueue.count ?? "—" : dlqEvents.length})
                   </h2>
                   <span className="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 font-mono text-[10px]">
                     {live ? "Confirmed Auto-Replay Active on" : "Auto-Replay Active on"} {autoReplayEnabledCount}/{endpoints.length} Destinations
@@ -52,17 +52,40 @@ export function DeadLetterQueueSection({
             </div>
 
             {!live && <PlanUpgradeNotice feature="bulk_replay" />}
-            {live && <p className="text-xs text-zinc-400">Manual replay creates a new metered event. Bulk replay selects up to 25 loaded failed HTTP deliveries, not polling or retrying events.</p>}
-            {live && pendingBulkRetry && <p role="status" className="text-xs text-amber-300">A bulk request has unconfirmed or unsuccessful items. Retry the same request to avoid charging accepted items again.</p>}
+            {live && <p className="text-xs text-zinc-400">Manual replay creates a new metered event. Bulk replay selects up to 25 actionable failed HTTP deliveries on this page, not polling or retrying events.</p>}
+            {live && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+              <span role="status">{deadLetterQueue.phase==="loading" ? "Loading dead letter queue…" :
+                deadLetterQueue.phase==="unavailable" ? "Dead letter queue unavailable." :
+                deadLetterQueue.count===0 ? "0 actionable deliveries" :
+                `Showing ${(deadLetterQueue.page-1)*25+1}–${(deadLetterQueue.page-1)*25+dlqEvents.length} of ${deadLetterQueue.count} actionable deliveries`}</span>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={deadLetterQueue.refresh} disabled={deadLetterQueue.phase==="loading"}
+                  className="border border-zinc-700 rounded px-2.5 py-1.5 disabled:opacity-40">Refresh Queue</button>
+                <button type="button" onClick={()=>deadLetterQueue.setPage(deadLetterQueue.page-1)}
+                  disabled={!deadLetterQueue.hasPrevious} className="border border-zinc-700 rounded px-2.5 py-1.5 disabled:opacity-40">Previous Page</button>
+                <button type="button" onClick={()=>deadLetterQueue.setPage(deadLetterQueue.page+1)}
+                  disabled={!deadLetterQueue.hasNext} className="border border-zinc-700 rounded px-2.5 py-1.5 disabled:opacity-40">Next Page</button>
+                {deadLetterQueue.phase==="unavailable" && deadLetterQueue.page>1 &&
+                  <button type="button" onClick={()=>deadLetterQueue.setPage(1)} className="border border-zinc-700 rounded px-2.5 py-1.5">First Page</button>}
+              </div>
+            </div>}
+            {live && pendingBulkRetry && <p role="status" className="text-xs text-amber-300">{acceptedTrackingUnavailable ?
+              "Replay tracking could not be saved in this browser. Retry the same request to avoid another charge, or explicitly clear browser tracking for this project." :
+              "A bulk request is still being tracked. Retry the same request to avoid charging accepted items again."}</p>}
+            {live && acceptedBulkCount>0 && <div className="rounded-lg border border-indigo-500/25 p-3 text-xs space-y-2 text-zinc-300">
+              <p role="status">{acceptedBulkCount} deliveries on this page already have accepted replay requests. They remain in the queue until recovery is confirmed.</p>
+              {!pendingBulkRetry && <button type="button" onClick={clearBulkResult} className="border border-zinc-700 rounded px-2 py-1">
+                Allow another paid replay (may charge again)</button>}
+            </div>}
             {live && bulkReplayReceipts && (
               <div className="p-3 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-2 text-xs">
                 <h3 className="font-semibold">Bulk Replay Receipts</h3>
                 {bulkReplayReceipts.map(item=><p key={item.source_id} className="font-mono break-all">
                   {item.source_id}: {item.id ? "Accepted — new event "+item.id : "Not accepted or unconfirmed ("+item.code+")"}
                 </p>)}
-                {pendingBulkRetry && <button type="button" onClick={clearBulkResult} className="border border-zinc-700 rounded px-2 py-1">Clear receipt and start new request (may charge again)</button>}
               </div>
             )}
+            {live && pendingBulkRetry && <button type="button" onClick={clearBulkResult} className="border border-zinc-700 rounded px-2 py-1 text-xs">{acceptedTrackingUnavailable ? "Clear browser replay tracking (may charge again)" : "Clear receipt and start new request (may charge again)"}</button>}
             <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
@@ -121,7 +144,7 @@ export function DeadLetterQueueSection({
                   {dlqEvents.length === 0 && (
                     <tr>
                       <td colSpan={5} className="py-12 text-center text-zinc-500">
-                        {live ? (liveResources.historyPhase === "loading" ? <div role="status" aria-label="Loading delivery history" className="h-4 rounded bg-zinc-800 motion-safe:animate-pulse"/> : liveResources.eventCount === null ? 'Delivery history unavailable.' : 'No failed or retrying events in the loaded history.') : 'Dead Letter Queue is empty — all accepted events have been delivered.'}
+                        {live ? (deadLetterQueue.phase === "loading" ? <div role="status" aria-label="Loading dead letter queue" className="h-4 rounded bg-zinc-800 motion-safe:animate-pulse"/> : deadLetterQueue.phase==="unavailable" ? 'Dead letter queue unavailable.' : 'No actionable failed deliveries.') : 'Dead Letter Queue is empty — all accepted events have been delivered.'}
                       </td>
                     </tr>
                   )}

@@ -1,5 +1,6 @@
 'use client';
 import { DashboardDate } from '../dashboard-date';
+import { DestinationIdRow, type DestinationIdCopy } from './destination-id-row';
 
 import { useRef, useState } from 'react';
 
@@ -19,8 +20,8 @@ async function responseData(response:Response) {
   return response.status===204?null:response.json();
 }
 
-export function PollingDestinationCard({projectId,item,canEdit,onEdit,onToggle}:{
-  projectId:string;item:{id:string;name:string;status:string};canEdit:boolean;onEdit:()=>void;onToggle:()=>void;
+export function PollingDestinationCard({projectId,item,canEdit,onEdit,onToggle,copyToClipboard}:{
+  projectId:string;item:{id:string;name:string;status:string};canEdit:boolean;onEdit:()=>void;onToggle:()=>void;copyToClipboard?:DestinationIdCopy;
 }) {
   const [open,setOpen]=useState(false);
   const [inventory,setInventory]=useState<Inventory|null>(null);
@@ -75,10 +76,11 @@ export function PollingDestinationCard({projectId,item,canEdit,onEdit,onToggle}:
   }
   return <article className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><div className="flex flex-wrap gap-2 items-center"><h3 className="text-sm font-semibold text-zinc-100">{item.name}</h3>
+      <div className="min-w-0 max-w-full"><div className="flex flex-wrap gap-2 items-center"><h3 className="text-sm font-semibold text-zinc-100">{item.name}</h3>
         <span className="rounded-md border border-indigo-500/30 text-indigo-200 px-2 py-0.5 text-xs">Polling Stream</span>
         <span className="rounded-md border border-zinc-700 text-xs px-2 py-0.5">{item.status}</span></div>
         <p className="text-xs text-zinc-400 mt-1">Your workers pull retained events over HTTPS. No public receiver or HTTP signing key.</p>
+        <DestinationIdRow id={item.id} name={item.name} copyToClipboard={copyToClipboard}/>
       </div>
       <div className="flex gap-2 flex-wrap">
         <button className={button} disabled={!canEdit||busy} onClick={onEdit}>Edit</button>

@@ -24,6 +24,7 @@ export const pageTitles = {
 export function buildDashboardNavigation({
   events,
   dlqEvents,
+  dlqCount,
   sources,
   issues,
   projects,
@@ -31,6 +32,7 @@ export function buildDashboardNavigation({
 }: {
   events: unknown[];
   dlqEvents: unknown[];
+  dlqCount?: number | null;
   sources: unknown[];
   issues: { muted?: boolean }[];
   projects: unknown[];
@@ -52,7 +54,8 @@ export function buildDashboardNavigation({
           id: "dlq",
           label: "DLQ & Auto-Replay",
           icon: AlertTriangle,
-          badge: dlqEvents.length > 0 ? `${dlqEvents.length}` : null,
+          badge: dlqCount === undefined ? (dlqEvents.length > 0 ? String(dlqEvents.length) : null)
+            : typeof dlqCount === "number" && dlqCount > 0 ? String(dlqCount) : null,
         },
         { id: "test-studio", label: "Test Webhook Studio", icon: Terminal },
       ],

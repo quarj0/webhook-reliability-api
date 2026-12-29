@@ -35,7 +35,7 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 320, height: 740 
     await session(context);
     await page.setViewportSize(viewport);
     await page.emulateMedia({ colorScheme: viewport.width < 400 ? "light" : "dark" });
-    await page.goto("/dashboard?mode=testing&section=test-studio");
+    await page.goto("/dashboard-test?mode=testing&section=test-studio");
     await page.getByRole("textbox", { name: "JSON event payload" }).fill("{broken");
     await page.getByRole("button", { name: "Dispatch Signed Test Event" }).click();
     const toast = page.getByTestId("dashboard-toast");

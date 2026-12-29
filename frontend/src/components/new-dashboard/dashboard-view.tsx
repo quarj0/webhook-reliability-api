@@ -67,11 +67,14 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
-    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
+    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts, clearBulkResult,
     canDestination,
     handleToggleEndpoint,
     handleUpdateEndpointAutoReplay,
     handleRotateEndpointSecret,
+    handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret,
+    secretAction, rotationUnconfirmed, secretReauthRequired,
+    activeStepup, stepupCode, setStepupCode, stepupError, startStepup, submitStepup, closeStepup, liveDestinationBusy,
     handleCreateDestination,
     handleCreateProject,
     handleConfirmDeleteProject,
@@ -151,6 +154,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     setDeleteConfirmSlug,
     scope,
     liveResources,
+    deadLetterQueue,
     setSources,
     setConnections,
     connections,
@@ -601,6 +605,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     onNavigate={setActiveNav}
                     isSandboxEnv={isSandboxEnv}
                     metricsLoading={live && liveResources.firstRead}
+                    actionableQueueCount={live ? deadLetterQueue.count : undefined}
                     liveMetrics={
                       live
                         ? (liveResources.overview?.metrics ?? null)
@@ -681,9 +686,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     live={live}
                     handleReplayEvent={handleReplayEvent}
                     canLiveReplay={canLiveReplay} canLiveBulk={canLiveBulk} bulkCount={bulkCount}
-                    pendingBulkRetry={pendingBulkRetry} bulkReplayReceipts={bulkReplayReceipts}
+                    pendingBulkRetry={pendingBulkRetry} acceptedBulkCount={acceptedBulkCount} acceptedTrackingUnavailable={acceptedTrackingUnavailable} bulkReplayReceipts={bulkReplayReceipts}
                     clearBulkResult={clearBulkResult}
-                    liveResources={liveResources}
+                    deadLetterQueue={deadLetterQueue}
                   />
                 )}
                 {!showNoProjectEmptyState && activeNav === "test-studio" && live && (
@@ -799,6 +804,20 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     activeProjectId={activeProjectId}
                     setRevealedSecrets={setRevealedSecrets}
                     handleRotateEndpointSecret={handleRotateEndpointSecret}
+                    handleRevealEndpointSecret={handleRevealEndpointSecret}
+                    handleCopyEndpointSecret={handleCopyEndpointSecret}
+                    hideEndpointSecret={hideEndpointSecret}
+                    secretAction={secretAction}
+                    activeStepup={activeStepup}
+                    stepupCode={stepupCode}
+                    setStepupCode={setStepupCode}
+                    stepupError={stepupError}
+                    startStepup={startStepup}
+                    submitStepup={submitStepup}
+                    closeStepup={closeStepup}
+                    liveDestinationBusy={liveDestinationBusy}
+                    rotationUnconfirmed={rotationUnconfirmed}
+                    secretReauthRequired={secretReauthRequired}
                     handleUpdateEndpointAutoReplay={
                       handleUpdateEndpointAutoReplay
                     }
@@ -1027,6 +1046,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         newDestUrl={newDestUrl}
         setNewDestUrl={setNewDestUrl}
         replayAccess={replayAccess}
+        registrationRecovery={liveResources.registrationRecovery}
         newDestAutoReplayEnabled={newDestAutoReplayEnabled}
         setNewDestAutoReplayEnabled={setNewDestAutoReplayEnabled}
         newDestAutoReplayMode={newDestAutoReplayMode}

@@ -139,6 +139,10 @@ for (const [name, viewport, mobile] of [
     });
     await page.route('**/api/dashboard/account?page=1', route => route.fulfill({json:accountFixture()}));
     await page.route('**/api/dashboard/live', route => route.fulfill({json:{user:accountFixture().user,projects:[],memberships:[]}}));
+    await page.route('**/api/dashboard/testing?section=workspaces', route => {
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({json:{user:accountFixture().user,projects:[],memberships:[],capabilities:{}}});
+    });
     await page.route('**/api/account/authenticator', route => {
       expect(route.request().method()).toBe('GET');
       return route.fulfill({json:{enabled:false,can_enable:true}});
@@ -189,7 +193,7 @@ test('testing resources remain isolated by project and environment', async ({ pa
     return route.fulfill({json:{sources:[{slug:'stripe',display_name:'Stripe',category:'payments',
       scheme:'hmac',signature_header:'Stripe-Signature'}]}});
   });
-  await page.goto('/dashboard');
+  await page.goto('/dashboard-test');
   await navigate(page, 'Inbound Sources');
   await expect(page.getByRole('heading', {name:'Inbound Webhook Sources (4)', exact:true})).toBeVisible();
   const selector = page.locator('aside select').first();
@@ -394,7 +398,7 @@ test('routing evaluates persisted connection filters without dispatch', async ({
 
 test('automatic recovery processes failed test delivery only after endpoint recovers', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard-test');
   await navigate(page,'Test Webhook Studio');
   await page.getByLabel('Target Destination').selectOption('ep_01');
   await page.getByLabel('Event Type',{exact:true}).fill('acceptance.recovery');
@@ -647,6 +651,19 @@ for (const [name, viewport, mobile] of [
     }
     let provisioned = false;
     let provisionRequests = 0;
+    let draftReads = 0;
+    await page.route('**/api/projects/'+projectId+'/studio-draft', route => {
+      const request = route.request(), headers = request.headers();
+      expect(provisioned).toBe(true);
+      expect(request.method()).toBe('GET');
+      expect(headers['x-hookstride-studio-actor']).toBe(accountFixture().user.public_id);
+      expect(headers['x-hookstride-studio-workspace']).toBe(workspaceId);
+      expect(headers['x-hookstride-project-environment']).toBe('v1:production');
+      expect(headers['x-hookstride-delivery-key']).toBeUndefined();
+      draftReads++;
+      return route.fulfill({json:{actor:accountFixture().user.public_id,workspace:workspaceId,
+        project:projectId,environment:'production',revision:null,draft:null}});
+    });
     const scopedReads = new Set<string>();
     await page.route('**/api/dashboard/live**', async route => {
       const request = route.request();
@@ -671,6 +688,12 @@ for (const [name, viewport, mobile] of [
         case 'overview':return route.fulfill({json:{usage:{allowance},metrics:null}});
         case 'billing':return route.fulfill({json:{allowance}});
         case 'logs':return route.fulfill({json:{results:[],count:0,hasNext:false,hasPrevious:false}});
+        case 'dead-letter':{
+          expect([...url.searchParams.keys()].sort()).toEqual(['page','project','queue','section']);
+          expect(url.searchParams.get('queue')).toBe('dead-letter');
+          expect(url.searchParams.get('page')).toBe('1');
+          return route.fulfill({json:{queue:'dead-letter',project:projectId,results:[],count:0,page:1,hasNext:false,hasPrevious:false}});
+        }
         case 'destinations':return route.fulfill({json:{results:[],count:0,hasNext:false,hasPrevious:false,capabilities:{}}});
         case 'sources':case 'routing':return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
         case 'reference-routing':return route.fulfill({json:{sources:[],bindings:[],keys:[],destinations:[],capabilities:{}}});
@@ -751,7 +774,9 @@ for (const [name, viewport, mobile] of [
     expect(errors).toEqual([]);
     expect(requests).toEqual([]);
     expect(scopedReads.has('overview')).toBe(true);
+    expect(scopedReads.has('dead-letter')).toBe(true);
     expect(scopedReads.has('security')).toBe(true);
+    expect(draftReads).toBe(1);
     expect(provisionRequests).toBe(1);
   });
 }

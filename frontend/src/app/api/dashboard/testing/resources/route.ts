@@ -55,12 +55,16 @@ export async function POST(request:NextRequest){
       if(![200,201].includes(response.status))return fail(response.status);
       const parsed=recoveryResult(await response.json(),project,data.id);return parsed?result(parsed,response.status):fail(503);
     }
-    if(action==="run"){
-      if(Object.keys(data).some(k=>!["action","workspace_id","project_id","fields"].includes(k))||
+    if(action==="run"||action==="studio-run"){
+      const studio=action==="studio-run";
+      if((studio&&!testingId(data.studio_actor))||
+         Object.keys(data).some(k=>!["action","workspace_id","project_id","fields",...(studio?["studio_actor"]:[])].includes(k))||
          Object.keys(payload).some(k=>!["request_id","source_id","destination_id","event_type","payload","http_status"].includes(k))||
          !testingId(payload.request_id)||!Boolean(testingId(payload.source_id)&&!payload.destination_id||testingId(payload.destination_id)&&!payload.source_id)||
          typeof payload.event_type!=="string"||payload.event_type.length>160||!record(payload.payload))return fail(400);
-      const response=await djangoFetch(root+"events/",{method:"POST",body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)},token);
+      const scope=studio?{"X-Hookstride-Studio-Actor":String(data.studio_actor),
+        "X-Hookstride-Studio-Workspace":data.workspace_id,"X-Hookstride-Project-Environment":"v1:testing"}:undefined;
+      const response=await djangoFetch(root+"events/",{method:"POST",headers:scope,body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)},token);
       if(![200,201].includes(response.status))return fail(response.status);
       const parsed=eventResult(await response.json(),project);return parsed?result(parsed,response.status):fail(503);
     }

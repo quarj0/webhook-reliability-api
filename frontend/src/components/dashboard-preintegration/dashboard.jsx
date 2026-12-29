@@ -15,7 +15,7 @@ import { useLiveWorkspaceTeam } from '../new-dashboard/use-live-workspace-team';
 import { ProjectHardening } from '../new-dashboard/security-section';
 import { accountProfileDisplay, publicAccountId } from '@/lib/account-profile';
 import { WorkspaceLifecycle, OwnershipActions } from '../new-dashboard/workspace-team-section';
-import { WorkspaceSAMLSettings } from '../new-dashboard/workspace-saml-settings';
+import { WorkspaceSSOPanel } from '../new-dashboard/workspace-saml-settings';
 import { ProvisioningStatus } from '../new-dashboard/projects-section';
 import { LiveAccountMfa } from '../new-dashboard/live-account-mfa';
 import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore, useRef } from 'react';
@@ -1705,12 +1705,17 @@ const ProductionDelivery = dynamic(
   { loading: () => <div role="status" className="hs-dashboard min-h-screen bg-[#09090b] p-6 text-xs text-zinc-400"><div className="h-12 rounded-xl bg-zinc-900 motion-safe:animate-pulse" /></div> },
 );
 
+const TestingStudioDelivery = dynamic(
+  () => import('../new-dashboard/dashboard').then(module => module.TestingStudioDelivery),
+  { loading: () => <div role="status" className="hs-dashboard min-h-screen bg-[#09090b] p-6 text-xs text-zinc-400">Loading Testing Studio…</div> },
+);
+
 // Persistent preview storage can only be read after hydration. An external
 // snapshot models the server/client boundary without an extra state effect.
 const subscribeToHydration = () => () => {};
 const getClientHydrationSnapshot = () => true;
 const getServerHydrationSnapshot = () => false;
-export default function App({ initialEnvironment = 'Testing', initialProfile }) {
+export default function App({ initialEnvironment = 'Testing', initialProfile, previewStudio = false }) {
   const ready = useSyncExternalStore(subscribeToHydration, getClientHydrationSnapshot, getServerHydrationSnapshot);
   const [productionProject, setProductionProject] = useState('');
   const [entry] = useState(() => {
@@ -1782,6 +1787,10 @@ export default function App({ initialEnvironment = 'Testing', initialProfile }) 
   if (account.identityDenied && profile) setProfile(null);
   const previewBilling = usePreviewBillingState(activeEnvironment, INITIAL_BILLING_RECORDS);
   if (!ready) return <div className="hs-dashboard min-h-screen bg-[#09090b]" aria-busy="true" />;
+  if (activeEnvironment === 'Testing' && activeNav === 'test-studio' && !previewStudio) {
+    return <TestingStudioDelivery supportSession={supportSession} activeNav={activeNav} setActiveNav={setActiveNav}
+      setActiveEnvironment={setActiveEnvironment} billingReturn={billingReturn} clearBillingReturn={clearBillingReturn} />;
+  }
   if (isDelivery) {
     return <ProductionDelivery supportSession={supportSession} inventory={inventory} resourceCache={resourceCache} activeNav={activeNav} setActiveNav={setActiveNav}
       setActiveEnvironment={setActiveEnvironment} productionProject={productionProject}
@@ -4150,9 +4159,9 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
                         try {
                           if (await liveWorkspaceRoster.sendInvitation(inviteEmail.trim().toLowerCase(), inviteRole)) {
                             setInviteEmail('');
-                            triggerToast('Invitation sent', `Workspace invitation sent to ${inviteEmail.trim()}.`);
+                            triggerToast('Invitation accepted for delivery', 'The email service accepted the invitation. Inbox delivery is not confirmed.');
                           }
-                        } catch (error) { triggerToast('Invitation failed', error.message || 'The invitation could not be sent.'); }
+                        } catch (error) { triggerToast('Invitation not confirmed', error.message || 'Invitation email acceptance could not be confirmed.'); }
                         return;
                       }
                       setTeamMembers((prev) => [
@@ -4240,7 +4249,7 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
                 </table>
               </div>
               {liveWorkspaceEnabled && <WorkspaceLifecycle key={'management:'+liveWorkspaceId} inventory={inventory} workspaceId={liveWorkspaceId} busy={liveWorkspaceRoster.saving} onChange={inventory.refresh} />}
-              {liveWorkspaceEnabled && liveWorkspaceRoster.team?.role === 'owner' && <WorkspaceSAMLSettings key={'saml:'+liveWorkspaceId} team={liveWorkspaceRoster.team} />}
+              {liveWorkspaceEnabled && liveWorkspaceRoster.team?.role === 'owner' && <WorkspaceSSOPanel key={'saml:'+liveWorkspaceId} team={liveWorkspaceRoster.team} />}
             </div>
           )}
 
