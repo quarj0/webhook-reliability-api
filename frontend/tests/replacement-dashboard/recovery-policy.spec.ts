@@ -167,3 +167,79 @@ test('verified Flex runtime saves an explicit trigger and cap pair, without clai
   await expect(page.getByText('Auto-Replay Unavailable',{exact:true}).first()).toBeVisible();
   await expect(page.getByText('Unsaved policy: choose a permitted trigger and cap.')).toHaveCount(0);
 });
+
+const registrationSite = "https://127.0.0.1:3215";
+function registrationCookie(scenario:string) {
+  const secret = process.env.HOOKSTRIDE_SESSION_SECRET || 'replacement-dashboard-test-only-session-secret-123456789';
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', createHash('sha256').update(secret).digest(), iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify({version:1,
+    token:`whrctl_registration_replay_${scenario}_${randomBytes(8).toString("hex")}`,expiresAt:Date.now()+1_800_000})),cipher.final()]);
+  return Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString('base64url');
+}
+for (const scenario of ["team","flex","inherit"]) test(`registration saves ${scenario} outage choice in one actual signed BFF create`,async({browser})=>{
+  const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:scenario==="flex"?390:1366,height:800}});
+  try {
+    await context.addCookies([{name:"hookstride_web_session",value:registrationCookie(scenario),url:registrationSite,httpOnly:true}]);
+    const page=await context.newPage();
+    const writes:unknown[]=[];
+    page.on("request",request=>{
+      if(request.method()==="POST" && new URL(request.url()).pathname==="/api/dashboard/live")writes.push(request.postDataJSON());
+    });
+    await page.goto(registrationSite+"/dashboard?mode=production&section=destinations");
+    await page.getByRole("button",{name:"Register Destination",exact:true}).click();
+    const dialog=page.getByRole("dialog",{name:"Register Outbound Destination"});
+    const toggle=dialog.getByRole("button",{name:"Enable automatic outage replay"});
+    await expect(toggle).toHaveAttribute("aria-pressed","true");
+    await expect(dialog).not.toContainText("Plan default");
+    await expect(dialog).not.toContainText("adjust after registration");
+    const trigger=dialog.getByLabel("Recovery trigger");
+    const cap=dialog.getByLabel("Maximum replays per event");
+    await expect(trigger.locator("option")).toHaveCount(scenario==="flex"?1:2);
+    await expect(cap.locator("option")).toHaveCount(scenario==="flex"?3:10);
+    if(scenario==="team"){
+      await trigger.selectOption("scheduled_sweeps");
+      await cap.selectOption("7");
+    }else if(scenario==="flex"){
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed","false");
+      await expect(trigger).toHaveCount(0);
+    }
+    await dialog.getByLabel("Destination Name").fill("Registration fixture");
+    await dialog.getByLabel("HTTPS Receiver URL").fill("https://receiver.example.invalid/hook");
+    await dialog.getByRole("button",{name:"Create Destination"}).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("heading",{name:"Registration fixture",exact:true})).toBeVisible();
+    expect(writes).toEqual([{destination_action:"create",project_id:projectId,name:"Registration fixture",url:"https://receiver.example.invalid/hook",
+      ...(scenario==="team"?{auto_replay_enabled:true,auto_replay_trigger:"scheduled_sweeps",auto_replay_max_replays:7}
+        :scenario==="flex"?{auto_replay_enabled:false}:{})}]);
+    const receipt=await page.evaluate(async project=>{const res=await fetch("/api/dashboard/live?section=recovery-settings&project="+project);return res.json();},projectId);
+    expect(receipt.policy.destinations).toHaveLength(1);
+    expect(receipt.policy.destinations[0]).toMatchObject({enabled:scenario!=="flex",effective:false,
+      trigger:scenario==="team"?"scheduled_sweeps":"successful_delivery",max_replays_per_event:scenario==="team"?7:1});
+  } finally {await context.close();}
+});
+
+for(const scenario of ["flex","free","unavailable","viewer"])test(`registration rejects forbidden ${scenario} outage policy before forwarding`,async({browser})=>{
+  const context=await browser.newContext({ignoreHTTPSErrors:true});
+  try{
+    await context.addCookies([{name:"hookstride_web_session",value:registrationCookie(scenario),url:registrationSite,httpOnly:true}]);
+    const page=await context.newPage();await page.goto(registrationSite+"/dashboard?mode=production&section=destinations");
+    if(scenario==="free"||scenario==="unavailable"){
+      await page.getByRole("button",{name:"Register Destination",exact:true}).click();
+      const dialog=page.getByRole("dialog",{name:"Register Outbound Destination"});
+      await expect(dialog.getByRole("button",{name:"Enable automatic outage replay"})).toHaveCount(0);
+      await expect(dialog.getByLabel("Recovery trigger")).toHaveCount(0);
+      await expect(dialog.getByRole("button",{name:"Create Destination"})).toBeEnabled();
+      await dialog.getByRole("button",{name:"Cancel"}).click();
+    }
+    const body={destination_action:"create",project_id:projectId,name:"Registration fixture",url:"https://receiver.example.invalid/hook",
+      auto_replay_enabled:true,auto_replay_trigger:"scheduled_sweeps",auto_replay_max_replays:10};
+    const result=await page.evaluate(async body=>{const r=await fetch("/api/dashboard/live",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.status;},body);
+    expect(result).toBe(scenario==="flex"?400:scenario==="viewer"?403:409);
+    const polling=await page.evaluate(async body=>{const r=await fetch("/api/dashboard/live",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,transport:"polling"})});return r.status;},body);
+    expect(polling).toBe(400);
+    const inventory=await page.evaluate(async project=>{const r=await fetch("/api/dashboard/live?section=destinations&project="+project);return r.json();},projectId);
+    expect(inventory.results).toHaveLength(0);
+  }finally{await context.close();}
+});

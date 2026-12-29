@@ -1035,6 +1035,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         newDestUrl={newDestUrl}
         setNewDestUrl={setNewDestUrl}
         replayAccess={replayAccess}
+        registrationRecovery={liveResources.registrationRecovery}
         newDestAutoReplayEnabled={newDestAutoReplayEnabled}
         setNewDestAutoReplayEnabled={setNewDestAutoReplayEnabled}
         newDestAutoReplayMode={newDestAutoReplayMode}
