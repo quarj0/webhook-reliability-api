@@ -219,9 +219,11 @@ func main() {
 		previews = &previewHub{}
 		go previews.sweep(ctx)
 	}
+	intakeDiagnostics := &intakeRejectionCounters{}
+	go intakeDiagnostics.run(ctx, func(report string) { log.Print(report) })
 	srv := http.Server{
 		Addr: listen,
-		Handler: api{previews: previews, sources: sources, managedSources: managedSources, inbound: intake,
+		Handler: api{intakeDiagnostics: intakeDiagnostics, previews: previews, sources: sources, managedSources: managedSources, inbound: intake,
 			publicManagedIngress:     os.Args[1] == "serve-public-ingress",
 			previewAuthorization:     previewAuthorization,
 			scopedKeyCapability:      (postgresStore{ingressReader}).scopedEventKeyCapability,

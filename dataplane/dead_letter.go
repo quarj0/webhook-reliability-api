@@ -22,12 +22,12 @@ type bulkReplayItem struct {
 }
 
 func (a api) deadLetters(w http.ResponseWriter, r *http.Request) {
-	// Failed events are already durable terminal records. Reuse the same
-	// tenant-scoped history, retention and pagination without copying payloads.
+	// Historical failed rows remain immutable. The actionable queue excludes
+	// failures with a successful descendant in the same project/destination.
 	q := r.URL.Query()
 	q.Set("status", "failed")
 	r.URL.RawQuery = q.Encode()
-	a.listEvents(w, r)
+	a.listEventsFiltered(w, r, true)
 }
 
 func (a api) bulkReplay(w http.ResponseWriter, r *http.Request) {

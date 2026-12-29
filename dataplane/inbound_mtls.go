@@ -90,11 +90,13 @@ func inboundMTLSGateAtPort(host, publicPort string, lookup boundMTLSLookup, next
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 		default:
+			markIntakeRejection(w, intakeMTLSAuthSlots)
 			admissionRejected(w, http.StatusServiceUnavailable)
 			return
 		}
 		identity, err := lookup(r.Context(), sha256.Sum256(leaf.Raw), digest)
 		if err != nil {
+			markIntakeRejection(w, intakeMTLSLookupUnconfirmed)
 			writeStoreError(w, err)
 			return
 		}
@@ -346,10 +348,11 @@ func runInboundMTLSIngress(ctx, startup context.Context, dsn string) {
 	// The external probe uses it to attest this exact living listener, never
 	// an ordinary API response or stale process.
 	witness := mtlsEdgeWitness(instance, apiHandler)
+	intakeDiagnostics := &intakeRejectionCounters{}
+	go intakeDiagnostics.run(ctx, func(report string) { log.Print(report) })
+	gate := inboundMTLSGateAtPort(host, publicPort, store.boundMTLSLookup, witness)
 	srv := &http.Server{
-		Addr: listen, TLSConfig: tlsConfig, Handler: inboundMTLSGateAtPort(
-			host, publicPort, store.boundMTLSLookup, witness,
-		),
+		Addr: listen, TLSConfig: tlsConfig, Handler: intakeDiagnostics.observe(gate.ServeHTTP),
 		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 8 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 * 1024,
 		// TLS/proxy/configuration errors may contain certificate identities or
