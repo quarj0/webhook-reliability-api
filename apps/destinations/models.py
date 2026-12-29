@@ -190,3 +190,23 @@ class StudioDraft(models.Model):
                 fields=["membership", "project"], name="uniq_studio_member_project",
             ),
         ]
+
+
+class TestingStudioDraft(models.Model):
+    """Separate simulation preferences, with no reference to Production resources."""
+
+    membership = models.ForeignKey(
+        "controlplane.AccountMembership", on_delete=models.CASCADE, related_name="+",
+    )
+    project = models.ForeignKey(
+        "ingress.TestingWorkspaceProject", on_delete=models.CASCADE, related_name="+",
+    )
+    revision = models.UUIDField(default=uuid.uuid4, editable=False)
+    ciphertext = models.TextField(editable=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["membership", "project"], name="uniq_testing_studio_member_project",
+            ),
+        ]

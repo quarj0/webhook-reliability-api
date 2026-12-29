@@ -106,6 +106,7 @@ TESTING_SCOPED_ROUTES = frozenset(
         "testing-workspace-projects",
         "testing-workspace-project",
         "testing-workspace-simulations",
+        "testing-workspace-studio-draft",
         "testing-workspace-resource-inventory",
         "testing-workspace-resource-create",
         "testing-workspace-resource-detail",

@@ -79,25 +79,25 @@ def _key(root):
     )
 
 
-def _aad(member, project, revision):
+def _aad(member, project, revision, environment=None):
     # A copied row/ciphertext is not decryptable in a different actor,
     # membership, workspace, project, environment or revision.
     return json.dumps([
         _PURPOSE.decode(), str(member.user_id), str(member.pk),
-        str(project.account_id), str(project.pk), project.environment, str(revision),
+        str(project.account_id), str(project.pk), environment or project.environment, str(revision),
     ], separators=(",", ":")).encode("ascii")
 
 
-def _encrypt(member, project, revision, value):
+def _encrypt(member, project, revision, value, *, environment=None):
     nonce = os.urandom(12)
     body = json.dumps(value, ensure_ascii=True, separators=(",", ":")).encode("ascii")
     sealed = AESGCM(_key(settings.SECRET_KEY)).encrypt(
-        nonce, body, _aad(member, project, revision),
+        nonce, body, _aad(member, project, revision, environment),
     )
     return "v1:" + base64.urlsafe_b64encode(nonce + sealed).decode("ascii")
 
 
-def _decrypt(member, project, row):
+def _decrypt(member, project, row, *, environment=None, fields=None):
     if not row.ciphertext.startswith("v1:"):
         raise ValueError("Unsupported Studio draft format")
     raw = base64.b64decode(row.ciphertext[3:].encode("ascii"), altchars=b"-_", validate=True)
@@ -106,10 +106,11 @@ def _decrypt(member, project, row):
     for key in [settings.SECRET_KEY, *settings.SECRET_KEY_FALLBACKS]:
         try:
             plain = AESGCM(_key(key)).decrypt(
-                raw[:12], raw[12:], _aad(member, project, row.revision),
+                raw[:12], raw[12:], _aad(member, project, row.revision, environment),
             )
             value = json.loads(plain)
-            if not isinstance(value, dict) or set(value) != _FIELDS - {"revision"}:
+            expected = fields if fields is not None else _FIELDS - {"revision"}
+            if not isinstance(value, dict) or set(value) != expected:
                 raise ValueError("Invalid Studio draft")
             return value
         except InvalidTag:
