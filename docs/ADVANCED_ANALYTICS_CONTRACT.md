@@ -31,7 +31,17 @@ provider credentials or arbitrary failure messages.
   completion, one sample per delivered event; dispatch duration and receiver
   response are attempt measurements. No fabricated samples: missing values
   are null, distributions with no samples have sample count zero and all
-  percentiles null. HTTP status count excludes attempts without a recorded
+  percentiles null. Each latency distribution also includes an exact
+  `histogram` array of ten ordered `{lower_ms, upper_ms, count}` bins in
+  milliseconds. Lower bounds are inclusive, upper bounds exclusive:
+  0–10, 10–25, 25–50, 50–100, 100–250, 250–500, 500–1000,
+  1000–5000, 5000–30000, and 30000+ (upper_ms null denotes overflow).
+  Counts sum to the same stage sample count; unknown timing values are
+  excluded rather than counted as zero. Zero samples have all-zero bins.
+  This is the actual retained distribution for current and available
+  previous periods, and returned current destination/source groups.
+  Old Go receipts may omit the additive field; clients must not estimate
+  bins from percentiles. HTTP status count excludes attempts without a recorded
   100–599 status. Failure classification is a fixed safe taxonomy.
 * Retry trend: recorded attempt completions within the current cohort, UTC
   intervals anchored to actual current start. First attempts and subsequent
@@ -52,14 +62,14 @@ provider credentials or arbitrary failure messages.
 
 Two periods combined are capped at 550,000 retained funded HTTP events and
 2,000,000 persisted attempts. Exact aggregate SQL uses shared grouping sets
-and array nearest-rank percentiles, no sampling. Too-large ranges return
+and array nearest-rank percentiles, fixed per-stage bucket counters from the same cohort, no sampling or per-event arrays. Histogram JSON is built only for the returned resource groups. Too-large ranges return
 `503 ANALYTICS_WINDOW_TOO_LARGE`; select a shorter range, never show partial
 numbers. Dedicated Go one-connection pool and single HTTP slot, local Django
 single process analytics slot, 15s statement timeout and fixed 16MB query work
 memory bound the query. Advanced-only transport deadline is 20s. Basic metrics/
 intake pools and normal server write deadlines are not enlarged.
 
-Measured local disposable PG18.7 synthetic fixture: target 500,000 combined
+Measured pre-histogram local disposable PG18.7 synthetic fixture: target 500,000 combined
 events (~259k current +241k prior), ~571k attempts over two 30d cohorts and a
 second isolated tenant with 60k events. 24h (~17k combined) 0.41s; 7d (~121k
 combined) 2.05s; 30d (500k combined) 8.57s; concurrent 30d peer 1.30s and Team
@@ -67,7 +77,7 @@ combined) 2.05s; 30d (500k combined) 8.57s; concurrent 30d peer 1.30s and Team
 disk and was replaced by narrower grouping sets; those results are *not*
 production SLO or proof of unlimited Custom-volume 30d analytics. At very large
 or bursty volumes use shorter windows. A durable incremental rollup/mergeable
-histogram (with disclosed precision, retention and freshness) is a separate
+rollup histogram (with disclosed precision, retention and freshness) is a separate
 future scalability step before offering unbounded long-window analytics.
 The normal 7d window is supported for the measured Team-scale cohort and
 smaller windows are available; actual live capacity depends on receiver

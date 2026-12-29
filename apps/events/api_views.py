@@ -21,6 +21,7 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.events import go_dashboard_replay, go_history
+from apps.webhooks.actionable_dlq import actionable_failure
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
 from apps.webhooks.models import DeliveryAttempt, Event
 from apps.webhooks.serializers import (
@@ -150,21 +151,38 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
                 "to_date",
                 "page",
                 "page_size",
+                "queue",
             )
         ],
         responses=SafeEventListSerializer(many=True),
     )
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
+        queue = request.query_params.getlist("queue")
+        if queue and queue != ["dead-letter"]:
+            raise ValidationError({"queue": "Choose dead-letter."})
+        dead_letter = bool(queue)
         paginator = EventPagination()
         if go_history.uses_go_history(project):
             page_size = paginator.get_page_size(request)
+            if dead_letter:
+                return Response(
+                    go_history.event_page(request, project, page_size, dead_letter=True)
+                )
             return Response(go_history.event_page(request, project, page_size))
         queryset = _filtered_events(request, project)
+        if dead_letter:
+            queryset = queryset.filter(actionable_failure(project))
         page = paginator.paginate_queryset(queryset, request, view=self)
-        return paginator.get_paginated_response(
+        response = paginator.get_paginated_response(
             SafeEventListSerializer(page, many=True).data
         )
+        if dead_letter:
+            response.data["queue"] = "dead-letter"
+            for item in response.data["results"]:
+                # The scoped queue query only admits HTTP destinations.
+                item["transport"] = "http"
+        return response
 
 
 class ProjectEventDetailView(ControlPlaneAuthenticatedView):

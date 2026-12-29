@@ -62,6 +62,7 @@ WITH scope AS MATERIALIZED (
 )
 """
 _local_budget = BoundedSemaphore(1)
+HISTOGRAM_BOUNDS = (0, 10, 25, 50, 100, 250, 500, 1000, 5000, 30000, None)
 FAILURES = {
     "http_3xx",
     "http_4xx",
@@ -124,7 +125,8 @@ def metrics(value):
         type(latency) is dict and set(latency) == {"end_to_end_ms", "dispatch_ms", "receiver_ms"}
     )
     for key, dist in latency.items():
-        require(type(dist) is dict and set(dist) == {"samples", "p50", "p95", "p99"})
+        fields = {"samples", "p50", "p95", "p99"}
+        require(type(dist) is dict and set(dist) in (fields, fields | {"histogram"}))
         samples = integer(dist["samples"])
         require(samples <= (e["delivered"] if key == "end_to_end_ms" else a["total"]))
         values = [dist[k] for k in ("p50", "p95", "p99")]
@@ -133,6 +135,32 @@ def metrics(value):
         else:
             require(all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in values))
             require(values == sorted(values))
+        # Earlier Go receipts omit histogram. Never manufacture buckets from
+        # percentiles; only relay exact, complete, ordered observations.
+        if "histogram" in dist:
+            histogram = dist["histogram"]
+            require(type(histogram) is list and len(histogram) == len(HISTOGRAM_BOUNDS) - 1)
+            counts = []
+            for index, row in enumerate(histogram):
+                require(type(row) is dict and set(row) == {"lower_ms", "upper_ms", "count"})
+                lower, upper = HISTOGRAM_BOUNDS[index:index + 2]
+                require(type(row["lower_ms"]) is int and row["lower_ms"] == lower)
+                require(
+                    row["upper_ms"] is None if upper is None else
+                    type(row["upper_ms"]) is int and row["upper_ms"] == upper
+                )
+                counts.append(integer(row["count"]))
+            require(sum(counts) == samples)
+            if samples:
+                for percentile, observed in zip((50, 95, 99), values, strict=True):
+                    rank = (samples * percentile + 99) // 100
+                    cumulative = 0
+                    for index, count in enumerate(counts):
+                        cumulative += count
+                        if cumulative >= rank:
+                            lower, upper = HISTOGRAM_BOUNDS[index:index + 2]
+                            require(lower <= observed and (upper is None or observed < upper))
+                            break
     for key, field, allowed, max_size in (
         ("http_status", "status", set(range(100, 600)), 500),
         ("failures", "kind", FAILURES, len(FAILURES)),

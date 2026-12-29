@@ -12,6 +12,7 @@ from django.db.models import Avg, Count, DurationField, ExpressionWrapper, F, Mi
 from django.db.models.functions import Coalesce, TruncDay, TruncHour
 from django.utils import timezone
 
+from .actionable_dlq import actionable_failure
 from .delivery_failure import SIGNING_KEY_UNAVAILABLE
 from .delivery_state import due_pending, interrupted
 from .models import DeliveryAttempt, Event
@@ -29,7 +30,7 @@ def _queue_snapshot(*, project, now) -> dict:
     )
     stats = work.aggregate(
         retrying=Count("id", filter=(pending | delivering) & Q(attempt_count__gt=0)),
-        failed=Count("id", filter=Q(status=Event.Status.FAILED)),
+        failed=Count("id", filter=actionable_failure(project)),
         pending=Count("id", filter=pending),
         due_pending=Count("id", filter=due),
         delivering=Count("id", filter=delivering),
@@ -181,7 +182,7 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
             ),
             "billing": "Read-only measurements; not a billing allowance counter.",
             "queue_scope": (
-                "All current pending and delivering events in this project, "
+                "All current pending, delivering and unresolved failed events in this project, "
                 "including events accepted before the selected window. "
                 "Due wait begins at next_attempt_at, or acceptance for a first send; "
                 "expired lease age begins at lease expiry, or acceptance if missing."
