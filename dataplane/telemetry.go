@@ -19,6 +19,8 @@ type timedIntakeResponse struct {
 	started time.Time
 }
 
+func (w timedIntakeResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
 func (w timedIntakeResponse) WriteHeader(status int) {
 	ms := float64(time.Since(w.started)) / float64(time.Millisecond)
 	w.Header().Add("Server-Timing", "hookstride_intake;dur="+strconv.FormatFloat(ms, 'f', 3, 64))
