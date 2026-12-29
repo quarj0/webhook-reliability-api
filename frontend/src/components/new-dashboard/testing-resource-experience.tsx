@@ -220,7 +220,7 @@ function TestingStudioForm({scope,actor,inv,busy,onRun,onReset}:{
       {target&&!targets.some(row=>row.id===target)&&<p className="text-amber-300 text-xs">The saved Testing resource is no longer active. Choose another resource.</p>}
       <label className="block text-xs text-zinc-400">Event type<input className={input} required maxLength={160}
         value={eventType} onChange={e=>preference.edit({event_type:e.target.value})}/></label>
-      <label className="block text-xs text-zinc-400">JSON payload<textarea className={input+" font-mono"} rows={5}
+      <label className="block text-xs text-zinc-400">JSON payload<textarea aria-label="JSON payload" className={input+" font-mono"} rows={5}
         required value={data} onChange={e=>preference.edit({payload_json:e.target.value})}/></label>
       <label className="block text-xs text-zinc-400">Simulated receiver response<select aria-label="Simulated receiver response" className={input} value={httpStatus}
         onChange={e=>preference.edit({http_status:Number(e.target.value)})}>{[200,202,400,401,429,500,503].map(code=><option key={code} value={code}>HTTP {code}</option>)}</select></label>
