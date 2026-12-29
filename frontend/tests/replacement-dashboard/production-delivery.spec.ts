@@ -411,3 +411,64 @@ test("Production portal creates a private scoped link and renders the branded cu
   await page.getByRole("button",{name:"Send test event"}).click();
   await expect(page.getByText(/Test accepted/)).toBeVisible();
 });
+
+test("Portal DNS records are separately copyable and verify exact saved ownership on desktop and mobile", async({page,context})=>{
+  await context.grantPermissions(["clipboard-read","clipboard-write"], {origin:"http://127.0.0.1:3213"});
+  await context.addCookies([{name:"hookstride_web_session",value:fixtureCookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
+  const hostname="team.hooks.example.com";
+  const proof="hookstride-portal=33333333-3333-3333-3333-333333333333";
+  const record={type:"TXT",name:"_hookstride-portal."+hostname,value:proof,ttl:null};
+  const expires=new Date(Date.now()+86400000).toISOString();
+  let brand={name:"Merchant",accent:"#6366f1",logo:"",hostname,proof,verified:false,
+    dns_records:[record],verification_expires_at:null as string|null,routing_status:"merchant_proxy_required"};
+  const writes:unknown[]=[];
+  let deny=true;
+  await page.route("**/api/dashboard/live**",route=>route.fulfill({json:{
+    user:{id:12,email:"fixture@example.invalid"},capabilities:{},
+    memberships:[{account_id:workspaceId,account_name:"Fixture",role:"owner"}],
+    projects:[{id:projectId,account_id:workspaceId,account_name:"Fixture",name:"Store",slug:"store",environment:"production",role:"owner",is_active:true}]
+  }}));
+  await page.route("**/api/control/projects/*/portal-sessions",route=>{
+    if(route.request().method()==="GET")return route.fulfill({json:{plan:"team",domain_access:true,brand,destinations:[]}});
+    const body=route.request().postDataJSON();writes.push(body);
+    expect(body).toEqual({action:"verify"});
+    if(deny)return route.fulfill({status:400,json:{detail:"TXT proof not found. Check DNS and retry."}});
+    brand={...brand,verified:true,verification_expires_at:expires};
+    return route.fulfill({json:{verified:true,verification_expires_at:expires}});
+  });
+  await page.goto("/dashboard?mode=production&section=portal");
+  const section=page.getByRole("region",{name:"DNS records"});
+  await expect(section.getByText("Pending verification")).toBeVisible();
+  for(const [label,value] of [["Type",record.type],["Name",record.name],["Value",record.value]]){
+    await expect(section.getByRole("textbox",{name:"DNS record "+label})).toHaveValue(value);
+    await section.getByRole("button",{name:"Copy DNS record "+label}).click();
+    await expect(page.getByRole("status")).toContainText("DNS "+label+" copied");
+    expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(value);
+  }
+  await expect(section.getByText("Auto or DNS provider default")).toBeVisible();
+  await expect(section.getByText("HTTPS setup is separate.")).toBeVisible();
+  await expect(section.getByText(/Automatic DNS setup is not yet connected/)).toBeVisible();
+  await expect(section.getByRole("button",{name:/Configure automatically/})).toHaveCount(0);
+  await section.getByRole("button",{name:"Verify domain",exact:true}).click();
+  await expect(page.getByRole("status")).toContainText("TXT proof not found");
+  await expect(section.getByText("Pending verification")).toBeVisible();
+  deny=false;
+  await section.getByRole("button",{name:"Verify domain",exact:true}).click();
+  await expect(section.getByText("Ownership verified",{exact:true})).toBeVisible();
+  await expect(section.getByRole("button",{name:"Renew verification"})).toBeVisible();
+  await expect(section.getByText("Expires",{exact:false})).toBeVisible();
+  expect(writes).toEqual([{action:"verify"},{action:"verify"}]);
+
+  await page.setViewportSize({width:360,height:800});
+  await expect(section).toBeVisible();
+  for(const label of ["Type","Name","Value"]){
+    const input=section.getByRole("textbox",{name:"DNS record "+label});
+    const copy=section.getByRole("button",{name:"Copy DNS record "+label});
+    await expect(input).toBeVisible();
+    await expect(copy).toBeVisible();
+    const box=await copy.boundingBox();
+    expect(box&&box.x+box.width).toBeLessThanOrEqual(360);
+  }
+  await page.getByLabel(/Custom Domain · One per workspace/).fill("new.example.com");
+  await expect(section).toHaveCount(0);
+});

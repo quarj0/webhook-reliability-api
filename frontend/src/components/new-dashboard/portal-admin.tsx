@@ -1,11 +1,13 @@
 "use client";
 
 import {useEffect, useState} from "react";
-import {Layers} from "lucide-react";
+import {Copy, Layers} from "lucide-react";
 import {DashboardDate} from "../dashboard-date";
 import {liveRequest} from "./live-dashboard-api";
 
-type Brand={name:string;accent:string;logo:string;hostname:string;proof?:string;verified:boolean};
+type DNSRecord={type:"TXT";name:string;value:string;ttl:number|null};
+type Brand={name:string;accent:string;logo:string;hostname:string;proof?:string;verified:boolean;
+  dns_records?:DNSRecord[];verification_expires_at?:string|null;routing_status?:"merchant_proxy_required"};
 type Destination={id:string;name:string;expires:string|null;routes:{id:string;event:string;enabled:boolean;source:string}[]};
 type Settings={domain_access?:boolean;brand:Brand;plan:string;destinations:Destination[]};
 type Link={token:string;expires:string;hostname?:string};
@@ -56,7 +58,7 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
   );
   if(!settings||!draft)return <div className={card}>{notice?<p>{notice} <button className="underline" onClick={()=>{say("");reload(v=>v+1);}}>Retry</button></p>:<div className="h-12 bg-zinc-800 rounded motion-safe:animate-pulse" aria-label="Loading portal"/>}</div>;
   if(!["team","flex","custom"].includes(settings.plan))return <p role="alert">Portal access could not be verified.</p>;
-  const domain=settings.domain_access===true || ["team","custom"].includes(settings.plan);
+  const domain=settings.domain_access??["team","custom"].includes(settings.plan);
   const destination=settings.destinations.find(d=>d.id===selected);
   const brand=settings.brand;
   const active=Boolean(expiry);
@@ -69,9 +71,11 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
     const {name,accent,logo,hostname}=draft;
     try{
       const result=await liveRequest(url,{method:action==="save"?"PUT":"POST",
-        body:JSON.stringify(action==="save"?{name,accent,logo,hostname}:{action,destination:selected,routes})});
+        body:JSON.stringify(action==="save"?{name,accent,logo,hostname}:
+          action==="verify"?{action:"verify"}:{action,destination:selected,routes})});
+      if(action==="verify"&&result.verified!==true)throw new Error("DNS ownership was not confirmed.");
       if(action==="save"||action==="verify"){
-        const saved=action==="save"?result:{...brand,verified:result.verified};
+        const saved=action==="save"?result:{...brand,verified:true,verification_expires_at:result.verification_expires_at};
         setDraft(saved);setSettings(prev=>prev&&({...prev,brand:saved}));
         say(action==="save"?"Workspace branding saved.":"DNS ownership verified.");
       }else{
@@ -81,9 +85,28 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
     }catch(error){say(error instanceof Error?error.message:"Could not confirm the update.");}
     finally{setBusy(false);}
   }
-  async function copy(value:string){
-    try{await navigator.clipboard.writeText(value);say("Copied to clipboard.");}
-    catch{say("Clipboard unavailable. Select the link and copy it manually.");}
+  async function copy(value:string,label="Value"){
+    try{await navigator.clipboard.writeText(value);say(label+" copied to clipboard.");}
+    catch{say("Clipboard unavailable. Select the value and copy it manually.");}
+  }
+  // During a rolling upgrade the previous backend's proof and exact saved
+  // hostname remain the source of the same TXT record. No routing records
+  // are inferred from ownership.
+  const records=brand.dns_records??(brand.hostname&&brand.proof?[
+    {type:"TXT",name:"_hookstride-portal."+brand.hostname,value:brand.proof,ttl:null}
+  ]:[]);
+  function recordField(label:string,value:string){
+    return <div className="min-w-0 space-y-1">
+      <span className="text-zinc-400">{label}</span>
+      <div className="flex items-center gap-2">
+        <input className={field+" mt-0 font-mono text-xs"} aria-label={"DNS record "+label} readOnly
+          value={value} onFocus={e=>e.target.select()}/>
+        <button type="button" className={secondary+" shrink-0 inline-flex items-center gap-1"}
+          aria-label={"Copy DNS record "+label} onClick={()=>copy(value,"DNS "+label)}>
+          <Copy size={13} aria-hidden="true"/> Copy
+        </button>
+      </div>
+    </div>;
   }
   return <fieldset className="min-w-0 space-y-4" disabled={busy}>
     <section className={card}>
@@ -124,11 +147,30 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
         </div>}
         {domain&&<label className="block max-w-lg">Custom Domain · One per workspace<input className={field} value={draft.hostname} placeholder="webhooks.example.com" onChange={e=>setDraft({...draft,hostname:e.target.value})}/></label>}
         <button className={primary} disabled={!draft.name.trim()} onClick={()=>run("save")}>Save branding</button>
-        {domain&&brand.hostname&&brand.hostname===draft.hostname&&<div className="space-y-2 break-all text-zinc-400">
-          <p>Add a DNS TXT record for <code>_hookstride-portal.{brand.hostname}</code> with value <code>{brand.proof}</code>.</p>
-          <button className={secondary} onClick={()=>run("verify")}>{brand.verified?"Renew verification":"Verify domain"}</button>
-          {brand.verified&&<p>Ownership verified. Before sharing a custom link, serve /portal, /customer-webhooks.js and /api/customer-portal over HTTPS on this subdomain through your proxy. Forward only these paths without cookies.</p>}
-        </div>}
+        {domain&&brand.hostname&&brand.hostname===draft.hostname&&<section aria-label="DNS records" className="min-w-0 rounded-lg border border-zinc-800 bg-[#09090b] p-3 sm:p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-medium text-sm text-zinc-100">DNS records</h3>
+            <span className={brand.verified?"rounded-md bg-emerald-500/10 px-2 py-1 text-emerald-300":"rounded-md bg-amber-500/10 px-2 py-1 text-amber-300"}>
+              {brand.verified?"Ownership verified":"Pending verification"}
+            </span>
+          </div>
+          <p className="text-zinc-400">Add this record at your DNS provider to prove ownership of <strong className="text-zinc-200 break-all">{brand.hostname}</strong>. Leave it in place for renewal.</p>
+          {records.length?records.map(record=><div key={record.name+record.type} className="min-w-0 grid gap-3">
+            {recordField("Type",record.type)}
+            {recordField("Name",record.name)}
+            {recordField("Value",record.value)}
+            <div className="text-zinc-400">TTL: <span className="text-zinc-200">{record.ttl===null?"Auto or DNS provider default":record.ttl+" seconds"}</span></div>
+          </div>):<p role="alert" className="text-amber-300">DNS record unavailable. Refresh the portal before verifying.</p>}
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={secondary} disabled={!records.length} onClick={()=>run("verify")}>{brand.verified?"Renew verification":"Verify domain"}</button>
+            {brand.verified&&brand.verification_expires_at&&<span className="text-zinc-400">Expires <DashboardDate value={brand.verification_expires_at}/></span>}
+          </div>
+          <div className="border-t border-zinc-800 pt-3 space-y-1 text-zinc-400">
+            <p>Using Cloudflare? Add the record in your zone's DNS settings. Automatic DNS setup is not yet connected.</p>
+            <p className="text-zinc-300"><strong>HTTPS setup is separate.</strong> Ownership verification does not configure hosting or certificates.</p>
+            <p>For a merchant-managed custom portal, serve <code className="break-all">/portal</code>, <code className="break-all">/customer-webhooks.js</code> and <code className="break-all">/api/customer-portal</code> over HTTPS through your proxy. Forward only these paths without cookies. Confirm all three work before sharing a custom link.</p>
+          </div>
+        </section>}
     </section>
     {notice&&<p className="text-xs text-indigo-300" role="status">{notice}</p>}
     <section className={card}>
@@ -156,7 +198,11 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
           <div className="flex flex-wrap gap-2">
             <a className={secondary} href={origin+"/portal#"+link.token} target="_blank" rel="noopener noreferrer">Open portal</a>
             <button className={secondary} onClick={()=>copy(origin+"/portal#"+link.token)}>Copy link</button>
-            {brand.verified&&link.hostname===brand.hostname&&<button className={secondary} onClick={()=>copy("https://"+brand.hostname+"/portal#"+link.token)}>Copy custom link</button>}
+            {brand.verified&&link.hostname===brand.hostname&&<button className={secondary} onClick={()=>{
+              if(confirm("Copy a merchant-managed custom link? Only share after confirming HTTPS and all required portal paths work on your subdomain.")){
+                void copy("https://"+brand.hostname+"/portal#"+link.token,"Custom link");
+              }
+            }}>Copy custom link</button>}
             <button className={secondary} onClick={()=>copy('<customer-webhooks session="'+link.token+'"></customer-webhooks>\n<script src="'+origin+'/customer-webhooks.js" defer></script>')}>Copy embed code</button>
           </div>
           <p className="text-zinc-400">Keep links and embed codes private. Embed only on the intended customer’s authenticated page.</p>
