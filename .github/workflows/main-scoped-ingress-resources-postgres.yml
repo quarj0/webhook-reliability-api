@@ -67,6 +67,7 @@ jobs:
               "test_late_committed_token_revocation_refuses_inventory",
               "test_write_rechecks_late_role_and_scope_without_changing_configuration",
               "test_existing_authorized_route_and_source_mutations_preserve_projection",
+              "test_registration_inventory_refuses_cross_project_endpoint_even_for_scoped_source",
           } == names
           assert not any(case.findall("skipped") for case in scoped)
           PY

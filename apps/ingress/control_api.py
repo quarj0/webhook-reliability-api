@@ -1041,7 +1041,7 @@ class IncomingRegistrationKeysView(ControlPlaneAuthenticatedView):
                         "is_active": key.is_active,
                     }
                     for key in ReferenceRegistrationKey.objects.filter(
-                        source__project=project
+                        source__project=project,endpoint__project=project
                     )
                 ]
             }

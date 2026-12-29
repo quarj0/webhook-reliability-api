@@ -12,7 +12,12 @@ from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ControlToken
 from apps.ingress import control_api
-from apps.ingress.models import EventRoute, IncomingReceipt, IncomingSource
+from apps.ingress.models import (
+    EventRoute,
+    IncomingReceipt,
+    IncomingSource,
+    ReferenceRegistrationKey,
+)
 from apps.webhooks.models import Account, Endpoint, Project
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -159,3 +164,24 @@ def test_existing_authorized_route_and_source_mutations_preserve_projection(fixt
     assert route.source_id==fixture[5].pk and route.endpoint_id==fixture[8].pk
     assert not route.is_source_default
     assert route.conditions=={}
+
+
+def test_registration_inventory_refuses_cross_project_endpoint_even_for_scoped_source(fixture):
+    source=IncomingSource.objects.create(
+        project=fixture[0],name="Registration",provider="custom",routing="reference",
+        signing_secret="fixture-registration-secret",reference_path="data.id",
+    )
+    good=ReferenceRegistrationKey.objects.create(
+        source=source,endpoint=fixture[8],name="Own Registration",prefix="a"*16,
+        key_hash="a"*64,last_four="aaaa",expires_at=timezone.now()+timedelta(days=1),
+    )
+    # Deliberate synthetic historical/corrupt row bypasses the current issue method.
+    ReferenceRegistrationKey.objects.create(
+        source=source,endpoint=fixture[9],name="Foreign Registration",prefix="b"*16,
+        key_hash="b"*64,last_four="bbbb",expires_at=timezone.now()+timedelta(days=1),
+    )
+    for version in ("v1","v2"):
+        result=fixture[4].get(path(fixture,"registration-keys/",version))
+        assert result.status_code==200,result.data
+        assert [row["id"] for row in result.json()["keys"]]==[str(good.pk)]
+        assert str(fixture[9].pk) not in str(result.json())
