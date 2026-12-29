@@ -153,7 +153,7 @@ func TestDashboardReadV3RestrictedPG(t *testing.T) {
 			handoff: id("66"), scopeHash: hex.EncodeToString(sum[:]), epoch: 1,
 		}
 	}
-	for _, fixture := range []struct{ suffix, units int }{{1, 13}, {2, 2}, {6, 6}} {
+	for _, fixture := range []struct{ suffix, units int }{{1, 13}, {7, 2}, {6, 6}} {
 		scope := makeScope(fixture.suffix)
 		for i := 0; i < 2; i++ {
 			allowance, err := s.dashboardAllowanceV3(ctx, key(byte(fixture.suffix*17)), scope)
@@ -168,11 +168,11 @@ func TestDashboardReadV3RestrictedPG(t *testing.T) {
 	}
 	baseScope := makeScope(1)
 	for _, mutate := range []func(*dashboardAllowanceScopeV3){
-		func(a *dashboardAllowanceScopeV3) { a.workspace = makeScope(2).workspace },
-		func(a *dashboardAllowanceScopeV3) { a.target = makeScope(2).workspace },
-		func(a *dashboardAllowanceScopeV3) { a.handoff = makeScope(2).handoff },
+		func(a *dashboardAllowanceScopeV3) { a.workspace = makeScope(7).workspace },
+		func(a *dashboardAllowanceScopeV3) { a.target = makeScope(7).workspace },
+		func(a *dashboardAllowanceScopeV3) { a.handoff = makeScope(7).handoff },
 		func(a *dashboardAllowanceScopeV3) { a.epoch = 2 },
-		func(a *dashboardAllowanceScopeV3) { a.scopeHash = makeScope(2).scopeHash },
+		func(a *dashboardAllowanceScopeV3) { a.scopeHash = makeScope(7).scopeHash },
 	} {
 		wrong := baseScope
 		mutate(&wrong)
@@ -184,7 +184,7 @@ func TestDashboardReadV3RestrictedPG(t *testing.T) {
 	if err != nil || posture.RuntimeVerification != "not_attested" || posture.ObservedAt != nil {
 		t.Fatal("no worker observation was fabricated")
 	}
-	if _, err := s.dashboardPostureV3(ctx, digest, own, makeScope(2).handoff); !errors.Is(err, errAuthorization) {
+	if _, err := s.dashboardPostureV3(ctx, digest, own, makeScope(7).handoff); !errors.Is(err, errAuthorization) {
 		t.Fatal("wrong handoff received posture")
 	}
 	if _, err := s.dashboardPostureV3(ctx, key(1), own, baseScope.handoff); !errors.Is(err, errAuthorization) {

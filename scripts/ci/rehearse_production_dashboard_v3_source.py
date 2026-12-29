@@ -41,12 +41,12 @@ def seed_authority(target, suffix, plan, used):
         project_ids=[str(project.pk)],
     )
     with connection.cursor() as cursor:
-        if suffix == 6:
+        if suffix in (6, 7):
             cursor.execute("""
                 INSERT INTO hookstride_data.projects(id,active,config_expires_at,environment)
                 VALUES (%s,true,statement_timestamp()+interval '1 day','production')
             """, [project.pk])
-        if suffix in (2,6):
+        if suffix in (6, 7):
             cursor.execute("""
                 INSERT INTO hookstride_data.dashboard_read_keys(project_id,digest)
                 VALUES (%s,%s)
@@ -94,7 +94,7 @@ def run():
         cursor.execute("SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton")
         target = cursor.fetchone()[0]
     assert not Account.objects.exists() and not Project.objects.exists()
-    for suffix, plan, used in ((1, "team", 13), (2, "free", 2), (6, "flex", 6)):
+    for suffix, plan, used in ((1, "team", 13), (7, "free", 2), (6, "flex", 6)):
         seed_authority(target, suffix, plan, used)
 
 
