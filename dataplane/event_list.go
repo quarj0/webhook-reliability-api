@@ -26,6 +26,7 @@ type eventListOptions struct {
 	export                                                                         bool
 	projectExport                                                                  bool
 	dashboardPreview                                                               bool
+	deadLetter                                                                     bool
 }
 
 type eventListPage struct {
@@ -36,12 +37,17 @@ type eventListPage struct {
 }
 
 func (a api) listEvents(w http.ResponseWriter, r *http.Request) {
+	a.listEventsFiltered(w, r, false)
+}
+
+func (a api) listEventsFiltered(w http.ResponseWriter, r *http.Request, deadLetter bool) {
 	digest, ok := historyKeyDigest(r)
 	if !ok {
 		writeStoreError(w, errAuthorization)
 		return
 	}
 	options, invalid := parseEventList(r.URL.Query())
+	options.deadLetter = deadLetter
 	if preview, present := r.URL.Query()["preview"]; present {
 		if len(preview) != 1 || preview[0] != "1" {
 			writeError(w, http.StatusBadRequest, "invalid dashboard preview request")
@@ -50,7 +56,7 @@ func (a api) listEvents(w http.ResponseWriter, r *http.Request) {
 		// Private dashboard capability only; never enable payload projection
 		// via a customer API key or public API alias.
 		privateDigest, allowed := dashboardHistoryKeyDigest(r)
-		if !allowed || privateDigest != digest || (r.URL.Path != "/api/v1/events/" && r.URL.Path != privateHistoryV2Base+"events/") {
+		if !allowed || privateDigest != digest || (r.URL.Path != "/api/v1/events/" && r.URL.Path != privateHistoryV2Base+"events/" && r.URL.Path != privateHistoryV2Base+"events/dead-letter/") {
 			writeStoreError(w, errAuthorization)
 			return
 		}
@@ -175,7 +181,7 @@ func queryEventList(ctx context.Context, db eventDetailQuerier, digest [32]byte,
 	var page eventListPage
 	err := db.QueryRow(ctx, eventListSQL, digest[:], options.status, options.eventType,
 		options.endpoint, options.origin, options.search, options.eventID, options.httpStatus,
-		options.from, options.until, options.limit, options.offset, options.export, options.sourceID, options.idempotencyKey, options.projectExport, options.dashboardPreview,
+		options.from, options.until, options.limit, options.offset, options.export, options.sourceID, options.idempotencyKey, options.projectExport, options.dashboardPreview, options.deadLetter,
 	).Scan(&page.Count, &page.Results)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return eventListPage{}, errAuthorization
