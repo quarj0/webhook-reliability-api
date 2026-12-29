@@ -160,6 +160,7 @@ function EnvironmentDashboard({
     setDeleteConfirmSlug,
     scope,
     liveResources,
+    deadLetterQueue,
     setSources,
     clearSources,
     setEndpoints,
@@ -608,6 +609,7 @@ function EnvironmentDashboard({
   } = useDashboardDerived({
     events,
     live,
+    deadLetterQueue,
     liveEventDetail,
     activeProjectId,
     selectedEventId,
@@ -709,7 +711,7 @@ function EnvironmentDashboard({
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
-    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
+    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts, clearBulkResult,
   } = useDeliveryActions({
     isSandboxEnv,
     triggerToast,
@@ -725,7 +727,7 @@ function EnvironmentDashboard({
     setSelectedEventId,
     events,
     replayAccess,
-    live, scope, activeScopeRef, activeProjectId, liveResources, liveRequest,
+    live, scope, activeScopeRef, activeProjectId, liveResources, liveRequest, activeNav, deadLetterQueue,
     replayIdentity: liveResources.durableIdentity && liveInventory.status==="ready" && publicAccountId(liveInventory.account) &&
       projects.find(p=>p.id===activeProjectId)?.accountId
       ? publicAccountId(liveInventory.account)+":"+projects.find(p=>p.id===activeProjectId).accountId : "",
@@ -905,6 +907,7 @@ function EnvironmentDashboard({
   const navSections = buildDashboardNavigation({
     events,
     dlqEvents,
+    dlqCount: live ? deadLetterQueue.count : undefined,
     sources,
     issues,
     projects,
@@ -965,7 +968,7 @@ function EnvironmentDashboard({
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
-    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
+    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts, clearBulkResult,
     canDestination,
     handleToggleEndpoint,
     handleUpdateEndpointAutoReplay,
@@ -1056,6 +1059,7 @@ function EnvironmentDashboard({
     setDeleteConfirmSlug,
     scope,
     liveResources,
+    deadLetterQueue,
     setSources,
     setConnections,
     connections,

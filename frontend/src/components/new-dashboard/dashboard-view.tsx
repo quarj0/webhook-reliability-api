@@ -67,7 +67,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
-    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, bulkReplayReceipts, clearBulkResult,
+    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts, clearBulkResult,
     canDestination,
     handleToggleEndpoint,
     handleUpdateEndpointAutoReplay,
@@ -154,6 +154,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     setDeleteConfirmSlug,
     scope,
     liveResources,
+    deadLetterQueue,
     setSources,
     setConnections,
     connections,
@@ -604,6 +605,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     onNavigate={setActiveNav}
                     isSandboxEnv={isSandboxEnv}
                     metricsLoading={live && liveResources.firstRead}
+                    actionableQueueCount={live ? deadLetterQueue.count : undefined}
                     liveMetrics={
                       live
                         ? (liveResources.overview?.metrics ?? null)
@@ -684,9 +686,9 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     live={live}
                     handleReplayEvent={handleReplayEvent}
                     canLiveReplay={canLiveReplay} canLiveBulk={canLiveBulk} bulkCount={bulkCount}
-                    pendingBulkRetry={pendingBulkRetry} bulkReplayReceipts={bulkReplayReceipts}
+                    pendingBulkRetry={pendingBulkRetry} acceptedBulkCount={acceptedBulkCount} acceptedTrackingUnavailable={acceptedTrackingUnavailable} bulkReplayReceipts={bulkReplayReceipts}
                     clearBulkResult={clearBulkResult}
-                    liveResources={liveResources}
+                    deadLetterQueue={deadLetterQueue}
                   />
                 )}
                 {!showNoProjectEmptyState && activeNav === "test-studio" && live && (

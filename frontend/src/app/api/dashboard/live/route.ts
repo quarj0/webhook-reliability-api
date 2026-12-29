@@ -152,7 +152,7 @@ export async function GET(request: NextRequest) {
     if (gate) return gate;
     return referenceInventory(token,projectId,page,inventory,Number(sourcePage));
   }
-  if (section === "logs" || section === "event-detail") {
+  if (section === "logs" || section === "event-detail" || section === "dead-letter") {
     if(!projectId||!uuid.test(projectId)||query.getAll("project").length!==1||query.getAll("section").length!==1)return invalid();
     const [gate, inventory] = await preflight();
     if (gate) return gate;
@@ -1150,6 +1150,27 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
       return reply({event:summary,endpoint_url:data.endpoint_url,payload_json:creditHoldStatus(data.status)?null:rawObjectMember(raw,"payload"),
         attempts,inbound:record(data.inbound)?Object.fromEntries(["message_id","source_id","source_name","provider","received_at","route_count"].filter(k=>Object.hasOwn(data.inbound as Row,k)).map(k=>[k,(data.inbound as Row)[k]])):null});
     }catch{return failure(503);}
+  }
+  if(section==="dead-letter"){
+    // Do not let an older backend silently ignore the queue filter and return history.
+    const page=query.get("page")??"1";
+    if(query.get("queue")!=="dead-letter" || !/^[1-9]\d{0,5}$/.test(page) ||
+      [...query.keys()].some(k=>!["section","project","queue","page"].includes(k)||query.getAll(k).length!==1))return failure(400);
+    const result=await read(token,root+"?"+new URLSearchParams({queue:"dead-letter",page,page_size:"25"}));
+    if(result.status!==200)return failure(result.status);
+    const data=result.data;
+    if(!record(data)||data.queue!=="dead-letter"||!Array.isArray(data.results)||
+      data.results.length>25||typeof data.count!=="number"||!Number.isSafeInteger(data.count)||data.count<data.results.length||
+      !(data.next===null||typeof data.next==="string")||!(data.previous===null||typeof data.previous==="string")||
+      !data.results.every(item=>record(item)&&item.status==="failed"&&item.transport==="http"))return failure(502);
+    const offset=(Number(page)-1)*25;
+    if((Number(page)>1&&offset>=data.count)||data.results.length!==Math.min(25,Math.max(0,data.count-offset))||
+      (data.next!==null)!==(data.count>offset+data.results.length)||
+      (data.previous!==null)!==(Number(page)>1))return failure(502);
+    const items=data.results.map(eventSummary);
+    if(items.some(item=>item===null)||new Set(items.map(item=>item?.id)).size!==items.length)return failure(502);
+    return reply({queue:"dead-letter",project:projectId,results:items,count:data.count,page:Number(page),
+      hasNext:data.next!==null,hasPrevious:data.previous!==null});
   }
   const permitted=["section","project","page","q","status","origin","event_type","http_status","http_class","endpoint","from_date","to_date"];
   if([...query.keys()].some(k=>!permitted.includes(k)||query.getAll(k).length!==1))return failure(400);
