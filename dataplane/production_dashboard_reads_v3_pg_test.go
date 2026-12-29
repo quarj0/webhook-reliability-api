@@ -195,8 +195,8 @@ func TestDashboardReadV3RestrictedPG(t *testing.T) {
 		t.Fatal("restricted reader acquired direct event access")
 	}
 	var ready bool
-	if err := pool.QueryRow(ctx, "SELECT hookstride_data.api_contract_ready()").Scan(&ready); err != nil || ready {
-		t.Fatal("partial new grants unexpectedly satisfy old readiness")
+	if err := pool.QueryRow(ctx, "SELECT hookstride_data.api_contract_ready_v3()").Scan(&ready); err != nil || !ready {
+		t.Fatal("complete restricted V3 authority refused")
 	}
 	// Verify actual fresh authorization after the query, not only at entry.
 	admin, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))

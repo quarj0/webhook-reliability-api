@@ -78,8 +78,8 @@ DASHBOARD_FILES = (
     },
     {
         "path": "dataplane/production_dashboard_reads_v3_activation.sql",
-        "blob_sha": "d86e833f10f43419a0c75d5a1b665a1c4661e60c",
-        "source_sha256": "7922e942aa605e9a836433080bdb8e6bfb9ae62b9c9762c5b232b7b967ac4faa",
+        "blob_sha": "1895c7992b43fcfccbc412ad87d4daa4bd904caf",
+        "source_sha256": "6fecf74a6721498b063a9d78e2fbf5baf6e5739bcd56fcdbd8bfebe9d261d2b6",
     },
 )
 
@@ -304,6 +304,10 @@ def verify_legacy_inventory(cursor, expected_api=LEGACY):
             AND p.oid=to_regprocedure(%s)""", [list(ROLE_NAMES), signature])
         require(cursor.fetchone() == (True,), "Dormant new API authority is already granted")
     if expected_api == LEGACY | DASHBOARD_API:
+        cursor.execute("""SELECT count(*) FROM pg_roles r WHERE r.rolname=ANY(%s)
+            AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil>statement_timestamp())""",
+            [list(ROLE_NAMES)])
+        require(cursor.fetchone() == (len(ROLE_NAMES),), "Expired runtime role")
         for signature in DASHBOARD_API:
             cursor.execute("""SELECT NOT EXISTS(SELECT FROM pg_roles r CROSS JOIN pg_proc p
                 WHERE r.rolname=ANY(%s) AND p.oid=to_regprocedure(%s)
@@ -328,6 +332,11 @@ def inspect(cursor, manifest):
     expected = (LEGACY | DASHBOARD_API if manifest["profile"] == DASHBOARD_PROFILE
                 and current == manifest["post_catalog_sha256"] else LEGACY)
     verify_legacy_inventory(cursor, expected)
+    if manifest["profile"] == DASHBOARD_PROFILE:
+        cursor.execute("""SELECT count(*) FROM pg_roles r WHERE r.rolname=ANY(%s)
+            AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil>statement_timestamp())""",
+            [list(ROLE_NAMES)])
+        require(cursor.fetchone() == (len(ROLE_NAMES),), "Expired reviewed runtime role")
     return {"database": manifest["database"], "target_id": manifest["target_id"],
             "catalog_sha256": current, "manifest_sha256": digest(manifest),
             "state": "installed" if current == manifest["post_catalog_sha256"] else "pending"}

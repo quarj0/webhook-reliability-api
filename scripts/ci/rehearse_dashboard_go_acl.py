@@ -251,6 +251,65 @@ def run():
     assert api_query() == (False, False, False)
     with connection.cursor() as cursor:
         cursor.execute("REVOKE EXECUTE ON FUNCTION " + timing + " FROM hookstride_prod_go_api")
+
+    # A NOINHERIT role with SET ROLE authority is still an authority bypass.
+    with (
+        psycopg.connect(os.environ["DASHBOARD_SCHEMA_ADMIN_DSN"], autocommit=True) as admin,
+        admin.cursor() as cursor,
+    ):
+        for role in ("dashboard_ci_owner", "pg_read_all_data"):
+            cursor.execute("GRANT " + role +
+                           " TO hookstride_prod_go_api WITH INHERIT FALSE, SET TRUE")
+            try:
+                assert api_query() == (False, False, False)
+            finally:
+                cursor.execute("REVOKE " + role + " FROM hookstride_prod_go_api")
+        with psycopg.connect(
+            host="127.0.0.1", port=55432, dbname="hookstride_dashboard_go",
+            user="hookstride_prod_go_api", password="fixture-only-dashboard-v3-api",
+            sslmode="disable",
+        ) as retained:
+            cursor.execute("ALTER ROLE hookstride_prod_go_api VALID UNTIL '2000-01-01 UTC'")
+            try:
+                assert retained.execute(
+                    "SELECT hookstride_data.api_contract_ready_v3()"
+                ).fetchone() == (False,)
+            finally:
+                cursor.execute("ALTER ROLE hookstride_prod_go_api VALID UNTIL 'infinity'")
+    for statements, cleanup in (
+        (
+            ("CREATE FUNCTION public.v3_fixture_extra() RETURNS integer LANGUAGE sql "
+             "SECURITY DEFINER SET search_path=pg_catalog AS 'SELECT 1'",),
+            "DROP FUNCTION public.v3_fixture_extra()",
+        ),
+        (
+            ("CREATE SEQUENCE public.v3_fixture_sequence",
+             "GRANT SELECT ON SEQUENCE public.v3_fixture_sequence TO hookstride_prod_go_api"),
+            "DROP SEQUENCE public.v3_fixture_sequence",
+        ),
+        (
+            ("CREATE SCHEMA v3_fixture_extra",
+             "GRANT USAGE ON SCHEMA v3_fixture_extra TO hookstride_prod_go_api"),
+            "DROP SCHEMA v3_fixture_extra",
+        ),
+        (
+            ("CREATE FUNCTION hookstride_data.v3_fixture_extra() RETURNS integer LANGUAGE sql "
+             "SECURITY DEFINER SET search_path=pg_catalog AS 'SELECT 1'",
+             "REVOKE ALL ON FUNCTION hookstride_data.v3_fixture_extra() FROM PUBLIC",
+             "GRANT EXECUTE ON FUNCTION hookstride_data.v3_fixture_extra() "
+             "TO hookstride_prod_go_api"),
+            "DROP FUNCTION hookstride_data.v3_fixture_extra()",
+        ),
+    ):
+        with connection.cursor() as cursor:
+            for statement in statements:
+                cursor.execute(statement)
+        try:
+            assert api_query() == (False, False, False)
+        finally:
+            with connection.cursor() as cursor:
+                cursor.execute(cleanup)
+
     assert api_query() == (True, False, True)
     with transaction.atomic(), connection.cursor() as cursor:
         assert go.inspect(cursor, go_manifest)["state"] == "installed"

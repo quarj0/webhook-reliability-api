@@ -36,6 +36,10 @@ func (s postgresStore) dashboardV3Read(ctx context.Context, digest [32]byte, pro
 		defer stop()
 		_ = tx.Rollback(cleanup)
 	}()
+	var ready bool
+	if err := tx.QueryRow(ctx, "SELECT hookstride_data.api_contract_ready_v3()").Scan(&ready); err != nil || !ready {
+		return nil, errAuthorization
+	}
 	// A separate statement in READ COMMITTED rechecks the original digest,
 	// project and authority after the read. No underlying table privilege.
 	data, retention, authority, err := query(ctx, tx)
@@ -57,7 +61,8 @@ func (s postgresStore) dashboardV3Read(ctx context.Context, digest [32]byte, pro
 		entitlement = authority
 	}
 	if err := tx.QueryRow(ctx,
-		"SELECT hookstride_data.api_dashboard_read_receipt_v3($1,$2::uuid,$3,$4::jsonb)",
+		"SELECT hookstride_data.api_dashboard_read_receipt_v3($1,$2::uuid,$3,$4::jsonb)
+AND hookstride_data.api_contract_ready_v3()",
 		digest[:], project, retention, entitlement,
 	).Scan(&current); err != nil {
 		return nil, err
