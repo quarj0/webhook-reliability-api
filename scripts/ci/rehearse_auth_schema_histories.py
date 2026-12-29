@@ -231,6 +231,7 @@ def run_reviewed_main_expansion(executor, leafs):
             "GRANT pg_read_all_data TO hookstride_auth_untrusted WITH INHERIT FALSE, SET TRUE"
         )
 
+    old_ledger = sorted([list(node) for node in MigrationRecorder(connection).applied_migrations()])
     entries = []
     plan = executor.migration_plan(leafs)
     for migration, backwards in plan:
@@ -401,6 +402,18 @@ def run_reviewed_main_expansion(executor, leafs):
         with connection.cursor() as cursor:
             cursor.execute(restore)
         assert report()["migrations"] == []
+    post_ledger = sorted(list(node) for node in MigrationRecorder(connection).applied_migrations())
+    assert len(post_ledger) == len(old_ledger) + len(entries)
+    print("REVIEWED_DORMANT_DASHBOARD_FIXTURE=" + canonical({
+        "old_revision": manifest["old_revision"],
+        "candidate_revision": manifest["candidate_revision"],
+        "old_applied_count": len(old_ledger),
+        "old_applied_sha256": hashlib.sha256(canonical(old_ledger).encode()).hexdigest(),
+        "post_applied_count": len(post_ledger),
+        "post_applied_sha256": hashlib.sha256(canonical(post_ledger).encode()).hexdigest(),
+        "ordered_migrations": entries,
+        "fixture_only_plan_sha256": before["plan_sha256"],
+    }))
     print("PASS exact auth controller plan/apply/empty, old-writer default and backup ACL")
     
 

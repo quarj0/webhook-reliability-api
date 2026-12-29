@@ -122,6 +122,12 @@ def run():
     assert report(plan["plan_sha256"])["migrations"] == plan["migrations"]
     assert report()["migrations"] == []
     assert go_catalog() == before
+    print("REVIEWED_DORMANT_DASHBOARD_GO_FIXTURE=" + canonical({
+        "candidate_revision": manifest["candidate_revision"],
+        "fixture_only_go_pre_catalog_sha256": before,
+        "fixture_only_go_post_catalog_sha256": go_catalog(),
+        "same_db_non_superuser_owner": True,
+    }))
     print("PASS actual same-DB non-superuser owner, restricted Go ACL catalog unchanged")
 
 
