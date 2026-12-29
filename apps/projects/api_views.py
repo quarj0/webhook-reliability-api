@@ -34,6 +34,9 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         responses=ControlProjectSerializer(many=True),
     )
     def get(self, request):
+        # An ambiguous environment cannot produce a scoped inventory receipt.
+        if len(request.query_params.getlist("environment")) > 1:
+            raise ValidationError({"environment": ["Choose exactly one environment."]})
         filters = ProjectEnvironmentFilterSerializer(data=request.query_params)
         filters.is_valid(raise_exception=True)
         environment = filters.validated_data["environment"]
@@ -53,7 +56,11 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
                 projects,
                 many=True,
                 context={"role_map": role_map},
-            ).data
+            ).data,
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Hookstride-Project-Environment": f"v1:{environment}",
+            },
         )
 
     @extend_schema(
