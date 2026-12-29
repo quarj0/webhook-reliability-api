@@ -8,6 +8,7 @@ export default defineConfig({
     "recovery-policy.spec.ts",
     "dead-letter-queue.spec.ts",
     "destination-secret-stepup.spec.ts",
+    "overview-secret-copy.spec.ts",
     "polling-destinations.spec.ts",
     "mtls-destination.spec.ts",
     "cli-device.spec.ts",

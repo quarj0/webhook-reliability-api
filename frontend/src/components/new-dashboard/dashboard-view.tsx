@@ -18,6 +18,7 @@ import { LiveTestStudio } from "./live-test-studio";
 import { TestStudioSection } from "./test-studio-section";
 import { SourcesSection } from "./sources-section";
 import { DestinationsSection } from "./destinations-section";
+import { DestinationSecretStepupDialog } from "./destination-secret-stepup-dialog";
 import { RoutingSection } from "./routing-section";
 import { CustomerPortalSection } from "./customer-portal-section";
 import { AlertsSection } from "./alerts-section";
@@ -41,6 +42,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
   // A paid delivery can be accepted even when its HTTP confirmation is lost.
   // Keep the pending identity above the section that is unmounted by navigation.
   const destinationTestRequestIds = useRef(new Map<string, string>());
+  const overviewCopyTrigger = useRef<{id:string;element:HTMLButtonElement}|null>(null);
   const {
     testing,
     previewProviders,
@@ -578,7 +580,15 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 }
               >
                 {/* 1. OVERVIEW VIEW */}
-                {!showNoProjectEmptyState && activeNav === "overview" && (
+                {!showNoProjectEmptyState && activeNav === "overview" && (<>
+                  {live && activeStepup && <DestinationSecretStepupDialog
+                    pending={activeStepup} code={stepupCode} setCode={setStepupCode}
+                    error={stepupError} start={startStepup} submit={submitStepup}
+                    close={closeStepup} busy={liveDestinationBusy}
+                    returnFocus={overviewCopyTrigger.current?.id===activeStepup.id ? overviewCopyTrigger.current.element : null}/>}
+                  {live && secretReauthRequired && <div role="status" className="rounded-lg border border-zinc-800 p-3 text-xs text-zinc-300">
+                    Sign in again to verify sensitive signing-secret actions. <a className="underline text-indigo-400" href={"/login?next=" + encodeURIComponent("/dashboard?mode=production&section=destinations&destination_project=" + activeProjectId)}>Sign in again</a>
+                  </div>}
                   <DeliveryOverviewSection
                     dlqEvents={dlqEvents}
                     ranges={ranges}
@@ -596,6 +606,10 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     setLiveStreamActive={setLiveStreamActive}
                     copiedId={copiedId}
                     onCopySecret={copyToClipboard}
+                    live={live}
+                    canCopyLiveSecret={canDestination("reveal")}
+                    onCopyLiveSecret={(id,element)=>{overviewCopyTrigger.current={id,element};void handleCopyEndpointSecret(id);}}
+                    secretAction={secretAction}
                     onToggleEndpoint={handleToggleEndpoint}
                     onOpenAddDestModal={() => {
                       if (live) setActiveNav("destinations");
@@ -614,7 +628,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     canCreateDestination={canDestination("create")}
                     canEditDestination={canDestination("edit")}
                   />
-                )}
+                </>)}
 
                 {activeNav === "overview" && !showNoProjectEmptyState &&
                   reportPlan?.included?.advanced_analytics === true && ["team", "custom"].includes(reportPlan.plan) && (

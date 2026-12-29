@@ -22,8 +22,12 @@ export function useDestinationActions({
   const [stepupError, setStepupError] = useState("");
   const [uncertainRotation, setUncertainRotation] = useState({});
   const secretIdentity = useRef({scope:"", generation:0});
-  const nextSecretScope = live && activeNav === "destinations" && liveResources.durableIdentity && liveResources.destinationPhase === "ready"
+  const secretResourceScope = live && ["destinations","overview"].includes(activeNav) &&
+    liveResources.durableIdentity && liveResources.destinationPhase === "ready"
     ? JSON.stringify([scope, liveResources.durableIdentity]) : "";
+  // A receipt or challenge from one view cannot survive navigation into the
+  // other, even though both views share the same project entitlement.
+  const nextSecretScope = secretResourceScope ? JSON.stringify([secretResourceScope,activeNav]) : "";
   if (secretIdentity.current.scope !== nextSecretScope)
     secretIdentity.current = {scope:nextSecretScope, generation:secretIdentity.current.generation+1};
   const revealTimers = useRef(new Map());
@@ -50,6 +54,10 @@ export function useDestinationActions({
       document.removeEventListener("visibilitychange",onVisibility);
       window.removeEventListener("pagehide",conceal);
       clearTimers();
+      // A mode/account transition may unmount the entire dashboard rather
+      // than render a new scope. Invalidate any old network receipt there too.
+      if (secretIdentity.current.scope===nextSecretScope)
+        secretIdentity.current={...secretIdentity.current,generation:secretIdentity.current.generation+1};
     };
   }, [nextSecretScope]);
 
@@ -64,9 +72,11 @@ export function useDestinationActions({
     setRevealedSecrets(prev => ({...prev,[epId]:false}));
   }
 
-  const rotationUnconfirmed = epId => uncertainRotation[nextSecretScope + ":" + epId] === true;
+  const rotationUnconfirmed = epId => uncertainRotation[secretResourceScope + ":" + epId] === true;
   async function requestSecretAction(action, epId, revision, proof) {
-    if (!live || !canDestination(action === "rotate" ? "rotate" : "reveal") ||
+    if (!live || (activeNav !== "destinations" && (activeNav !== "overview" || action !== "copy" ||
+        !endpoints.some(item=>item.id===epId && item.transport==="http"))) ||
+        !canDestination(action === "rotate" ? "rotate" : "reveal") ||
         (action === "rotate" && rotationUnconfirmed(epId)) ||
         destinationWriteRef.current || !activeProjectId || !nextSecretScope || secretIdentity.current.scope !== nextSecretScope) return;
     destinationWriteRef.current = true;
@@ -101,11 +111,12 @@ export function useDestinationActions({
         throw Error("Signing secret unavailable.");
       if (action === "copy") {
         const copied = await copyToClipboard(result.signing_secret, "destination-secret:" + epId,
-          "Choose Reveal Signing Secret and copy the displayed value manually.");
-        if (copied && current()) setUncertainRotation(prev => ({...prev,[nextSecretScope + ":" + epId]:false}));
+          activeNav==="overview" ? "Open Destinations and choose Reveal Signing Secret to copy the displayed value manually." :
+            "Choose Reveal Signing Secret and copy the displayed value manually.", current);
+        if (copied && current()) setUncertainRotation(prev => ({...prev,[secretResourceScope + ":" + epId]:false}));
         return;
       }
-      setUncertainRotation(prev => ({...prev,[nextSecretScope + ":" + epId]:false}));
+      setUncertainRotation(prev => ({...prev,[secretResourceScope + ":" + epId]:false}));
       hideEndpointSecret(epId);
       setLiveSecrets(prev => ({...prev,[activeProjectId]:{...prev[activeProjectId],[epId]:result.signing_secret}}));
       setRevealedSecrets(prev => ({...prev,[epId]:true}));
@@ -126,7 +137,7 @@ export function useDestinationActions({
         setStepupError("Invalid or expired code. Verify again or reopen this action.");
       } else if (action === "rotate") {
         setStepup(null);setStepupCode("");setStepupError("");
-        setUncertainRotation(prev => ({...prev,[nextSecretScope + ":" + epId]:true}));
+        setUncertainRotation(prev => ({...prev,[secretResourceScope + ":" + epId]:true}));
         triggerToast("Rotation not confirmed",
           "Refresh and verify the current signing secret before trying again.");
         liveResources.refresh();
@@ -140,7 +151,8 @@ export function useDestinationActions({
     }
   }
   const activeStepup = stepup?.scope === nextSecretScope &&
-    stepup.generation === secretIdentity.current.generation ? stepup : null;
+    stepup.generation === secretIdentity.current.generation &&
+    (activeNav !== "overview" || (stepup.action==="copy" && endpoints.some(item=>item.id===stepup.id && item.transport==="http"))) ? stepup : null;
   if (stepup && !activeStepup) {setStepup(null);setStepupCode("");setStepupError("");}
   const closeStepup = () => {
     if (destinationWriteRef.current) return;
@@ -183,6 +195,7 @@ export function useDestinationActions({
     (!liveDestinationBusy &&
       liveResources.destinationPhase === "ready" &&
       (!["reveal","rotate"].includes(action) || !!nextSecretScope) &&
+      (action !== "rotate" || activeNav === "destinations") &&
       liveResources.destinationCapabilities?.[action] === true);
   async function mutateDestination(action, payload) {
     if (!live || destinationWriteRef.current || !activeProjectId)
