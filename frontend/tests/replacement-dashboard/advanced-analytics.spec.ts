@@ -21,6 +21,26 @@ test('validates exact measured receipts, retained ranges and no arbitrary payloa
     expect(parseAdvancedAnalytics(good, analyticsProject, range)).toEqual(good);
   }
   const data = analyticsSnapshot();
+  const stage=data.current.latency.end_to_end_ms;
+  expect(stage.histogram).toBeDefined();
+  const bins=stage.histogram!;
+  expect(bins.reduce((sum,bin)=>sum+bin.count,0)).toBe(stage.samples);
+  expect(bins.filter(bin=>bin.count>0)).toEqual([
+    {lower_ms:50,upper_ms:100,count:1},{lower_ms:250,upper_ms:500,count:1},
+  ]);
+  const legacy=structuredClone(data);
+  for(const metrics of [legacy.current,legacy.previous,...legacy.destinations,...legacy.sources].filter(Boolean))
+    for(const row of Object.values(metrics!.latency))delete (row as Partial<typeof stage>).histogram;
+  expect(parseAdvancedAnalytics(legacy,analyticsProject,'7d')).toEqual(legacy);
+  const invalidBins=[
+    bins.slice(0,-1),bins.map((bin,index)=>index===0?{...bin,lower_ms:1}:bin),
+    bins.map((bin,index)=>index===0?{...bin,count:0.5}:bin),
+    bins.map((bin,index)=>index===0?{...bin,count:1}:bin),
+    bins.map((bin,index)=>index===0?{...bin,secret:'not allowed'}:bin),
+    bins.map((bin,index)=>index===3?{...bin,count:0}:index===0?{...bin,count:1}:bin),
+  ];
+  for(const histogram of invalidBins)expect(parseAdvancedAnalytics({...data,current:{...data.current,latency:{
+    ...data.current.latency,end_to_end_ms:{...stage,histogram}}}},analyticsProject,'7d')).toBeNull();
   expect(parseAdvancedAnalytics(analyticsSnapshot(analyticsProject, '30d', false, 7), analyticsProject, '30d')?.previous).toBeNull();
   expect(parseAdvancedAnalytics(analyticsSnapshot(analyticsProject, '7d', true), analyticsProject, '7d')?.current.latency.end_to_end_ms.p95).toBeNull();
   for (const malformed of [
@@ -91,43 +111,76 @@ for (const colorScheme of ['dark','light'] as const) for (const viewport of [{wi
     await expect(page.getByRole('heading',{name:'Advanced delivery analytics'})).toBeVisible();
     const report=page.getByTestId('analytics-report'); await expect(report).toBeVisible();
     await expect(page.getByLabel('Project',{exact:true})).toHaveValue(analyticsProject);
-    await expect(page.getByRole('table',{name:'Current latency distribution'})).toContainText('320 ms');
-    await expect(page.getByRole('table',{name:'Current HTTP status codes'})).toContainText('429');
-    await expect(page.getByRole('table',{name:'Current failure breakdown'})).toContainText('HTTP server errors');
-    const retryTable = page.getByRole('table',{name:'Retry trend by UTC interval'});
-    await expect(retryTable).toContainText('2');
-    const legend = page.getByRole('group',{name:'Retry trend legend'});
+    const histogram=report.getByRole('group',{name:'Current latency distribution histogram',exact:true});
+    await expect(histogram).toBeVisible();
+    await expect(histogram.getByRole('img',{name:'50–<100 ms: 1 sample',exact:true})).toBeVisible();
+    await expect(histogram.getByRole('img',{name:'250–<500 ms: 1 sample',exact:true})).toBeVisible();
+    await expect(histogram.getByRole('img',{name:'≥ 30,000 ms: 0 samples',exact:true})).toBeVisible();
+    await expect(report.getByRole('table',{name:'Current latency distribution'})).toHaveCount(0);
+    await report.getByLabel('Show exact Current latency distribution table').click();
+    await expect(report.getByRole('table',{name:'Current latency distribution'})).toContainText('320 ms');
+    const measurement=report.getByRole('group',{name:'Current latency distribution measurement',exact:true});
+    await measurement.getByRole('button',{name:'Dispatch duration'}).click();
+    await expect(histogram.getByRole('img',{name:'0–<10 ms: 2 samples',exact:true})).toBeVisible();
+    await measurement.getByRole('button',{name:'End-to-end delivery'}).click();
+    await expect(report.getByRole('group',{name:'Current HTTP status chart'})).toContainText('429');
+    await expect(report.getByRole('group',{name:'Current failure breakdown chart'})).toContainText('HTTP server errors');
+    await report.getByLabel('Show exact Current HTTP status codes table').click();
+    await expect(report.getByRole('table',{name:'Current HTTP status codes'})).toContainText('429');
+    await report.getByLabel('Show exact Current failure breakdown table').click();
+    await expect(report.getByRole('table',{name:'Current failure breakdown'})).toContainText('HTTP server errors');
+    const retryChart=report.getByTestId('retry-trend-chart');
+    await expect(retryChart).toBeVisible();
+    await retryChart.getByRole('button',{name:/3 first-attempt completions, 2 retry completions/}).focus();
+    await expect(retryChart.getByRole('status')).toContainText('5 total attempts · 3 first-attempt · 2 retries');
+    const legend = report.getByRole('group',{name:'Retry trend legend'});
     await expect(legend).toBeVisible();
     await expect(legend).toContainText('Exact counts are in the table.');
     await expect(legend).not.toContainText(/Indigo|Amber/i);
-    const bars = retryTable.getByRole('row').nth(1).locator('td').last().locator('[aria-hidden="true"] > div > div');
-    await expect(bars).toHaveCount(2);
-    const swatchColors: string[] = [];
-    for (const [index, label] of ['First-attempt completions','Retry completions'].entries()) {
-      const swatch = legend.getByText(label,{exact:true}).locator('..').locator('[aria-hidden="true"]');
-      await expect(swatch).toBeVisible();
-      const fill = await swatch.evaluate(node => getComputedStyle(node).backgroundColor);
-      const barFill = await bars.nth(index).evaluate(node => getComputedStyle(node).backgroundColor);
-      expect(fill).toBe(barFill);
-      expect(fill).not.toBe('rgba(0, 0, 0, 0)');
-      swatchColors.push(fill);
+    const lines=retryChart.locator('path[data-series]');
+    await expect(lines).toHaveCount(2);
+    const swatchColors: string[]=[];
+    for (const [index,label] of ['First-attempt completions','Retry completions'].entries()) {
+      const swatch=legend.getByText(label,{exact:true}).locator('..').locator('[aria-hidden="true"]');
+      const fill=await swatch.evaluate(node=>getComputedStyle(node).backgroundColor);
+      const stroke=await lines.nth(index).evaluate(node=>getComputedStyle(node).stroke);
+      expect(fill).toBe(stroke);swatchColors.push(fill);
     }
     expect(swatchColors[0]).not.toBe(swatchColors[1]);
-    await expect(page.getByRole('table',{name:'Destination performance'})).toContainText(analyticsDestination);
-    await page.getByRole('button',{name:`Inspect destination ${analyticsDestination}`}).click();
-    await expect(page.getByRole('table',{name:'Destination latency distribution'})).toBeVisible();
-    await expect(page.getByRole('table',{name:'Source performance'})).toBeVisible();
+    await expect(lines.nth(1)).toHaveAttribute('stroke-dasharray','5 4');
+    await report.getByLabel('Show exact Retry trend by UTC interval table').click();
+    await expect(report.getByRole('table',{name:'Retry trend by UTC interval'})).toContainText('2');
+    await expect(report.getByRole('group',{name:'Destination performance chart'})).toContainText(analyticsDestination);
+    await report.getByLabel('Compare destinations by').selectOption('p95');
+    await expect(report.getByRole('group',{name:'Destination performance chart'})).toContainText('320 ms');
+    await report.getByLabel('Show exact Destination performance table').click();
+    await expect(report.getByRole('table',{name:'Destination performance'})).toContainText(analyticsDestination);
+    await report.getByRole('button',{name:`Inspect destination ${analyticsDestination}`}).click();
+    await expect(report.getByRole('group',{name:'Destination latency distribution histogram'})).toBeVisible();
+    await report.getByLabel('Show exact Destination latency distribution table').click();
+    await expect(report.getByRole('table',{name:'Destination latency distribution'})).toBeVisible();
+    await expect(report.getByRole('group',{name:'Source performance chart'})).toBeVisible();
+    await report.getByLabel('Show exact Source performance table').click();
+    await expect(report.getByRole('table',{name:'Source performance'})).toBeVisible();
+    await expect(report.getByRole('group',{name:'Current and previous period charts'})).toBeVisible();
+    const prior=report.getByRole('group',{name:'Previous latency distribution histogram'});
+    await expect(prior.getByRole('img',{name:'10–<25 ms: 1 sample',exact:true})).toBeVisible();
+    await expect(prior.getByRole('img',{name:'50–<100 ms: 1 sample',exact:true})).toBeVisible();
     await page.getByRole('button',{name:'30d',exact:true}).click();
     await expect(page.getByText('The previous full time range is outside the retained history. Comparison is unavailable.')).toBeVisible();
-    await expect(page.getByRole('table',{name:'Previous latency distribution'})).toHaveCount(0);
+    await expect(report.getByRole('group',{name:'Current and previous period charts'})).toHaveCount(0);
+    await expect(report.getByRole('group',{name:'Previous latency distribution histogram'})).toHaveCount(0);
     const styles=await page.locator('.hs-dashboard').evaluate(root=>({background:getComputedStyle(root).backgroundColor,foreground:getComputedStyle(root).color,overflow:document.documentElement.scrollWidth-document.documentElement.clientWidth,regions:[...root.querySelectorAll('[role=region]')].map(r=>({scroll:r.scrollWidth,width:r.clientWidth,overflow:getComputedStyle(r).overflowX}))}));
     expect(styles.background).toBe(colorScheme==='light'?'rgb(247, 247, 249)':'rgb(9, 9, 11)');
     expect(styles.foreground).not.toBe(styles.background); expect(styles.overflow).toBeLessThanOrEqual(1);
     expect(styles.regions.every(r=>r.scroll<=r.width+1||['auto','scroll'].includes(r.overflow))).toBeTruthy();
     await page.getByLabel('Project',{exact:true}).selectOption(analyticsOtherProject);
     await expect(page.getByText('No recorded HTTP status codes.')).toBeVisible();
-    await expect(page.getByRole('table',{name:'Current latency distribution'})).not.toContainText('320 ms');
-    await expect(page.getByRole('table',{name:'Current latency distribution'})).toContainText('—');
+    await expect(report.getByRole('group',{name:'Current latency distribution histogram'})).toHaveCount(0);
+    await expect(report.getByText('No measured latency samples for end-to-end delivery in this period.').first()).toBeVisible();
+    await report.getByLabel('Show exact Current latency distribution table').click();
+    await expect(report.getByRole('table',{name:'Current latency distribution'})).not.toContainText('320 ms');
+    await expect(report.getByRole('table',{name:'Current latency distribution'})).toContainText('—');
     expect(requests.some(r=>r.includes(`project=${analyticsOtherProject}`))).toBeTruthy();
     expect(errors).toEqual([]);
   });
@@ -168,6 +221,8 @@ test('an in-flight prior project response cannot replace the newly selected proj
     await page.getByLabel('Project',{exact:true}).selectOption(analyticsOtherProject);
     await expect(page.getByText('No recorded HTTP status codes.')).toBeVisible();
     releaseFirst?.();
+    await expect(page.getByRole('group',{name:'Current latency distribution histogram'})).toHaveCount(0);
+    await page.getByLabel('Show exact Current latency distribution table').click();
     await expect(page.getByRole('table',{name:'Current latency distribution'})).not.toContainText('320 ms');
     await expect(page.getByLabel('Project',{exact:true})).toHaveValue(analyticsOtherProject);
   } finally { releaseFirst?.(); }
@@ -178,6 +233,8 @@ test('approved Custom access is not pre-denied by an advisory Free catalog', asy
   await context.addCookies([{name:'hookstride_web_session',value:cookie('customfree'),url:'http://127.0.0.1:3213',httpOnly:true}]);
   await page.goto('/dashboard/analytics');
   await expect(page.getByTestId('analytics-report')).toBeVisible();
+  await expect(page.getByRole('group',{name:'Current latency distribution histogram'})).toBeVisible();
+  await page.getByLabel('Show exact Current latency distribution table').click();
   await expect(page.getByRole('table',{name:'Current latency distribution'})).toContainText('320 ms');
 });
 
@@ -188,4 +245,28 @@ test('history ranges respect plan ceilings and commissioned retention', () => {
   expect(historyRanges('custom', 45)).toEqual(['1h','24h','7d','30d','45d']);
   expect(historyRanges('custom', 360)).toContain('360d');
   expect(historyRanges('custom')).toEqual(['1h','24h','7d']);
+});
+
+test('older percentile-only receipts never fabricate latency bins; resource charts sort actual units',async({page,context})=>{
+  await context.addCookies([{name:'hookstride_web_session',value:cookie('percentileonly'),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  await page.goto('/dashboard/analytics');
+  const report=page.getByTestId('analytics-report');
+  await expect(report.getByRole('group',{name:'Current latency distribution percentile profile'})).toBeVisible();
+  await expect(report.getByRole('group',{name:'Current latency distribution histogram'})).toHaveCount(0);
+  await expect(report.getByText('Measured percentile profile. This response does not include histogram bins.').first()).toBeVisible();
+  await expect(report.getByRole('group',{name:'Previous latency distribution percentile profile'})).toBeVisible();
+  await context.addCookies([{name:'hookstride_web_session',value:cookie('multi'),url:'http://127.0.0.1:3213',httpOnly:true}]);
+  await page.reload();
+  const destinations=report.getByRole('group',{name:'Destination performance chart'});
+  const groups=destinations.locator('li');
+  await expect(groups).toHaveCount(2);
+  await expect(groups.first()).toContainText(analyticsDestination);
+  await expect(groups.first()).toContainText('3 accepted');
+  await report.getByLabel('Compare destinations by').selectOption('success');
+  await expect(groups.first()).toContainText('50.00%');
+  await expect(groups.last()).toContainText('100.00%');
+  await report.getByLabel('Compare destinations by').selectOption('p95');
+  await expect(groups.first()).toContainText('320 ms');
+  await expect(groups.last()).toContainText('50 ms');
+  await expect(report.getByRole('group',{name:'Source performance chart'}).locator('li')).toHaveCount(2);
 });
