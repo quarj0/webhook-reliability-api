@@ -1593,10 +1593,15 @@ for (const method of ["totp","email"]) test(`destination ${method} step-up stays
   const modal=page.getByRole('dialog',{name:'Verify signing-secret action'});
   await expect(modal).toBeVisible();
   expect(operations).toEqual(['reveal']);
+  const start=modal.getByRole('button',{name:method==='email'?'Send verification code':'Continue with authenticator'});
+  await expect(start).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(modal.getByRole('button',{name:'Cancel'})).toBeFocused();
   await modal.getByRole('button',{name:'Cancel'}).click();
   await expect(modal).toHaveCount(0);
   await copy.click();
   await modal.getByRole('button',{name:method==='email'?'Send verification code':'Continue with authenticator'}).click();
+  await expect(modal.getByLabel('Verification code')).toBeFocused();
   await modal.getByLabel('Verification code').fill(code);
   await modal.getByRole('button',{name:'Verify and copy'}).click();
   await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(secret);
