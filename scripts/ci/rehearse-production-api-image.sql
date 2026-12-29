@@ -5,6 +5,19 @@ DO $$ BEGIN
     IF current_database()<>'fixture' OR session_user<>'fixture_owner'
        OR EXISTS(SELECT FROM hookstride_data.projects) THEN RAISE EXCEPTION 'empty image fixture required'; END IF;
 END; $$;
+-- Isolated image startup only: exact empty relation shapes referenced by the
+-- private read SQL. Real source migration, role and data behavior is tested
+-- independently against Django's actual schema in the mandatory PG rehearsal.
+CREATE TABLE public.webhooks_account(id uuid PRIMARY KEY,is_active boolean NOT NULL);
+CREATE TABLE public.webhooks_project(id uuid PRIMARY KEY,account_id uuid NOT NULL,
+    is_active boolean NOT NULL,environment text NOT NULL,django_admission_epoch uuid);
+CREATE TABLE public.billing_workspacegoallocation(id uuid PRIMARY KEY,workspace_id uuid NOT NULL,
+    epoch bigint NOT NULL,month date NOT NULL,units bigint NOT NULL,expires_at timestamptz NOT NULL,
+    target_id uuid,subscription_id uuid,source text NOT NULL,project_ids jsonb NOT NULL,
+    consumed bigint,refund_seal_requested_at timestamptz);
+CREATE TABLE public.controlplane_projectsubscription(id uuid PRIMARY KEY,project_id uuid NOT NULL,
+    plan_code text NOT NULL,status text NOT NULL,provider text NOT NULL,current_period_end timestamptz);
+CREATE TABLE public.controlplane_projectsubscriptionsecurityepoch(subscription_id uuid PRIMARY KEY,epoch uuid NOT NULL);
 CREATE TABLE public.ingress_incomingsource(id uuid PRIMARY KEY, project_id uuid NOT NULL, is_active boolean NOT NULL);
 CREATE TABLE public.ingress_eventroute(source_id uuid, endpoint_id uuid, is_active boolean);
 INSERT INTO hookstride_data.projects(id,active,config_expires_at,delivery_authority_login,delivery_publisher_login,delivery_authority_epoch,delivery_authority_handoff_epoch,delivery_authority_allocation_id,delivery_authority_grant_epoch)

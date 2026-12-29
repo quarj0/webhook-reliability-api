@@ -323,6 +323,13 @@ echo "PASS: production worker rejects wrong target/plaintext; restricted TLS wor
 # Exercise the production API binary with its real TLS runtime login. A
 # deliberately broadened grant must revoke readiness without a restart.
 owner_sql < scripts/ci/rehearse-production-api-image.sql
+# Synthetic image DB only. New binary requires the full exact V3 inventory.
+for source in dataplane/production_timing_history_v2_draft.sql \
+    dataplane/production_delivery_security_posture_draft.sql \
+    dataplane/production_dashboard_reads_v3_draft.sql \
+    dataplane/production_dashboard_reads_v3_activation.sql; do
+  owner_sql < "$source"
+done
 unset owner_password
 api_password="$(openssl rand -hex 24)"
 docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \

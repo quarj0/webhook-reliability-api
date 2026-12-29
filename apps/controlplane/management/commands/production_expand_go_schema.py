@@ -57,18 +57,54 @@ FILES = (
     },
 )
 
+DASHBOARD_PROFILE = "restricted-dashboard-reads-v3"
+DASHBOARD_API = frozenset({
+    "hookstride_data.api_actionable_dead_letters_v3(bytea,uuid,integer,bigint)",
+    "hookstride_data.api_advanced_analytics_v3(bytea,uuid,text)",
+    "hookstride_data.api_dashboard_metrics_v3(bytea,uuid,integer)",
+    "hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer,jsonb)",
+    "hookstride_data.api_dashboard_security_posture_v3(bytea,uuid,uuid)",
+    "hookstride_data.api_workspace_allowance_v3(bytea,uuid,uuid,uuid,bigint,uuid,uuid)",
+})
+DASHBOARD_INTERNAL = (
+    "hookstride_data.dashboard_read_scope_v3(bytea,uuid)",
+    "hookstride_data.dashboard_analytics_authority_v3(bytea,uuid)",
+)
+DASHBOARD_FILES = (
+    {
+        "path": "dataplane/production_dashboard_reads_v3_draft.sql",
+        "blob_sha": "5c12da945c0a393b0e12674aad33fa17e4cadfd6",
+        "source_sha256": "429ca5926bc79e937070aee56b936bd5a24d9e78aec7f3a0669acc0f8a382072",
+    },
+    {
+        "path": "dataplane/production_dashboard_reads_v3_activation.sql",
+        "blob_sha": "d86e833f10f43419a0c75d5a1b665a1c4661e60c",
+        "source_sha256": "7922e942aa605e9a836433080bdb8e6bfb9ae62b9c9762c5b232b7b967ac4faa",
+    },
+)
 
-def profile_contract():
+
+def profile_contract(profile=PROFILE):
+    if profile == PROFILE:
+        files = FILES
+        after = LEGACY
+        behavior = "dormant-no-new-definer-grants"
+    elif profile == DASHBOARD_PROFILE:
+        files = DASHBOARD_FILES
+        after = LEGACY | DASHBOARD_API
+        behavior = "exact-new-read-only-definers-no-direct-data-grants"
+    else:
+        raise ValueError("Unknown reviewed Go forward profile")
     return {
-        "profile": PROFILE, "role_profile": ROLE_PROFILE, "runtime_roles": ROLES,
-        "api_before": sorted(LEGACY), "api_after": sorted(LEGACY),
-        "files": list(FILES), "behavior": "dormant-no-new-definer-grants",
+        "profile": profile, "role_profile": ROLE_PROFILE, "runtime_roles": ROLES,
+        "api_before": sorted(LEGACY), "api_after": sorted(after),
+        "files": list(files), "behavior": behavior,
     }
 
 
 def validate_profile(manifest):
     validate(manifest)
-    contract = profile_contract()
+    contract = profile_contract(manifest["profile"])
     require(all(manifest[key] == contract[key] for key in (
         "profile", "role_profile", "runtime_roles", "api_before", "api_after", "files",
     )) and manifest["semantic_contract_sha256"] == digest(contract),
@@ -209,7 +245,9 @@ def catalog_digest(cursor):
     return digest(state)
 
 
-def verify_legacy_inventory(cursor):
+def verify_legacy_inventory(cursor, expected_api=LEGACY):
+    require(expected_api in (LEGACY, LEGACY | DASHBOARD_API),
+            "Unknown reviewed API authority inventory")
     # Metadata check uses the actual role, not the schema owner's authority.
     # Runtime controller separately requires live old API/worker health.
     cursor.execute("""SELECT r.rolname FROM pg_roles r WHERE r.rolname=ANY(%s)
@@ -226,7 +264,7 @@ def verify_legacy_inventory(cursor):
     require({row[0] for row in cursor.fetchall()} == set(ROLE_NAMES),
             "Go runtime role identity/authority changed")
     expected_oids = set()
-    for signature in LEGACY:
+    for signature in expected_api:
         cursor.execute("SELECT to_regprocedure(%s)::oid", [signature])
         oid = cursor.fetchone()[0]
         require(oid is not None, "Legacy API routine missing")
@@ -242,7 +280,7 @@ def verify_legacy_inventory(cursor):
           AND has_function_privilege('hookstride_prod_go_api',p.oid,'EXECUTE')""")
     rows = cursor.fetchall()
     require({row[0] for row in rows} == expected_oids and all(row[1] for row in rows),
-            "Legacy execute-only API inventory changed")
+            "Exact execute-only API inventory changed")
     cursor.execute("""SELECT NOT has_schema_privilege(
        'hookstride_prod_go_api','hookstride_data','CREATE')
       AND NOT has_schema_privilege('hookstride_prod_go_api','public','CREATE')
@@ -258,13 +296,21 @@ def verify_legacy_inventory(cursor):
       AND has_column_privilege('hookstride_prod_go_api',
           'hookstride_data.workspace_escrow_authority','singleton','SELECT')""")
     require(cursor.fetchone() == (True,), "Go API direct table privilege drift")
-    for signature in NEW_DEFINERS:
+    for signature in (*NEW_DEFINERS, *DASHBOARD_INTERNAL, *(DASHBOARD_API - expected_api)):
         cursor.execute("""SELECT coalesce(bool_and(NOT has_function_privilege(r.oid,p.oid,'EXECUTE')
             AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
               WHERE a.grantee=0 AND a.privilege_type='EXECUTE')),true)
             FROM pg_roles r CROSS JOIN pg_proc p WHERE r.rolname=ANY(%s)
             AND p.oid=to_regprocedure(%s)""", [list(ROLE_NAMES), signature])
         require(cursor.fetchone() == (True,), "Dormant new API authority is already granted")
+    if expected_api == LEGACY | DASHBOARD_API:
+        for signature in DASHBOARD_API:
+            cursor.execute("""SELECT NOT EXISTS(SELECT FROM pg_roles r CROSS JOIN pg_proc p
+                WHERE r.rolname=ANY(%s) AND p.oid=to_regprocedure(%s)
+                  AND has_function_privilege(r.oid,p.oid,'EXECUTE'))""",
+                [[role for role in ROLE_NAMES if role != API_ROLE], signature])
+            require(cursor.fetchone() == (True,), "Unexpected dashboard definer role")
+
 
 
 def inspect(cursor, manifest):
@@ -276,10 +322,12 @@ def inspect(cursor, manifest):
         FROM hookstride_data.workspace_escrow_authority WHERE singleton""")
     require(cursor.fetchall() == [(manifest["database"], manifest["target_id"], True)],
             "Go schema database/target/owner identity refused")
-    verify_legacy_inventory(cursor)
     current = catalog_digest(cursor)
     require(current in (manifest["pre_catalog_sha256"], manifest["post_catalog_sha256"]),
             "Go forward catalog is neither reviewed pre-state nor reviewed post-state")
+    expected = (LEGACY | DASHBOARD_API if manifest["profile"] == DASHBOARD_PROFILE
+                and current == manifest["post_catalog_sha256"] else LEGACY)
+    verify_legacy_inventory(cursor, expected)
     return {"database": manifest["database"], "target_id": manifest["target_id"],
             "catalog_sha256": current, "manifest_sha256": digest(manifest),
             "state": "installed" if current == manifest["post_catalog_sha256"] else "pending"}
@@ -287,17 +335,19 @@ def inspect(cursor, manifest):
 
 def apply_exact(cursor, manifest, statements):
     validate_profile(manifest)
-    require(type(statements) is list and len(statements)==len(FILES)
+    files = profile_contract(manifest["profile"])["files"]
+    require(type(statements) is list and len(statements)==len(files)
             and all(type(statement) is str
                     and hashlib.sha256(statement.encode()).hexdigest()==entry['source_sha256']
-                    for statement, entry in zip(statements, FILES, strict=True)),
+                    for statement, entry in zip(statements, files, strict=True)),
             "Exact candidate Go SQL bytes refused")
     # Called only inside one transaction. Serialize DDL and exact worker table
     # locks; a busy table fails closed via bounded timeout, never kills work.
     cursor.execute("SET LOCAL lock_timeout='3s'")
     cursor.execute("SET LOCAL statement_timeout='45s'")
     cursor.execute("SELECT pg_advisory_xact_lock(hashtextextended('hookstride-go-forward',0))")
-    cursor.execute("LOCK TABLE hookstride_data.delivery_attempts IN ACCESS EXCLUSIVE MODE")
+    if manifest["profile"] == PROFILE:
+        cursor.execute("LOCK TABLE hookstride_data.delivery_attempts IN ACCESS EXCLUSIVE MODE")
     report = inspect(cursor, manifest)
     if report["state"] == "installed":
         return report
@@ -318,7 +368,7 @@ def require_verified_postgres_tls(raw, cursor):
 
 
 class Command(BaseCommand):
-    help = "Inspect or apply only the exact owner-reviewed dormant Go forward profile."
+    help = "Inspect or apply only an exact owner-reviewed Go forward profile."
 
     def add_arguments(self, parser):
         parser.add_argument("--manifest-json", required=True)

@@ -1,0 +1,34 @@
+# Exact restricted dashboard V3 runtime review
+
+This review-only stack uses the six existing independently scoped dormant
+dashboard V3 reads. It adds a separate operator-reviewed activation SQL file
+and explicit candidate-owned forward profile. The protected host envelope
+must bind both new SQL files, exact immutable old/new revision, command source,
+actual pre/post catalog and actual compatibility evidence. No source merge alone
+authorizes SQL, role grants, controller changes or live traffic.
+
+The new invoker metadata proof requires the complete legacy 13 + six V3
+SECURITY DEFINER inventory and refuses partial/mixed or extra grants. Original
+legacy13 and complete timing15 compatibility remains exact for old binaries;
+the new Production Go ingress requires the complete V3 profile, not a feature
+flag. Old runtime can still serve after exact additive forward transaction.
+No new table/column privileges, role, customer/worker/publisher grant or
+commercial activation. V3 helper functions are owner-only.
+
+Five private-only mounted canonical history routes use the original scoped
+dashboard bearer and exact project header: actionable DLQ, delivery metrics
+(with historical totals unchanged), paid Team analytics, committed workspace
+allowance and observed security posture. Customer API aliases do not acquire
+these handlers. Incorrect/mixed filters, wrong scope and private-token
+absence fail closed. Public Go v2 existing routes and receipts remain unchanged.
+The candidate Go startup/health must confirm the complete V3 authority, and
+the controller must apply the exact reviewed forward profile before staging.
+
+Dedicated hosted PostgreSQL runs actual Django migrations and the non-superuser
+same-DB owner, generates exact fixture-only catalog pre/post hashes, exercises
+old13/timing15/V3-full/partial/mixed inventory, wrong-post rollback, original
+restricted API direct table denial and actual Go mounted HTTP with scoped
+digest. Image startup uses isolated synthetic relation shapes only; full
+Django/Go data authority is tested separately in the real PG fixture.
+Django-facing scoped adapters are composed in this same review stack before
+any protected promotion.
