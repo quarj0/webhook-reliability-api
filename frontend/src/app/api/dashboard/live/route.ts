@@ -635,6 +635,8 @@ async function destinationMutation(token: string, body: Row) {
     if (standard && available.standardWebhooks !== true) return reply({detail:"Standard Webhooks is unavailable for this project."}, 409);
     if (polling && !available.pollingGroupLimit) return reply({detail:"Polling Streams are unavailable for this project."}, 409);
   }
+  // Both checks follow fresh project authorization. Neither performs a write.
+  const replayMethod = action === "auto_replay" ? supportsMethod(token, detail, "PATCH") : null;
   if (action !== "create") {
     const existing = await read(token, detail);
     if (existing.status !== 200) return failure(existing.status);
@@ -649,7 +651,7 @@ async function destinationMutation(token: string, body: Row) {
   }
   const path = action === "create" ? root : action === "rotate" ? detail + "rotate-secret/" : detail;
   const method = action === "create" || action === "rotate" ? "POST" : action === "delete" ? "DELETE" : "PATCH";
-  if (!await supportsMethod(token, path, method)) return failure(405);
+  if (!await (replayMethod ?? supportsMethod(token, path, method))) return failure(405);
   const payload = action === "create" || action === "edit" ? {
     name: (body.name as string).trim(),
     ...(polling ? (action === "create" ? {transport:"polling"} : {}) : {url:body.url}),
