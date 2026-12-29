@@ -7,6 +7,7 @@ import { sourceProviderDisplayName } from './native-source-catalog';
 import { Check, Copy, Plus, Search, Trash2 } from 'lucide-react';
 import { ConnectionsSection } from './connections-section';
 import { LocalPreviewGuide } from "../local-preview-guide";
+import { verifyLocalPreview } from "@/lib/local-preview";
 import { LiveRoutingPanel } from './live-routing-panel';
 import { NativeSourceForm } from './native-source-form';
 import { HighlightText, StatusPill } from './ui-primitives';
@@ -85,17 +86,18 @@ export function SourcesSection({
   }
   const [previewCheck,setPreviewCheck]=useState(null);
   const [previewAttempt,retryPreview]=useState(0);
-  const previewEnabled=live && liveResources.sourcesConfirmed && liveResources.sourceCapabilities?.localPreview===true;
+  const previewScope = liveResources.scopeKey;
+  const previewEnabled=live && !!previewScope && liveResources.sourcesConfirmed && liveResources.sourceCapabilities?.localPreview===true;
   useEffect(()=>{
     setPreviewCheck(null);
     if(!previewEnabled||!activeProjectId)return;
     const controller=new AbortController();
-    fetch("/api/dashboard/live?section=local-preview&project="+encodeURIComponent(activeProjectId),{cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(8000)])})
-      .then(r=>r.ok?r.json():null).then(data=>{
-        if(!controller.signal.aborted)setPreviewCheck({project:activeProjectId,available:data?.available===true});
-      }).catch(()=>{if(!controller.signal.aborted)setPreviewCheck({project:activeProjectId,available:false});});
+    verifyLocalPreview(signal=>fetch("/api/dashboard/live?section=local-preview&project="+encodeURIComponent(activeProjectId),{cache:"no-store",signal}),controller.signal)
+      .then(result=>{
+        if(!controller.signal.aborted)setPreviewCheck({scope:previewScope,result});
+      });
     return ()=>controller.abort();
-  },[previewEnabled,activeProjectId,previewAttempt]);
+  },[previewEnabled,previewScope,activeProjectId,previewAttempt]);
   const awaitingSources = live && !liveResources.sourcesConfirmed;
   const loadingSources = awaitingSources && !liveResources.missingPrimary;
   const filtered = sourceQuery.trim() || sourceProviderFilter !== "All" || sourceStatusFilter !== "All";
@@ -419,9 +421,10 @@ export function SourcesSection({
               <div className="flex justify-end gap-2"><button type="button" disabled={!!sourceMutation} onClick={()=>setSourceDelete(null)} className="px-3 py-2 rounded border border-zinc-800 text-xs">Cancel</button><button type="button" disabled={!!sourceMutation} onClick={deleteSource} className="px-3 py-2 rounded bg-rose-600 text-xs text-white disabled:opacity-40">Confirm Deletion</button></div>
             </div></div>}
             {live ? <LiveRoutingPanel key={"routing-"+scope} projectId={activeProjectId} onChanged={liveResources.refresh} resourceRevision={String(liveResources.revision)} /> : <ConnectionsSection key={scope} sources={sources} destinations={endpoints} connections={connections} setConnections={setConnections} />}
-            {live && activeProjectId && <LocalPreviewGuide key={"preview-"+scope} projectId={activeProjectId}
+            {live && activeProjectId && <LocalPreviewGuide key={"preview-"+previewScope} projectId={activeProjectId}
               status={loadingSources ? "checking" : awaitingSources ? "unavailable" : !previewEnabled ? "restricted" :
-                previewCheck?.project!==activeProjectId ? "checking" : previewCheck.available ? "ready" : "unavailable"}
+                previewCheck?.scope!==previewScope ? "checking" : previewCheck.result.available ? "ready" :
+                previewCheck.result.reason === "restricted" ? "restricted" : previewCheck.result.reason === "session" ? "session" : "unavailable"}
               retry={()=>awaitingSources ? liveResources.refresh() : retryPreview(n=>n+1)}
               sources={sources.map(src=>({...src,provider:src.providerId}))}/>}
           </div>

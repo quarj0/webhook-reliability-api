@@ -46,7 +46,7 @@ export function DeadLetterQueueSection({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  {live ? (pendingBulkRetry ? "Retry Bulk Request" : "Bulk Replay Failed") + " (" + bulkCount + ")" : "Bulk Replay All (" + dlqEvents.length + ")"}
+                  {live ? (pendingBulkRetry ? "Resume Bulk Replay" : "Bulk Replay Failed") + " (" + bulkCount + ")" : "Bulk Replay All (" + dlqEvents.length + ")"}
                 </button>
               </div>
             </div>
@@ -70,8 +70,8 @@ export function DeadLetterQueueSection({
               </div>
             </div>}
             {live && pendingBulkRetry && <p role="status" className="text-xs text-amber-300">{acceptedTrackingUnavailable ?
-              "Replay tracking could not be saved in this browser. Retry the same request to avoid another charge, or explicitly clear browser tracking for this project." :
-              "A bulk request is still being tracked. Retry the same request to avoid charging accepted items again."}</p>}
+              "Replay tracking could not be saved in this browser. Resume the same bulk replay request ID to avoid charging accepted items again, or explicitly clear browser tracking for this project. A new manual replay is metered." :
+              "A bulk replay is awaiting confirmation. Resume the same request ID to avoid charging accepted items again. A new manual replay is metered."}</p>}
             {live && acceptedBulkCount>0 && <div className="rounded-lg border border-indigo-500/25 p-3 text-xs space-y-2 text-zinc-300">
               <p role="status">{acceptedBulkCount} deliveries on this page already have accepted replay requests. They remain in the queue until recovery is confirmed.</p>
               {!pendingBulkRetry && <button type="button" onClick={clearBulkResult} className="border border-zinc-700 rounded px-2 py-1">
@@ -85,7 +85,7 @@ export function DeadLetterQueueSection({
                 </p>)}
               </div>
             )}
-            {live && pendingBulkRetry && <button type="button" onClick={clearBulkResult} className="border border-zinc-700 rounded px-2 py-1 text-xs">{acceptedTrackingUnavailable ? "Clear browser replay tracking (may charge again)" : "Clear receipt and start new request (may charge again)"}</button>}
+            {live && pendingBulkRetry && <button type="button" onClick={clearBulkResult} className="border border-zinc-700 rounded px-2 py-1 text-xs">{acceptedTrackingUnavailable ? "Clear browser replay tracking (may charge again)" : "Clear receipt and start new bulk replay (may charge again)"}</button>}
             <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
