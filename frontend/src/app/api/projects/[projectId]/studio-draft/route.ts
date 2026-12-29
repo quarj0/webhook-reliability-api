@@ -59,6 +59,12 @@ export async function GET(request: Request, context: RouteContext) {
     const response = await djangoFetch(path(scope.project), {
       method: "GET", headers: studioScopeHeaders(scope), signal: AbortSignal.timeout(8000),
     }, token);
+    if (response.status === 503) {
+      const rejection = await boundedJSON(response.body);
+      if (rejection && typeof rejection === "object" &&
+          (rejection as Record<string,unknown>).code === "STUDIO_DRAFT_BUSY")
+        return reply({code:"STUDIO_DRAFT_BUSY",detail:"Studio configuration is temporarily busy."},503);
+    }
     if (response.status !== 200) return denied(response.status);
     const result = matchedStudioDraft(await boundedJSON(response.body), scope, false);
     if (result) return reply(result, 200);
@@ -89,6 +95,12 @@ export async function PUT(request: Request, context: RouteContext) {
           (rejection as Record<string,unknown>).code === "STUDIO_CREDENTIAL_NOT_SAVED")
         return reply({code:"STUDIO_CREDENTIAL_NOT_SAVED",detail:"Remove Hookstride credentials before saving."},400);
       return denied(400);
+    }
+    if (response.status === 503) {
+      const rejection = await boundedJSON(response.body);
+      if (rejection && typeof rejection === "object" &&
+          (rejection as Record<string,unknown>).code === "STUDIO_DRAFT_BUSY")
+        return reply({code:"STUDIO_DRAFT_BUSY",detail:"Studio configuration is temporarily busy."},503);
     }
     if (response.status !== 200) return denied(response.status);
     const result = matchedStudioDraft(await boundedJSON(response.body), scope, true);

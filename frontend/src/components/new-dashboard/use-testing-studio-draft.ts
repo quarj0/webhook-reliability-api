@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   matchedTestingStudioDraft, testingDraftScope, studioScopeHeaders, validTestingStudioConfiguration,
-  type TestingConfiguration,
+  fetchStudioPreference, type TestingConfiguration,
 } from "@/lib/studio-draft";
 
 type Phase = "loading" | "ready" | "saving" | "unavailable" | "conflict" | "uncertain" | "credential";
@@ -32,7 +32,7 @@ export function useTestingStudioDraft(actor:string, workspace:string, project:st
     cursor.current = null;
     const restore = async () => {
       try {
-        const response = await fetch(url, {
+        const response = await fetchStudioPreference(url, {
           cache:"no-store", credentials:"same-origin", headers:studioScopeHeaders(scope),
           signal:AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
         });
@@ -89,7 +89,7 @@ export function useTestingStudioDraft(actor:string, workspace:string, project:st
     const write = async () => {
       setPhase("saving");
       try {
-        const response = await fetch(url, {
+        const response = await fetchStudioPreference(url, {
           method:"PUT", cache:"no-store", credentials:"same-origin",
           headers:{...studioScopeHeaders(scope), "Content-Type":"application/json"},
           body:JSON.stringify({revision:current.revision, ...draft}),

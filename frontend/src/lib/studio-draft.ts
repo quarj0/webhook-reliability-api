@@ -90,3 +90,34 @@ export function matchedTestingStudioDraft(value:unknown,scope:TestingDraftScope,
     !(row.revision===null&&row.draft===null||validDraftId(row.revision)&&validTestingStudioConfiguration(row.draft)))return null;
   return {...scope,revision:row.revision as string|null,draft:row.draft as TestingConfiguration|null};
 }
+
+
+// Only a fixed backend rollback receipt authorizes a retry. A generic 503,
+// timeout, invalid response or dropped connection is never retried for PUT.
+export async function fetchStudioPreference(url:string, options:RequestInit):Promise<Response>{
+  for(let attempt=0;;attempt++){
+    const response=await fetch(url,options);
+    if(attempt>=2||response.status!==503)return response;
+    const body=await response.clone().json().catch(()=>null);
+    if(body?.code!=="STUDIO_DRAFT_BUSY")return response;
+    await new Promise<void>(resolve=>setTimeout(resolve,attempt===0?250:750));
+    options.signal?.throwIfAborted();
+  }
+}
+
+export type TestingPending = {id:string; draft:string};
+export async function testingDraftFingerprint(configuration:TestingConfiguration):Promise<string>{
+  const input=JSON.stringify([configuration.mode,configuration.target,configuration.event_type,
+    configuration.payload_json,configuration.http_status]);
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");
+}
+export function parseTestingPending(raw:string|null):TestingPending|null{
+  if(!raw)return null;
+  try{
+    const value=JSON.parse(raw);
+    if(value&&Object.keys(value).length===2&&validDraftId(value.id)&&
+      typeof value.draft==="string"&&/^[a-f0-9]{64}$/.test(value.draft))return value;
+  }catch{}
+  return null;
+}

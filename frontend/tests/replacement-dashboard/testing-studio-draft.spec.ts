@@ -20,7 +20,9 @@ test("Testing Studio restores privately and saves default configuration only on 
     key_scopes:["events:read","events:write"],can_manage:true,can_manage_keys:true,
     sources:[{...base,id:source,name:"QA source",provider:"custom"}],
     destinations:[{...base,id:destination,name:"QA receiver",url:"https://receiver.invalid",signing_protocol:"legacy"}],routes:[],keys:[]};
-  let simulations=0,liveCalls=0;
+  let simulations=0,liveCalls=0,busySaves=0;
+  let rejectOwner=false;
+  const attemptIds:string[]=[];
   async function mock(owner:string,ctx:typeof context,token:string){
     await ctx.addCookies([{name:"hookstride_web_session",value:cookie(token),url:site,httpOnly:true}]);
     await ctx.route("**/api/dashboard/live**",route=>{liveCalls++;return route.fulfill({status:503});});
@@ -29,6 +31,7 @@ test("Testing Studio restores privately and saves default configuration only on 
       if(request.method()!=="GET"){
         simulations++;
         const body=request.postDataJSON();
+        attemptIds.push(body.fields.request_id);
         expect(body.action).toBe("run");
         expect(body.workspace_id).toBe(workspace);
         expect(body.project_id).toBe(project);
@@ -42,6 +45,7 @@ test("Testing Studio restores privately and saves default configuration only on 
         expect(body.fields.event_type).toBe("fixture.saved");
         expect(body.fields.http_status).toBe(503);
         expect(body.fields.request_id).toMatch(/^[a-f0-9-]{36}$/i);
+        if(rejectOwner)return route.fulfill({status:503,json:{}});
         return route.fulfill({status:201,json:{
           already_recorded:false,
           receipt:{id:receiptId,project_id:project,environment:"testing",status:"simulated",event_type:"fixture.saved",
@@ -70,6 +74,8 @@ test("Testing Studio restores privately and saves default configuration only on 
       expect(request.method()).toBe("PUT");
       const {revision:expected,...draft}=request.postDataJSON();
       if(expected!==(saved?.revision??null))return route.fulfill({status:409,json:{}});
+      if(owner===actor&&busySaves++===0)
+        return route.fulfill({status:503,json:{code:"STUDIO_DRAFT_BUSY"}});
       const revision=randomUUID();
       draftMap.set(owner,{revision,draft});
       return route.fulfill({json:{...scope,revision}});
@@ -123,6 +129,38 @@ test("Testing Studio restores privately and saves default configuration only on 
     }finally{await fresh.close();}
   }
   expect(simulations).toBe(2);
+  expect(busySaves).toBe(2);
+  rejectOwner=true;
+  await page.getByRole("button",{name:"Dispatch signed simulation"}).click();
+  await expect(page.getByText(/Simulation unconfirmed/)).toBeVisible();
+  const first=attemptIds.at(-1);
+  const key="hookstride.dashboard.testing.pending-event.v2."+actor+"."+workspace+"."+project;
+  const opaque=await page.evaluate(k=>sessionStorage.getItem(k),key);
+  expect(JSON.parse(opaque!)).toEqual({id:first,draft:expect.stringMatching(/^[a-f0-9]{64}$/)});
+  expect(opaque).not.toContain("9007199254740993");
+  await page.reload();
+  await expect(page.getByLabel("JSON payload",{exact:true})).toHaveValue(raw);
+  await page.getByRole("button",{name:"Dispatch signed simulation"}).click();
+  await expect(page.getByText(/Simulation unconfirmed/)).toBeVisible();
+  expect(attemptIds.at(-1)).toBe(first);
+  await context.unrouteAll({behavior:"wait"});
+  await mock(otherActor,context,"whrctl_fixture_other_testing_owner");
+  await page.goto(entry);
+  await expect(page.getByLabel("JSON payload",{exact:true})).toHaveValue("{}");
+  await page.getByRole("button",{name:"Dispatch signed simulation"}).click();
+  await expect(page.getByText(/Simulation unconfirmed/)).toBeVisible();
+  expect(attemptIds.at(-1)).not.toBe(first);
+  expect(await page.evaluate(k=>sessionStorage.getItem(k),key)).toBe(opaque);
+  const legacyKey="hookstride.dashboard.testing.pending-event."+workspace+"."+project;
+  await page.evaluate(({k,id})=>sessionStorage.setItem(k,id),{k:legacyKey,id:randomUUID()});
+  const before=simulations;
+  await page.getByRole("button",{name:"Dispatch signed simulation"}).click();
+  await expect(page.getByText(/previous simulation could not be associated/)).toBeVisible();
+  expect(simulations).toBe(before);
+  await page.getByRole("button",{name:"Start new simulation"}).click();
+  await expect(page.getByText(/New simulation request selected/)).toBeVisible();
+  expect(simulations).toBe(before);
+  expect(await page.evaluate(k=>sessionStorage.getItem(k),legacyKey)).toBeNull();
   expect(liveCalls).toBe(0);
 });
 

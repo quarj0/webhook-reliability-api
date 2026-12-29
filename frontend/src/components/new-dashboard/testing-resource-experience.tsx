@@ -6,7 +6,7 @@ import {inventory as readInventory,eventResult,receipt as readReceipt,resource a
 import {liveRequest} from "./live-dashboard-api";
 import {PlanUpgradeNotice,PlanUpgradeProvider} from "./plan-upgrade";
 import {useTestingStudioDraft} from "./use-testing-studio-draft";
-import type {TestingConfiguration} from "@/lib/studio-draft";
+import {parseTestingPending,testingDraftFingerprint,testingDraftScope,type TestingPending,type TestingConfiguration} from "@/lib/studio-draft";
 
 const api="/api/dashboard/testing/resources";
 const card="rounded-xl bg-[#111113] border border-zinc-800/90 p-4 sm:p-5 space-y-3";
@@ -238,8 +238,10 @@ function TestingEvents({scope,actor,inv,nav,role}:{scope:Scope;actor:string;inv:
   const [cursor,setCursor]=useState<string|null>(null),[after,setAfter]=useState("");
   const [version,setVersion]=useState(0),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
   const [notice,setNotice]=useState("");
-  const pending=useRef(false),alive=useRef(true),requestId=useRef("");
-  const requestStorage="hookstride.dashboard.testing.pending-event."+scope.workspace+"."+scope.project;
+  const pending=useRef(false),alive=useRef(true),requestId=useRef<TestingPending|null>(null);
+  const legacyStorage="hookstride.dashboard.testing.pending-event."+scope.workspace+"."+scope.project;
+  const requestStorage=testingDraftScope(actor,scope.workspace,scope.project)
+    ? "hookstride.dashboard.testing.pending-event.v2."+actor+"."+scope.workspace+"."+scope.project : "";
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   useEffect(()=>{
     const controller=new AbortController();
@@ -267,13 +269,30 @@ function TestingEvents({scope,actor,inv,nav,role}:{scope:Scope;actor:string;inv:
     let value:unknown;try{value=JSON.parse(data);if(!record(value))throw Error();}catch{setNotice("Enter a JSON object.");return;}
     pending.current=true;setBusy(true);setNotice("");setPreview([]);
     try{
-      if(!requestId.current){try{requestId.current=sessionStorage.getItem(requestStorage)??"";}catch{}requestId.current||=crypto.randomUUID();try{sessionStorage.setItem(requestStorage,requestId.current);}catch{}}
+      const fingerprint=await testingDraftFingerprint(configuration);
+      if(!alive.current)return;
+      let legacy:null|string=null,stored:null|string=null;
+      try{
+        legacy=sessionStorage.getItem(legacyStorage);
+        if(requestStorage)stored=sessionStorage.getItem(requestStorage);
+      }catch{}
+      if(legacy!==null){
+        setNotice("A previous simulation could not be associated with this account. Check history, then choose Start new simulation if intended.");
+        return;
+      }
+      const existing=requestId.current??parseTestingPending(stored);
+      if((stored!==null&&!existing)||(existing&&existing.draft!==fingerprint)){
+        setNotice("An earlier simulation is unconfirmed. Check history and retry its original configuration, or choose Start new simulation if intended.");
+        return;
+      }
+      requestId.current=existing??{id:crypto.randomUUID(),draft:fingerprint};
+      if(requestStorage)try{sessionStorage.setItem(requestStorage,JSON.stringify(requestId.current));}catch{}
       void save();
-      const response=await mutate(scope,{action:"run",fields:{request_id:requestId.current,[mode+"_id"]:target,event_type:eventType,payload:value,http_status:httpStatus}});
+      const response=await mutate(scope,{action:"run",fields:{request_id:requestId.current.id,[mode+"_id"]:target,event_type:eventType,payload:value,http_status:httpStatus}});
       const result=eventResult(response,scope.project);
       if(!result)throw Error("Unconfirmed");
       if(!alive.current)return;
-      requestId.current="";try{sessionStorage.removeItem(requestStorage);}catch{}
+      requestId.current=null;if(requestStorage)try{sessionStorage.removeItem(requestStorage);}catch{}
       setPreview(result.preview);setNotice(result.already_recorded?"Existing simulation confirmed. Preview was not retained.":"Simulation recorded. No webhook was sent.");
       setAfter("");setLoading(true);setVersion(v=>v+1);
     }catch(error){if(alive.current&&!unauthorized(error))setNotice("Simulation unconfirmed. Retry the same request, or start a new simulation only if intended.");}
@@ -284,7 +303,7 @@ function TestingEvents({scope,actor,inv,nav,role}:{scope:Scope;actor:string;inv:
     <h2 className="text-sm font-semibold">{nav==="test-studio"?"Test Webhook Studio":nav==="dlq"?"Simulated failure outcomes":"Testing simulation history"}</h2>
     <p className="text-xs text-zinc-400">Actual persisted simulation outcomes, retained for 48 hours. These are never network delivery or Production metrics.</p>
     {nav==="test-studio"&&inv.can_manage&&<TestingStudioForm scope={scope} actor={actor} inv={inv}
-      busy={busy} onRun={run} onReset={()=>{requestId.current="";try{sessionStorage.removeItem(requestStorage);}catch{}setNotice("New simulation request selected; earlier results remain in history.");}}/>}
+      busy={busy} onRun={run} onReset={()=>{requestId.current=null;try{sessionStorage.removeItem(legacyStorage);if(requestStorage)sessionStorage.removeItem(requestStorage);}catch{}setNotice("New simulation request selected; earlier results remain in history.");}}/>}
     {notice&&<p role="status" className="text-xs">{notice}</p>}
     {preview.map(p=><div className={card} key={p.destination_id}><p className="text-xs font-medium">Computed signed preview · no network sent</p><pre className="text-[11px] whitespace-pre-wrap break-all">{JSON.stringify(p.headers,null,2)}{"\n"}{p.body}</pre><p className="text-xs text-zinc-400">Simulation history does not retain preview payloads or headers. Your private Studio draft is separate.</p></div>)}
     {nav==="overview"&&<div className="grid gap-2 grid-cols-2"><div className={card}>Loaded simulations: {rows.length}</div><div className={card}>Simulated delivered: {outcomes.filter(d=>latest(d)==="simulated_delivered").length}</div><div className={card}>Simulated retrying: {outcomes.filter(d=>latest(d)==="simulated_retrying").length}</div><div className={card}>Simulated failed: {outcomes.filter(d=>latest(d)==="simulated_failed").length}</div><p className="text-xs text-zinc-500">Counts reflect the loaded history page, not live throughput.</p></div>}

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   matchedStudioDraft, studioDraftScope, studioScopeHeaders, validStudioConfiguration,
-  type StudioConfiguration,
+  fetchStudioPreference, type StudioConfiguration,
 } from "@/lib/studio-draft";
 
 export const initialStudioConfiguration: StudioConfiguration = {
@@ -35,7 +35,7 @@ export function useStudioDraft(identity: string, project: string, canManage: boo
     cursor.current = null;
     const restore = async () => {
       try {
-        const response = await fetch(url, {
+        const response = await fetchStudioPreference(url, {
           cache:"no-store", credentials:"same-origin", headers:studioScopeHeaders(scope),
           signal:AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
         });
@@ -87,7 +87,7 @@ export function useStudioDraft(identity: string, project: string, canManage: boo
     const write = async () => {
       setPhase("saving");
       try {
-        const response = await fetch(url, {
+        const response = await fetchStudioPreference(url, {
           method:"PUT", cache:"no-store", credentials:"same-origin",
           headers:{...studioScopeHeaders(scope), "Content-Type":"application/json"},
           body:JSON.stringify({revision:current.revision, ...draft}),
