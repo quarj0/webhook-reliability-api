@@ -20,7 +20,7 @@ func TestWorkspaceRatePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("UPDATE hookstride_data.projects SET environment='production',active=true,config_expires_at=now()+interval '5 minutes' WHERE id IN ($1,$2,$3)", a.project, b.project, c.project)
+	exec("UPDATE hookstride_data.projects SET environment='production',active=true,event_rate_generation=config_generation,config_expires_at=now()+interval '5 minutes' WHERE id IN ($1,$2,$3)", a.project, b.project, c.project)
 	exec("INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES ($1,$1),($2,$1),($3,$3)", a.project, b.project, c.project)
 	if _, err := s.takeWorkspaceEvents(ctx, a.project, 1); err == nil {
 		t.Fatal("missing policy admitted")
@@ -58,6 +58,14 @@ func TestWorkspaceRatePostgres(t *testing.T) {
 		if d, err := s.takeWorkspaceEvents(ctx, b.project, 25); err != nil || d <= 0 {
 			t.Fatal("burst exceeded", rate, d, err)
 		}
+	}
+	exec("UPDATE hookstride_data.projects SET config_generation=config_generation+1 WHERE id=$1", a.project)
+	if _, err := s.takeWorkspaceEvents(ctx, a.project, 1); err == nil {
+		t.Fatal("legacy refresh retained stale capacity")
+	}
+	exec("UPDATE hookstride_data.projects SET event_rate_generation=config_generation WHERE id=$1", a.project)
+	if _, err := s.takeWorkspaceEvents(ctx, a.project, 1); err != nil {
+		t.Fatal(err)
 	}
 	exec("UPDATE hookstride_data.projects SET config_expires_at=now()-interval '1 second' WHERE id=$1", a.project)
 	if _, err := s.takeWorkspaceEvents(ctx, a.project, 1); err == nil {

@@ -568,6 +568,7 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                     """UPDATE hookstride_data.projects p
                        SET active = true, monthly_limit = NULL,
                            config_generation = config_generation + 1,
+                           event_rate_generation = config_generation + 1,
                            polling_admission_epoch = CASE WHEN %s THEN polling_admission_epoch
                                                           ELSE NULL END,
                            polling_lease_epoch = CASE WHEN %s THEN polling_lease_epoch

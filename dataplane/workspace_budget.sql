@@ -134,3 +134,9 @@ CREATE TABLE IF NOT EXISTS hookstride_data.workspace_event_rates (
     events_per_second integer NOT NULL CHECK (events_per_second IN (10,50,100,200)),
     next_at timestamptz NOT NULL DEFAULT '-infinity'
 );
+
+-- A legacy publisher can advance config_generation without updating rates.
+-- Its project must not inherit an earlier, potentially higher entitlement.
+ALTER TABLE hookstride_data.projects
+    ADD COLUMN IF NOT EXISTS event_rate_generation bigint
+    CHECK (event_rate_generation IS NULL OR event_rate_generation <= config_generation);

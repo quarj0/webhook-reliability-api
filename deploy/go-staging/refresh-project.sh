@@ -59,16 +59,8 @@ refresh_core() {
     # to the legacy publisher after a failed preflight or partial handoff.
     if [ -n "${HOOKSTRIDE_GO_FLEET_TARGET_ID:-}" ]; then
         status=0
-        run_child 0s python manage.py commission_go_fleet --check \
+        run_child 0s python manage.py refresh_go_fleet --apply \
             --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || status=$?
-        if [ "$status" -eq 0 ]; then
-            run_child 0s python manage.py prepare_go_fleet --apply \
-                --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || status=$?
-        fi
-        if [ "$status" -eq 0 ]; then
-            run_child 0s python manage.py commission_go_fleet --apply \
-                --expected-target-id "$HOOKSTRIDE_GO_FLEET_TARGET_ID" || status=$?
-        fi
         return "$status"
     fi
     echo "Go fleet is not commissioned; checking idle databases without granting delivery authority." >&2

@@ -29,6 +29,7 @@ func (s postgresStore) takeWorkspaceEvents(ctx context.Context, project string, 
    JOIN hookstride_data.workspace_intake_projects b USING (workspace_id)
    JOIN hookstride_data.projects p ON p.id=b.project_id
    WHERE p.id=$1::uuid AND p.active AND p.environment='production'
+     AND p.event_rate_generation=p.config_generation
      AND p.config_expires_at > statement_timestamp()
    FOR UPDATE OF r
  ), tick AS MATERIALIZED (

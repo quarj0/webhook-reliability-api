@@ -765,6 +765,10 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
         self.assertCountEqual(checked, scope)
         with self.target.transaction():
             self.assertEqual(self.target.execute(
+                "SELECT count(*) FROM hookstride_data.projects WHERE id=ANY(%s) "
+                "AND event_rate_generation=config_generation", (scope,),
+            ).fetchone(), (len(scope),))
+            self.assertEqual(self.target.execute(
                 "SELECT events_per_second FROM hookstride_data.workspace_event_rates "
                 "WHERE workspace_id=%s", (self.owner.pk,),
             ).fetchone(), (10,))
