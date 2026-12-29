@@ -859,6 +859,13 @@ BEGIN
           pin.runtime_manifest_digest,pin.edge_profile_sha256,p_snapshot,
           p_provider,p_type,canonical.fingerprint,canonical.raw_bytes,p_nonce,p_proof);
  END IF;
+ -- A replay of the first nonce now arrives on the duplicate-receipt path.
+ -- Recognize only after the exact scoped canonical receipt/origin is proved;
+ -- the global unique constraint remains the atomic race/reuse fence.
+ IF EXISTS(SELECT FROM hookstride_data.versioned_bearer_edge_nonces n
+    WHERE n.nonce=p_nonce AND n.receipt_id=p_receipt AND n.workspace_id=workspace
+      AND n.project_id=p_project AND n.source_id=p_source AND n.target_id=pin.target_id)
+ THEN RAISE EXCEPTION USING ERRCODE='HS409',MESSAGE='bearer proof already used'; END IF;
  INSERT INTO hookstride_data.versioned_bearer_edge_nonces(
    nonce,proof_digest,receipt_id,workspace_id,project_id,source_id,target_id,activation_id,
    runtime_manifest_digest,snapshot_sha256,provider,edge_profile_sha256,proof_issued_at,duplicate)
