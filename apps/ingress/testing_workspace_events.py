@@ -25,6 +25,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.controlplane.models import ControlToken, UserPublicIdentity
 from apps.ingress.delivery_contracts import render_body
 from apps.ingress.models import (
     TestingWorkspaceAPIKey,
@@ -305,7 +306,28 @@ class TestingEventSimulationView(TestingWorkspaceView):
     @transaction.atomic
     def post(self, request, workspace_id, project_id):
         workspace, _ = _workspace(request, workspace_id, SIMULATORS)
-        return _run(_project(workspace, project_id), request.data)
+        project = _project(workspace, project_id)
+        scope_headers = (
+            "X-Hookstride-Studio-Actor", "X-Hookstride-Studio-Workspace",
+            "X-Hookstride-Project-Environment",
+        )
+        if any(key in request.headers for key in scope_headers):
+            # A new Studio submission binds its pending identifier to the
+            # actual locked session. Legacy clients without a Studio receipt
+            # keep their existing project-scoped simulation API contract.
+            token = request.auth
+            actor = UserPublicIdentity.objects.filter(user_id=request.user.pk).values_list(
+                "public_id", flat=True,
+            ).first()
+            if (
+                not isinstance(token, ControlToken) or token.name != "Dashboard session"
+                or token.purpose or actor is None
+                or request.headers.get(scope_headers[0]) != str(actor)
+                or request.headers.get(scope_headers[1]) != str(workspace.pk)
+                or request.headers.get(scope_headers[2]) != "v1:testing"
+            ):
+                raise PermissionDenied("Refresh your dashboard session before simulating.")
+        return _run(project, request.data)
 
     @extend_schema(parameters=[CursorInput], responses={200: dict})
     @transaction.atomic

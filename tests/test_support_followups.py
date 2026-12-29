@@ -6,6 +6,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 
 from apps.support.api import conversation_token
+from apps.support.dashboard_context import asks_for_event_id
 from apps.support.knowledge import retrieve
 from apps.support.models import SupportConversation, SupportMessage, SupportTicket
 
@@ -88,3 +89,20 @@ class SupportFollowupTests(TestCase):
         self.assertIn("not a registry release", sdk[0]["excerpt"])
         replay = retrieve("Dead-letter handling automatic replay availability")
         self.assertIn("does not prove", replay[0]["excerpt"])
+
+    def test_event_id_filler_parser_preserves_supported_phrases_and_rejects_noise(self):
+        for question in (
+            "event id", "event-id", "event_uuid", "identifier",
+            "what is the event id?", "what’s the event id",
+            "please, remind me of event id again.",
+            "could you show me the event id of that event?",
+            "give me the uuid for it", "delivery id please!",
+        ):
+            with self.subTest(question=question):
+                self.assertTrue(asks_for_event_id(question))
+        for question in (
+            "event ids", "what is the event id and password",
+            "latest event id", "what is " * 4096 + "not an identifier",
+        ):
+            with self.subTest(question=question[:80]):
+                self.assertFalse(asks_for_event_id(question))

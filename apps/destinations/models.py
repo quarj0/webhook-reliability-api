@@ -172,3 +172,41 @@ class PortalSession(models.Model):
     expires_at = models.DateTimeField()
     test_id = models.UUIDField(default=uuid.uuid4)
     test_receipt = models.UUIDField(null=True)
+
+
+class StudioDraft(models.Model):
+    """One private draft for an active member and a Production project."""
+
+    membership = models.ForeignKey(
+        "controlplane.AccountMembership", on_delete=models.CASCADE, related_name="+",
+    )
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="+")
+    revision = models.UUIDField(default=uuid.uuid4, editable=False)
+    ciphertext = models.TextField(editable=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["membership", "project"], name="uniq_studio_member_project",
+            ),
+        ]
+
+
+class TestingStudioDraft(models.Model):
+    """Separate simulation preferences, with no reference to Production resources."""
+
+    membership = models.ForeignKey(
+        "controlplane.AccountMembership", on_delete=models.CASCADE, related_name="+",
+    )
+    project = models.ForeignKey(
+        "ingress.TestingWorkspaceProject", on_delete=models.CASCADE, related_name="+",
+    )
+    revision = models.UUIDField(default=uuid.uuid4, editable=False)
+    ciphertext = models.TextField(editable=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["membership", "project"], name="uniq_testing_studio_member_project",
+            ),
+        ]

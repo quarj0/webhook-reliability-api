@@ -9,6 +9,9 @@ on:
       - 'tests/test_testing_workspace_api.py'
       - 'tests/test_testing_workspace_resources.py'
       - 'tests/test_testing_workspace_deployment.py'
+      - 'apps/destinations/testing_studio_drafts.py'
+      - 'apps/destinations/migrations/0010_testing_studio_draft.py'
+      - 'tests/test_testing_studio_drafts.py'
       - 'config/testing_workspace_*.py'
       - 'config/settings.py'
       - 'config/urls.py'
@@ -48,14 +51,24 @@ jobs:
       - name: Verify no skipped real PostgreSQL Testing scope regressions
         run: |
           uv run pytest -q -rs tests/test_testing_source_inventory.py \
-            tests/test_testing_workspace_api.py tests/test_testing_workspace_resources.py tests/test_testing_workspace_deployment.py --junitxml="$RUNNER_TEMP/testing.xml"
+            tests/test_testing_workspace_api.py tests/test_testing_workspace_resources.py tests/test_testing_workspace_deployment.py \
+            tests/test_testing_studio_drafts.py --junitxml="$RUNNER_TEMP/testing.xml"
           python3 - "$RUNNER_TEMP/testing.xml" <<'PY'
           import sys
           from xml.etree import ElementTree
           report = ElementTree.parse(sys.argv[1])
           cases = report.findall(".//testcase")
-          assert len(cases) == 23
+          assert len(cases) == 27
+          assert "test_competing_workspace_lock_cannot_deadlock_or_commit_either_draft" in {
+              case.attrib["name"] for case in cases
+          }
           assert "test_testing_default_forwarding_scales_without_custom_routes" in {
+              case.attrib["name"] for case in cases
+          }
+          assert "test_testing_draft_scope_revision_and_modes_remain_exact" in {
+              case.attrib["name"] for case in cases
+          }
+          assert "test_stale_studio_actor_cannot_record_simulation_or_reuse_project_request" in {
               case.attrib["name"] for case in cases
           }
           assert not report.findall(".//skipped")

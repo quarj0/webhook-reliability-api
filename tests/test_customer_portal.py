@@ -1,15 +1,24 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from pathlib import Path
+from threading import Event as ThreadEvent
+from types import SimpleNamespace
+from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
 
+import dns.name
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.db import close_old_connections, connection
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
-from apps.destinations.models import PortalSession
+from apps.destinations.models import PortalBrand, PortalSession
+from apps.destinations.portal import ownership_record
 from apps.ingress.models import EventRoute, IncomingSource
 from apps.webhooks.models import Account, Endpoint, Project
 from tests.project_fixtures import grant_test_team
@@ -140,6 +149,134 @@ class PortalTests(TestCase):
         self.assertEqual(self.client.put(self.root, body, format="json").status_code, 403)
         self.assertEqual(self.client.put(self.root, self.brand, format="json").status_code, 200)
 
+    @patch("apps.destinations.portal.dns.resolver.Resolver")
+    def test_exact_record_and_verification_lifecycle(self, resolver):
+        host = "hooks.example.com"
+        response = self.client.put(self.root, {**self.brand, "hostname": host}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        record = response.data["dns_records"][0]
+        self.assertEqual(
+            record,
+            {
+                "type": "TXT",
+                "name": "_hookstride-portal.hooks.example.com",
+                "value": response.data["proof"],
+                "ttl": None,
+            },
+        )
+        self.assertEqual(response.data["routing_status"], "merchant_proxy_required")
+        self.assertIsNone(response.data["verification_expires_at"])
+        name = dns.name.from_text(record["name"] + ".")
+        other_name = dns.name.from_text("unrelated.example.com.")
+        answer = resolver.return_value.resolve.return_value
+        answer.canonical_name = other_name
+        answer.rrset = SimpleNamespace(name=name)
+        answer.__iter__.return_value = iter([SimpleNamespace(strings=[record["value"].encode()])])
+        self.assertEqual(
+            self.client.post(self.root, {"action": "verify"}, format="json").status_code, 400
+        )
+        answer.canonical_name = name
+        answer.rrset = SimpleNamespace(name=other_name)
+        self.assertEqual(
+            self.client.post(self.root, {"action": "verify"}, format="json").status_code, 400
+        )
+        answer.rrset = SimpleNamespace(name=name)
+        answer.__iter__.return_value = iter([SimpleNamespace(strings=[b"unrelated"])])
+        self.assertEqual(
+            self.client.post(self.root, {"action": "verify"}, format="json").status_code, 400
+        )
+        text = record["value"].encode()
+        answer.__iter__.return_value = iter([SimpleNamespace(strings=[text[:15], text[15:]])])
+        checked = self.client.post(self.root, {"action": "verify"}, format="json")
+        self.assertEqual(checked.status_code, 200, checked.data)
+        self.assertTrue(checked.data["verified"])
+        resolver.return_value.resolve.assert_called_with(name, "TXT", lifetime=3, search=False)
+        current = self.client.get(self.root).data["brand"]
+        self.assertEqual(current["dns_records"], [record])
+        self.assertEqual(
+            current["verification_expires_at"], checked.data["verification_expires_at"]
+        )
+        PortalBrand.objects.update(verified_until=timezone.now() - timedelta(seconds=1))
+        self.assertFalse(self.client.get(self.root).data["brand"]["verified"])
+        updated = self.client.put(
+            self.root, {**self.brand, "hostname": "new.example.com"}, format="json"
+        )
+        self.assertNotEqual(updated.data["proof"], record["value"])
+        self.assertFalse(updated.data["verified"])
+
+    @patch("apps.destinations.portal.verified")
+    def test_domain_change_during_dns_lookup_cannot_mark_new_domain_verified(self, verify):
+        self.client.put(self.root, {**self.brand, "hostname": "hooks.example.com"}, format="json")
+
+        def replace(*_):
+            PortalBrand.objects.update(
+                hostname="other.example.com", challenge=uuid4(), verified_until=None
+            )
+            return True
+
+        verify.side_effect = replace
+        response = self.client.post(self.root, {"action": "verify"}, format="json")
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIsNone(PortalBrand.objects.get().verified_until)
+
+    @patch("apps.destinations.portal.verified")
+    def test_current_plan_and_role_revalidated_after_dns_lookup(self, verify):
+        self.client.put(self.root, {**self.brand, "hostname": "hooks.example.com"}, format="json")
+
+        def downgrade(*_):
+            ProjectSubscription.objects.filter(project=self.project).update(plan_code="flex")
+            return True
+
+        verify.side_effect = downgrade
+        result = self.client.post(self.root, {"action": "verify"}, format="json")
+        self.assertEqual(result.status_code, 403, result.data)
+        self.assertIsNone(PortalBrand.objects.get().verified_until)
+        self.assertNotIn("dns_records", self.client.get(self.root).data["brand"])
+        ProjectSubscription.objects.filter(project=self.project).update(plan_code="team")
+
+        def remove_authority(*_):
+            AccountMembership.objects.filter(pk=self.member.pk).update(role="viewer")
+            return True
+
+        verify.side_effect = remove_authority
+        self.assertEqual(
+            self.client.post(self.root, {"action": "verify"}, format="json").status_code, 403
+        )
+        self.assertIsNone(PortalBrand.objects.get().verified_until)
+
+    @patch("apps.destinations.portal.verified")
+    def test_revoked_session_cannot_mark_domain_verified_after_dns_lookup(self, verify):
+        self.client.put(self.root, {**self.brand, "hostname": "hooks.example.com"}, format="json")
+
+        def revoke(*_):
+            ControlToken.objects.filter(pk=self.token.pk).update(revoked_at=timezone.now())
+            return True
+
+        verify.side_effect = revoke
+        response = self.client.post(self.root, {"action": "verify"}, format="json")
+        self.assertIn(response.status_code, (401, 403), response.data)
+        self.assertIsNone(PortalBrand.objects.get().verified_until)
+
+    def test_domain_connect_template_only_expands_current_ownership_record(self):
+        template = json.loads(
+            (
+                Path(__file__).resolve().parents[1]
+                / "docs/domain-connect/hookstride.com.portal-ownership.json"
+            ).read_text()
+        )
+        self.assertEqual(template["syncPubKeyDomain"], "hookstride.com")
+        self.assertFalse(template["syncBlock"])
+        self.assertTrue(template["hostRequired"])
+        (record,) = template["records"]
+        challenge = uuid4()
+        for host in ("hooks.example.com", "team.hooks.example.com"):
+            brand = SimpleNamespace(hostname=host, challenge=challenge)
+            manual = ownership_record(brand)
+            self.assertEqual(manual["type"], record["type"])
+            self.assertEqual(manual["name"], record["host"] + "." + host)
+            self.assertEqual(manual["value"], record["data"].replace("%challenge%", str(challenge)))
+            self.assertNotIn("pointsTo", record)
+
     def test_reject_foreign_destination_and_invalidate_after_receiver_change(self):
         other = Project.objects.create(account=self.project.account, name="Other", slug="other")
         receiver = Endpoint.objects.create(
@@ -184,3 +321,64 @@ class PortalTests(TestCase):
         self.assertEqual(self.client.put(self.root, payload, format="json").status_code, 403)
         PortalDomainTerm.objects.update(revoked_at=None, valid_until=timezone.now())
         self.assertFalse(self.client.get(self.root).data["domain_access"])
+
+
+@skipUnless(connection.vendor == "postgresql", "requires real PostgreSQL")
+class PortalDomainConcurrencyTests(TransactionTestCase):
+    def test_committed_membership_revocation_during_dns_lookup_prevents_verification(self):
+        cache.clear()
+        user = get_user_model().objects.create_user(username="portal-race-owner")
+        UserMFA.objects.create(user=user, confirmed_at=timezone.now())
+        account = Account.objects.create(name="Portal race", slug="portal-race")
+        member = AccountMembership.objects.create(user=user, account=account, role="owner")
+        project = Project.objects.create(account=account, name="Race", slug="race")
+        grant_test_team(account, project)
+        _, raw = ControlToken.issue(
+            user=user,
+            name="Dashboard session",
+            mfa_verified=True,
+            expires_at=timezone.now() + timedelta(minutes=30),
+        )
+        url = f"/control/v2/projects/{project.pk}/portal-sessions/"
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION="Bearer " + raw)
+        brand = client.put(
+            url,
+            {
+                "name": "Race",
+                "logo": "",
+                "accent": "#ab12ef",
+                "hostname": "hooks.example.com",
+            },
+            format="json",
+        )
+        self.assertEqual(brand.status_code, 200, brand.data)
+        started, released = ThreadEvent(), ThreadEvent()
+
+        def suspended_dns(*_):
+            started.set()
+            if not released.wait(10):
+                raise AssertionError("Fixture DNS observation timed out")
+            return True
+
+        def verify_request():
+            close_old_connections()
+            try:
+                worker = APIClient()
+                worker.credentials(HTTP_AUTHORIZATION="Bearer " + raw)
+                return worker.post(url, {"action": "verify"}, format="json").status_code
+            finally:
+                close_old_connections()
+
+        with (
+            patch("apps.destinations.portal.verified", side_effect=suspended_dns),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            future = pool.submit(verify_request)
+            try:
+                self.assertTrue(started.wait(10))
+                AccountMembership.objects.filter(pk=member.pk).update(role="viewer")
+            finally:
+                released.set()
+            self.assertEqual(future.result(timeout=10), 403)
+        self.assertIsNone(PortalBrand.objects.get(workspace=account).verified_until)

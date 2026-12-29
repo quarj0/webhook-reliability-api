@@ -173,7 +173,8 @@ def install(args):
         require(not any(c in password for c in "\r\n"), "Invalid password format.")
         pending[kind] = url
         if state != "t":
-            print(f"Provisioning restricted {kind} login.")
+            # Credential-bearing loop values must never reach progress logs.
+            print("Provisioning restricted polling login.")
             write(kind, kind + ".pending", url)
             create = "" if state else f"CREATE ROLE {role} LOGIN;\n"
             sql("BEGIN;\nSET LOCAL password_encryption='scram-sha-256';\n"
@@ -183,7 +184,7 @@ def install(args):
     sql(run("bash", str(HERE / "render-polling-role-install.sh"), target))
     for kind, url in pending.items():
         fn = "lease_runtime" if kind == "runtime" else kind
-        print(f"Verifying {kind} over TLS.")
+        print("Verifying restricted polling login over TLS.")
         role, password, _ = passwords[kind]
         public_url = url.replace(f"{role}:{quote(password, safe='')}@", f"{role}@")
         result = run("docker", "run", "--rm", "-i", "--network",
@@ -193,7 +194,7 @@ def install(args):
                      'read -r dsn; exec psql -XAtq "$dsn" -v ON_ERROR_STOP=1',
                      data=f"{password}\n{public_url}\n"
                           f"SELECT hookstride_data.polling_{fn}_ready('{target}');")
-        require(result == "t", f"{kind} readiness failed.")
+        require(result == "t", "Restricted polling login readiness failed.")
     write("runtime", "runtime.url", pending["runtime"])
     print("Checking transport guards and activating lease delivery.")
     sql(run("bash", str(HERE / "render-polling-transport-activate.sh"), target))
