@@ -17,6 +17,9 @@ export function useDestinationActions({
   const destinationWriteRef = useRef(false);
   const [secretReauthScope, setSecretReauthScope] = useState(null);
   const [secretAction, setSecretAction] = useState(null);
+  const [stepup, setStepup] = useState(null);
+  const [stepupCode, setStepupCode] = useState("");
+  const [stepupError, setStepupError] = useState("");
   const [uncertainRotation, setUncertainRotation] = useState({});
   const secretIdentity = useRef({scope:"", generation:0});
   const nextSecretScope = live && activeNav === "destinations" && liveResources.durableIdentity && liveResources.destinationPhase === "ready"
@@ -36,6 +39,7 @@ export function useDestinationActions({
       secretIdentity.current = {...secretIdentity.current,generation:secretIdentity.current.generation+1};
       setLiveSecrets({});
       setRevealedSecrets({});
+      setStepup(null); setStepupCode(""); setStepupError("");
     };
     const onVisibility = () => {
       if (document.visibilityState !== "visible") conceal();
@@ -61,7 +65,7 @@ export function useDestinationActions({
   }
 
   const rotationUnconfirmed = epId => uncertainRotation[nextSecretScope + ":" + epId] === true;
-  async function requestSecretAction(action, epId, revision) {
+  async function requestSecretAction(action, epId, revision, proof) {
     if (!live || !canDestination(action === "rotate" ? "rotate" : "reveal") ||
         (action === "rotate" && rotationUnconfirmed(epId)) ||
         destinationWriteRef.current || !activeProjectId || !nextSecretScope || secretIdentity.current.scope !== nextSecretScope) return;
@@ -78,10 +82,12 @@ export function useDestinationActions({
           destination_action: action === "rotate" ? "rotate" : "reveal",
           project_id:activeProjectId, destination_id:epId,
           ...(action === "rotate" ? {confirm:true, expected_updated_at:revision} : {}),
+          ...(proof ?? {}),
         }),
       });
       if (!current()) return;
       setSecretReauthScope(null);
+      setStepup(null); setStepupCode(""); setStepupError("");
       if (action === "rotate") {
         if (result?.id !== epId || !["pending","not_required"].includes(result?.projection_state))
           throw Error("Rotation outcome unavailable. Verify the current secret before trying again.");
@@ -108,10 +114,18 @@ export function useDestinationActions({
       }, 60000));
     } catch (e) {
       if (!current()) return;
-      if (e.code === "DESTINATION_REAUTH_REQUIRED") {
-        setSecretReauthScope(nextSecretScope);
+      if (e.code === "DESTINATION_REAUTH_REQUIRED" && ["email","totp"].includes(e.method)) {
+        const exactRevision = revision ?? endpoints.find(item=>item.id===epId)?.updatedAt;
+        if (!exactRevision) {triggerToast("Verification unavailable","Refresh the destination first.");return;}
+        setStepup({scope:nextSecretScope,generation,action,id:epId,revision:exactRevision,method:e.method});
+        setStepupCode(""); setStepupError("");
+      } else if (e.code === "DESTINATION_REAUTH_REQUIRED" || e.status === 401) {
+        setStepup(null); setSecretReauthScope(nextSecretScope);
         triggerToast("Fresh sign-in required", "Sign in again to verify this sensitive action.");
+      } else if (proof && e.code === "DESTINATION_VERIFICATION_INVALID") {
+        setStepupError("Invalid or expired code. Verify again or reopen this action.");
       } else if (action === "rotate") {
+        setStepup(null);setStepupCode("");setStepupError("");
         setUncertainRotation(prev => ({...prev,[nextSecretScope + ":" + epId]:true}));
         triggerToast("Rotation not confirmed",
           "Refresh and verify the current signing secret before trying again.");
@@ -125,6 +139,42 @@ export function useDestinationActions({
       setSecretAction(null);
     }
   }
+  const activeStepup = stepup?.scope === nextSecretScope &&
+    stepup.generation === secretIdentity.current.generation ? stepup : null;
+  if (stepup && !activeStepup) {setStepup(null);setStepupCode("");setStepupError("");}
+  const closeStepup = () => {
+    if (destinationWriteRef.current) return;
+    secretIdentity.current = {...secretIdentity.current,generation:secretIdentity.current.generation+1};
+    setStepup(null); setStepupCode(""); setStepupError("");
+  };
+  const startStepup = async () => {
+    const pending = activeStepup;
+    if (!pending || destinationWriteRef.current) return;
+    destinationWriteRef.current=true;setLiveDestinationBusy(true);setStepupError("");
+    try {
+      const result=await liveRequest("/api/dashboard/live",{method:"POST",body:JSON.stringify({
+        destination_action:"challenge", project_id:activeProjectId,destination_id:pending.id,
+        operation:pending.action==="rotate"?"rotate":"reveal",expected_updated_at:pending.revision,
+        ...(pending.action==="rotate"?{confirm:true}:{}),
+      })});
+      if (secretIdentity.current.scope!==pending.scope || secretIdentity.current.generation!==pending.generation) return;
+      if (result?.method!==pending.method || typeof result.challenge!=="string") throw Error("Verification unavailable.");
+      setStepup({...pending, challenge:result.challenge, expiresAt:Date.now()+300000});
+    } catch(e) {
+      if(secretIdentity.current.scope===pending.scope && secretIdentity.current.generation===pending.generation) {
+        if(e.status===401){setStepup(null);setSecretReauthScope(pending.scope);}
+        else setStepupError(e.status===429?"Wait a minute before requesting another code.":e.message);
+      }
+    } finally {destinationWriteRef.current=false;setLiveDestinationBusy(false);}
+  };
+  const submitStepup = async () => {
+    const pending=activeStepup;
+    if(!pending?.challenge || Date.now()>=pending.expiresAt) {setStepupError("Code expired. Reopen the action.");return;}
+    if(!new RegExp(pending.method==="totp"?"^[0-9]{6}$":"^[0-9]{8}$").test(stepupCode)) return;
+    const proof={challenge:pending.challenge,code:stepupCode};
+    setStepupCode("");setStepupError("");
+    await requestSecretAction(pending.action,pending.id,pending.revision,proof);
+  };
   const handleRevealEndpointSecret = epId => requestSecretAction("reveal", epId);
   const handleCopyEndpointSecret = epId => requestSecretAction("copy", epId);
 
@@ -399,6 +449,7 @@ export function useDestinationActions({
     canDestination, mutateDestination, handleToggleEndpoint,
     handleUpdateEndpointAutoReplay, handleRotateEndpointSecret, handleCreateDestination,
     handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret,
-    secretAction, rotationUnconfirmed, secretReauthRequired: !!nextSecretScope && secretReauthScope === nextSecretScope,
+    secretAction, rotationUnconfirmed, activeStepup, stepupCode, setStepupCode,
+    stepupError, startStepup, submitStepup, closeStepup, liveDestinationBusy, secretReauthRequired: !!nextSecretScope && secretReauthScope === nextSecretScope,
   };
 }

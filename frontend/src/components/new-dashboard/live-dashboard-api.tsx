@@ -61,7 +61,10 @@ export async function liveRequest(path, options = {}) {
         : "Backend request failed.",
     );
     error.status = response.status;
-    if (data?.code === "DESTINATION_REAUTH_REQUIRED") error.code = data.code;
+    if (["DESTINATION_REAUTH_REQUIRED","DESTINATION_VERIFICATION_INVALID"].includes(data?.code)) {
+      error.code = data.code;
+      if (["totp","email"].includes(data?.method)) error.method = data.method;
+    }
     throw error;
   }
   return data;

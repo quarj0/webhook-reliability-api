@@ -21,6 +21,7 @@ export function DestinationsSection({
   activeProjectId, setRevealedSecrets,
   handleRotateEndpointSecret, handleUpdateEndpointAutoReplay, copyToClipboard, copiedId,
   handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret, secretAction, rotationUnconfirmed, secretReauthRequired,
+  activeStepup, stepupCode, setStepupCode, stepupError, startStepup, submitStepup, closeStepup, liveDestinationBusy,
   testRequestIds,
 }) {
   const [policyDrafts, setPolicyDrafts] = useState({});
@@ -34,6 +35,35 @@ export function DestinationsSection({
   const testKey = testDestination ? `${testDestination.projectId}:${testDestination.id}` : null;
   return (
                 <div className="space-y-4">
+                  {live && activeStepup && (
+                    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/70"
+                      role="dialog" aria-modal="true" aria-labelledby="destination-stepup-title"
+                      onKeyDown={event=>{if(event.key==="Escape" && !liveDestinationBusy) closeStepup();}}>
+                      <form className="w-full max-w-sm rounded-xl border border-zinc-800 bg-[#111113] p-5 space-y-4"
+                        onSubmit={event=>{event.preventDefault(); if(activeStepup.challenge) void submitStepup(); else void startStepup();}}>
+                        <h2 id="destination-stepup-title" className="text-base font-semibold text-zinc-100">Verify signing-secret action</h2>
+                        <p className="text-xs text-zinc-400">
+                          {activeStepup.method==="totp" ? "Use your current authenticator code." : "Request a one-time code sent to your verified account email."}
+                          {" "}This verifies only your requested {activeStepup.action} action.
+                        </p>
+                        {activeStepup.challenge && <label className="block text-xs text-zinc-300">
+                          Verification code
+                          <input autoFocus type="password" inputMode="numeric" autoComplete="one-time-code"
+                            maxLength={activeStepup.method==="totp"?6:8} value={stepupCode}
+                            onChange={event=>setStepupCode(event.target.value.replace(/[^0-9]/g,""))}
+                            className="mt-1 w-full rounded border border-zinc-700 bg-[#09090b] p-2 text-zinc-100"/>
+                        </label>}
+                        {stepupError && <p role="alert" className="text-xs text-amber-300">{stepupError}</p>}
+                        <div className="flex justify-end gap-2">
+                          <button type="button" disabled={liveDestinationBusy} onClick={closeStepup} className="rounded border border-zinc-700 px-3 py-2 text-xs text-zinc-300">Cancel</button>
+                          <button type="submit" disabled={liveDestinationBusy || (!!activeStepup.challenge && stepupCode.length!==(activeStepup.method==="totp"?6:8))}
+                            className="rounded bg-indigo-600 px-3 py-2 text-xs text-white disabled:opacity-50">
+                            {liveDestinationBusy?"Verifying…":activeStepup.challenge?"Verify and "+activeStepup.action:activeStepup.method==="email"?"Send verification code":"Continue with authenticator"}
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  )}
                   {live && secretReauthRequired && <div role="status" className="rounded-lg border border-zinc-800 p-3 text-xs text-zinc-300">
                     Sign in again to verify sensitive signing-secret actions. <a className="underline text-indigo-400" href={"/login?next=" + encodeURIComponent("/dashboard?mode=production&section=destinations&destination_project=" + activeProjectId)}>Sign in again</a>
                   </div>}

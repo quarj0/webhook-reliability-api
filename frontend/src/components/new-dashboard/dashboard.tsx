@@ -739,6 +739,7 @@ function EnvironmentDashboard({
     handleRotateEndpointSecret,
     handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret,
     secretAction, rotationUnconfirmed, secretReauthRequired,
+    activeStepup, stepupCode, setStepupCode, stepupError, startStepup, submitStepup, closeStepup, liveDestinationBusy,
     handleCreateDestination,
   } = useDestinationActions({
     live,
@@ -971,6 +972,7 @@ function EnvironmentDashboard({
     handleRotateEndpointSecret,
     handleRevealEndpointSecret, handleCopyEndpointSecret, hideEndpointSecret,
     secretAction, rotationUnconfirmed, secretReauthRequired,
+    activeStepup, stepupCode, setStepupCode, stepupError, startStepup, submitStepup, closeStepup, liveDestinationBusy,
     handleCreateDestination,
     handleCreateProject,
     handleConfirmDeleteProject,

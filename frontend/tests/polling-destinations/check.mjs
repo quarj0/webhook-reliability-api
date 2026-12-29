@@ -38,15 +38,22 @@ const fixture=createServer(async(req,res)=>{
     badProgress?{...event,polling:{...event.polling,state:'queued'}}:event;
   if(url.pathname===historyRoot)return send(200,{count:1,next:null,previous:null,results:[historyEvent]});
   if(url.pathname===historyRoot+eventId+'/')return send(200,{...historyEvent,attempts:fakeAttempts?[{attempt_number:1,created_at:timestamp}]:[],payload:{fixture:true}});
+  if(url.pathname.endsWith('/dashboard-secret-challenge/')){
+    let raw='';for await(const chunk of req)raw+=chunk;
+    const body=JSON.parse(raw);hmacCalls.push({path:url.pathname,body});
+    assert.deepEqual(body,{operation:'reveal',expected_updated_at:hmacRevision});
+    return send(201,{challenge:'99999999-9999-9999-9999-999999999999',method:'email',expires_in:300});
+  }
   if(url.pathname.endsWith('/dashboard-reveal-secret/') || url.pathname.endsWith('/dashboard-rotate-secret/')){
     if(req.method==='OPTIONS')return send(200,{},{Allow:'POST, OPTIONS'});
     let raw='';for await(const chunk of req)raw+=chunk;
     const body=JSON.parse(raw);hmacCalls.push({path:url.pathname,body});
     if(role==='viewer')return send(403,{});
     if(!url.pathname.startsWith(root+http.id+'/'))return send(404,{});
-    if(reauth)return send(403,{code:'DESTINATION_REAUTH_REQUIRED',detail:'Sign in again'});
+    if(reauth&&!body.challenge)return send(403,{code:'DESTINATION_REAUTH_REQUIRED',detail:'Verify',...(reauth==='email'?{method:'email'}:{})});
     if(url.pathname.endsWith('/dashboard-reveal-secret/')){
-      assert.deepEqual(body,{});
+      if(reauth==='email')assert.deepEqual(body,{challenge:'99999999-9999-9999-9999-999999999999',code:'12345678'});
+      else assert.deepEqual(body,{});
       return send(200,{endpoint:http.id,signing_secret:hmacSecret});
     }
     if(body.confirm!==true || body.expected_updated_at!==hmacRevision)return send(409,{});
@@ -148,6 +155,16 @@ try{
   revealed=await secretAction('reveal');assert.equal(revealed.status,200);
   assert.equal(revealed.headers.get('cache-control'),'private, no-store');
   assert.deepEqual(await revealed.json(),{id:http.id,signing_secret:hmacSecret});
+  reauth='email';
+  let step=await secretAction('reveal');
+  assert.equal(step.status,403);assert.equal((await step.json()).method,'email');
+  step=await secretAction('challenge',{operation:'reveal',expected_updated_at:hmacRevision});
+  assert.equal(step.status,201);assert.equal(step.headers.get('cache-control'),'private, no-store');
+  const challenge=(await step.json()).challenge;
+  assert.equal((await secretAction('reveal',{challenge,code:'bad'})).status,400);
+  step=await secretAction('reveal',{challenge,code:'12345678'});
+  assert.equal(step.status,200);assert.equal((await step.json()).signing_secret,hmacSecret);
+  reauth=false;
   const rotatePayload={confirm:true,expected_updated_at:timestamp};
   assert.equal((await secretAction('rotate',{...rotatePayload,confirm:false})).status,400);
   const rotation=await secretAction('rotate',rotatePayload);assert.equal(rotation.status,200);
