@@ -21,7 +21,7 @@ export async function destinationRegistrationReplayFixture(req,res) {
     trigger:"successful_delivery",eligible_failure:"receiver_http_5xx",configurable:available,
     plan_max_replays_per_event:cap,available_triggers:triggers,destinations:state.policy?[state.policy]:[]};
   if(req.method==="GET"&&req.url==="/control/v2/me/"){
-    reply(res,200,{user:{id:12,public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:"fixture@example.invalid"},
+    reply(res,200,{user:{id:12,public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:"fixture@example.invalid",first_name:"Registration",last_name:"Fixture"},
       memberships:[{account_id:workspace,account_name:"Fixture",role}]});return true;
   }
   if(req.method==="GET"&&req.url==="/control/v2/projects/?environment=production"){

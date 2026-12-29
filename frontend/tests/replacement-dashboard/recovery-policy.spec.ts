@@ -187,6 +187,8 @@ for (const scenario of ["team","flex","inherit"]) test(`registration saves ${sce
       if(request.method()==="POST" && new URL(request.url()).pathname==="/api/dashboard/live")writes.push(request.postDataJSON());
     });
     await page.goto(registrationSite+"/dashboard?mode=production&section=destinations");
+    await expect(page).toHaveURL(/\/dashboard\?mode=production&section=destinations/);
+    await expect(page.locator(".hs-dashboard main")).toBeVisible();
     await page.getByRole("button",{name:"Register Destination",exact:true}).click();
     const dialog=page.getByRole("dialog",{name:"Register Outbound Destination"});
     const toggle=dialog.getByRole("button",{name:"Enable automatic outage replay"});
@@ -225,6 +227,8 @@ for(const scenario of ["flex","free","unavailable","viewer"])test(`registration 
   try{
     await context.addCookies([{name:"hookstride_web_session",value:registrationCookie(scenario),url:registrationSite,httpOnly:true}]);
     const page=await context.newPage();await page.goto(registrationSite+"/dashboard?mode=production&section=destinations");
+    await expect(page).toHaveURL(/\/dashboard\?mode=production&section=destinations/);
+    await expect(page.locator(".hs-dashboard main")).toBeVisible();
     if(scenario==="free"||scenario==="unavailable"){
       await page.getByRole("button",{name:"Register Destination",exact:true}).click();
       const dialog=page.getByRole("dialog",{name:"Register Outbound Destination"});
