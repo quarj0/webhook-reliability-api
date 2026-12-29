@@ -8,7 +8,6 @@ from uuid import UUID
 
 import httpx
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
@@ -18,7 +17,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
-from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.billing.ingress_capacity import (
@@ -28,11 +27,16 @@ from apps.billing.ingress_capacity import (
 )
 from apps.billing.reference_capacity import get_or_create_binding, reference_capacity
 from apps.billing.workspace_entitlements import workspace_entitlement
-from apps.controlplane.access import get_project_membership, require_role
-from apps.controlplane.authentication import ControlPlaneTokenAuthentication
+from apps.controlplane.access import (
+    get_project_membership,
+    lock_project_control_actor,
+    reauthenticate_control_actor,
+    require_role,
+    revalidate_project_control_actor,
+)
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.go_project_sync import go_pilot_disabled_reason
-from apps.controlplane.models import AccountMembership, ControlToken
+from apps.controlplane.models import AccountMembership
 from apps.events.go_history import uses_go_history
 from apps.ingress.models import (
     EventRoute,
@@ -45,7 +49,7 @@ from apps.ingress.models import (
 from apps.ingress.native_setup import NATIVE_SETUP_HEADER, NATIVE_SETUP_PROVIDERS
 from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 from apps.ingress.verification import valid_event_pattern, valid_match_path
-from apps.webhooks.models import Account, Endpoint, Project
+from apps.webhooks.models import Endpoint, Project
 
 _ingress_edge = httpx.Client(timeout=1.0, follow_redirects=False, trust_env=False)
 
@@ -233,46 +237,15 @@ def _project(request, project_id, *, write=False):
 
 
 def _reauth_resource_token(request):
-    result = ControlPlaneTokenAuthentication().authenticate(request)
-    if (result is None or result[0].pk != request.user.pk
-            or result[1].pk != getattr(request.auth, "pk", None)):
-        raise AuthenticationFailed("Invalid or expired control-plane token.")
-    return result
+    return reauthenticate_control_actor(request)
 
 
 def _fresh_resource_read(request, project):
-    result = _reauth_resource_token(request)
-    current, _ = get_project_membership(result[0], project.pk)
-    if (current.account_id != project.account_id
-            or current.environment != project.environment
-            or current.django_admission_epoch != project.django_admission_epoch):
-        raise PermissionDenied("The project scope changed.")
+    revalidate_project_control_actor(request,project)
 
 
 def _locked_resource_project(request, project):
-    # Existing resource mutations are serialized with account/project
-    # admission and current actor/token/member revocation, never stale auth.
-    user = get_object_or_404(get_user_model().objects.select_for_update(no_key=True),
-                             pk=request.user.pk, is_active=True)
-    get_object_or_404(Account.objects.select_for_update(no_key=True),
-                      pk=project.account_id, is_active=True)
-    current = get_object_or_404(Project.objects.select_for_update(no_key=True),
-                                pk=project.pk, account_id=project.account_id,
-                                is_active=True, environment=project.environment)
-    if current.django_admission_epoch != project.django_admission_epoch:
-        raise PermissionDenied("The project scope changed.")
-    membership = get_object_or_404(AccountMembership.objects.select_for_update(no_key=True),
-                                   account_id=current.account_id,user=user,is_active=True)
-    require_role(membership, AccountMembership.Role.DEVELOPER)
-    token = ControlToken.objects.select_for_update(no_key=True).filter(
-        pk=getattr(request.auth,"pk",None),user=user,
-    ).first()
-    if token is None:
-        raise AuthenticationFailed("Invalid or expired control-plane token.")
-    result = _reauth_resource_token(request)
-    if (result[0].pk,result[1].pk) != (user.pk,token.pk):
-        raise AuthenticationFailed("Invalid or expired control-plane token.")
-    return current
+    return lock_project_control_actor(request,project)
 
 
 def _source_volume_current(project, sources, end):
