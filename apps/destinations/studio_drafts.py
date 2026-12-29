@@ -186,9 +186,12 @@ def _locked_scope(request, project_id):
         pk=member.pk, user_id=request.user.pk, account_id=project.account_id, is_active=True,
     )
     require_role(member, AccountMembership.Role.DEVELOPER)
-    token = ControlToken.objects.select_for_update(nowait=True, of=("self",)).select_related("user").filter(
-        pk=token.pk, user_id=member.user_id, name="Dashboard session", purpose="",
-    ).first()
+    token = (
+        ControlToken.objects.select_for_update(nowait=True, of=("self",))
+        .select_related("user").filter(
+            pk=token.pk, user_id=member.user_id, name="Dashboard session", purpose="",
+        ).first()
+    )
     if token is None or not token.is_usable():
         raise AuthenticationFailed("Invalid or revoked dashboard session.")
     if token.login_method == ControlToken.LoginMethod.SAML:
@@ -265,8 +268,8 @@ class StudioDraftView(ControlPlaneAuthenticatedView):
             return rejection
         expected = value.pop("revision")
         destination = get_object_or_404(
-            Endpoint.objects.select_for_update(nowait=True), pk=value["destination"], project=project,
-            is_active=True, transport=Endpoint.Transport.HTTP,
+            Endpoint.objects.select_for_update(nowait=True), pk=value["destination"],
+            project=project, is_active=True, transport=Endpoint.Transport.HTTP,
         )
         row = StudioDraft.objects.select_for_update(nowait=True).filter(
             membership=member, project=project,

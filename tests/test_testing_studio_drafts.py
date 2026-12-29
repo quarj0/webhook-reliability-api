@@ -155,6 +155,7 @@ def test_testing_draft_scope_revision_and_modes_remain_exact(scope):
 @pytest.mark.django_db(transaction=True)
 def test_competing_workspace_lock_cannot_deadlock_or_commit_either_draft(scope):
     from concurrent.futures import ThreadPoolExecutor
+
     from django.db import connection, connections, transaction
 
     if connection.vendor != "postgresql":
