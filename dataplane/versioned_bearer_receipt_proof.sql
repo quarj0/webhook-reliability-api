@@ -320,7 +320,7 @@ $projection$;
 REVOKE ALL ON FUNCTION hookstride_data.versioned_bearer_projection_matches(uuid,uuid,uuid,uuid,uuid,bytea,boolean) FROM PUBLIC;
 
 CREATE FUNCTION hookstride_data.record_versioned_bearer_projections(
- tenant uuid,workspace uuid,target uuid,generation bigint,expected_inbound jsonb
+ tenant uuid,workspace uuid,target uuid,requested_generation bigint,expected_inbound jsonb
 ) RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog AS $publish$
 DECLARE src record; profile hookstride_data.versioned_bearer_source_profiles%ROWTYPE;
  activation uuid; encrypted_digest bytea; observed hookstride_data.versioned_bearer_projection_proofs%ROWTYPE;
@@ -341,7 +341,7 @@ BEGIN
       JOIN hookstride_data.workspace_intake_projects b ON b.project_id=p.id AND b.workspace_id=receipt.workspace_id
       JOIN public.webhooks_project s ON s.id=p.id AND s.account_id=b.workspace_id
       WHERE p.id=tenant AND b.workspace_id=workspace AND receipt.target_id=target
-        AND receipt.generation=generation AND receipt.transaction_id=pg_current_xact_id()
+        AND receipt.generation=requested_generation AND receipt.transaction_id=pg_current_xact_id()
         AND receipt.expires_at=p.config_expires_at AND receipt.expires_at>clock_timestamp()
         AND p.active AND s.is_active AND p.environment='production' AND s.environment='production')
  THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer projection receipt unavailable'; END IF;
@@ -365,7 +365,7 @@ BEGIN
    INSERT INTO hookstride_data.versioned_bearer_projection_proofs(
       source_id,project_id,workspace_id,target_id,activation_id,config_generation,source_revision,
       source_ciphertext_sha256,snapshot_sha256,publication_xid)
-   VALUES(src.id,tenant,workspace,target,activation,generation,profile.source_revision,
+   VALUES(src.id,tenant,workspace,target,activation,requested_generation,profile.source_revision,
      profile.ciphertext_sha256,encrypted_digest,pg_current_xact_id())
    ON CONFLICT(source_id) DO UPDATE SET activation_id=EXCLUDED.activation_id,
       config_generation=EXCLUDED.config_generation,source_revision=EXCLUDED.source_revision,
