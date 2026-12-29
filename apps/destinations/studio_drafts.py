@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 import os
+from functools import wraps
 from uuid import uuid4
 
 from cryptography.exceptions import InvalidTag
@@ -11,8 +12,8 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import DatabaseError, transaction
-from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
@@ -21,7 +22,6 @@ from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
-from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.base import ControlPlaneAuthenticatedView
@@ -151,27 +151,42 @@ def _decrypt(member, project, row, *, environment=None, fields=None):
     raise ValueError("Studio draft unavailable")
 
 
+def draft_transaction(view):
+    """Only retry contention after the entire preference transaction rolls back."""
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        try:
+            with transaction.atomic():
+                return view(*args, **kwargs)
+        except DatabaseError as exc:
+            if getattr(exc.__cause__, "sqlstate", None) not in {"55P03", "40P01"}:
+                raise
+            return Response({"code": "STUDIO_DRAFT_BUSY",
+                             "detail": "Studio configuration is temporarily busy."}, status=503)
+    return wrapped
+
+
 def _locked_scope(request, project_id):
     token = request.auth
     if not isinstance(token, ControlToken) or token.name != "Dashboard session" or token.purpose:
         raise PermissionDenied("Sign in to the dashboard to use a saved Studio draft.")
     project, member = get_project_membership(request.user, project_id)
     require_role(member, AccountMembership.Role.DEVELOPER)
-    try:
-        lock_workspace(project.account_id, require_active=True)
-    except Account.DoesNotExist:
-        raise Http404 from None
+    get_object_or_404(get_user_model().objects.select_for_update(nowait=True),
+                      pk=request.user.pk, is_active=True)
+    get_object_or_404(Account.objects.select_for_update(no_key=True, nowait=True),
+                      pk=project.account_id, is_active=True)
     project = get_object_or_404(
-        Project.objects.select_for_update(),
+        Project.objects.select_for_update(nowait=True),
         pk=project_id, account_id=project.account_id, is_active=True,
         environment=Project.Environment.PRODUCTION,
     )
     member = get_object_or_404(
-        AccountMembership.objects.select_for_update(),
+        AccountMembership.objects.select_for_update(nowait=True),
         pk=member.pk, user_id=request.user.pk, account_id=project.account_id, is_active=True,
     )
     require_role(member, AccountMembership.Role.DEVELOPER)
-    token = ControlToken.objects.select_for_update().select_related("user").filter(
+    token = ControlToken.objects.select_for_update(nowait=True, of=("self",)).select_related("user").filter(
         pk=token.pk, user_id=member.user_id, name="Dashboard session", purpose="",
     ).first()
     if token is None or not token.is_usable():
@@ -211,7 +226,7 @@ class StudioDraftView(ControlPlaneAuthenticatedView):
         return response
 
     @extend_schema(responses={200: dict, 403: dict, 404: dict, 503: dict})
-    @transaction.atomic
+    @draft_transaction
     def get(self, request, project_id):
         project, member, actor = _locked_scope(request, project_id)
         if request.query_params or "X-Hookstride-Delivery-Key" in request.headers:
@@ -234,7 +249,7 @@ class StudioDraftView(ControlPlaneAuthenticatedView):
     @extend_schema(request=StudioDraftInput, responses={
         200: dict, 400: dict, 403: dict, 404: dict, 409: dict, 429: dict, 503: dict,
     })
-    @transaction.atomic
+    @draft_transaction
     def put(self, request, project_id):
         project, member, actor = _locked_scope(request, project_id)
         if (
@@ -250,10 +265,10 @@ class StudioDraftView(ControlPlaneAuthenticatedView):
             return rejection
         expected = value.pop("revision")
         destination = get_object_or_404(
-            Endpoint.objects.select_for_update(), pk=value["destination"], project=project,
+            Endpoint.objects.select_for_update(nowait=True), pk=value["destination"], project=project,
             is_active=True, transport=Endpoint.Transport.HTTP,
         )
-        row = StudioDraft.objects.select_for_update().filter(
+        row = StudioDraft.objects.select_for_update(nowait=True).filter(
             membership=member, project=project,
         ).first()
         if expected != (row.revision if row else None):

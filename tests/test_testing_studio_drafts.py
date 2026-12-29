@@ -148,3 +148,52 @@ def test_testing_draft_scope_revision_and_modes_remain_exact(scope):
     assert not draft_models.StudioDraft.objects.exists()
     project.delete()
     assert not draft_models.TestingStudioDraft.objects.exists()
+
+
+
+@pytest.mark.django_db(transaction=True)
+def test_competing_workspace_lock_cannot_deadlock_or_commit_either_draft(scope):
+    from concurrent.futures import ThreadPoolExecutor
+    from django.db import connection, connections, transaction
+
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL row locks required")
+    account, user, member, project, destination, _ = scope
+    live = Project.objects.create(account=account, name="Live", slug="live")
+    endpoint = Endpoint.objects.create(project=live, name="Receiver", url="https://fixture.invalid")
+    live_client, _ = browser(account, user, environment="production")
+    simulated_client, _ = browser(account, user)
+    cases = [
+        (live_client, f"/control/v2/projects/{live.pk}/studio-draft/", {
+            "revision": None, "destination": str(endpoint.pk), "event_type": "fixture.test",
+            "payload_json": "{}",
+        }),
+        (simulated_client, url(account, project), {
+            "revision": None, "mode": "destination", "target": str(destination.pk),
+            "event_type": "fixture.test", "payload_json": "{}", "http_status": 503,
+        }),
+    ]
+
+    def attempt(client, path, draft):
+        try:
+            response = client.put(path, draft, format="json")
+            return response.status_code, response.data, response["Cache-Control"]
+        finally:
+            connections.close_all()
+
+    # Model a delivery transaction holding workspace first, while each
+    # preference takes user first. The draft must release that user lock
+    # without waiting for the workspace (and therefore potential deadlock).
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for client, path, draft in cases:
+            with transaction.atomic():
+                Account.objects.select_for_update().get(pk=account.pk)
+                status, body, cache = pool.submit(attempt, client, path, draft).result(timeout=8)
+                assert status == 503
+                assert body["code"] == "STUDIO_DRAFT_BUSY"
+                assert cache == "private, no-store"
+                get_user_model().objects.select_for_update(nowait=True).get(pk=user.pk)
+    assert not draft_models.StudioDraft.objects.exists()
+    assert not draft_models.TestingStudioDraft.objects.exists()
+    for client, path, draft in cases:
+        assert client.put(path, draft, format="json").status_code == 200

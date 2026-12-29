@@ -4,7 +4,6 @@ import binascii
 import json
 from uuid import uuid4
 
-from django.db import transaction
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
@@ -29,6 +28,7 @@ from .studio_drafts import (
     StudioDraftThrottle,
     _decrypt,
     _encrypt,
+    draft_transaction,
     reject_draft_credentials,
 )
 
@@ -70,10 +70,10 @@ def _locked_scope(request, workspace_id, project_id):
     token = request.auth
     if not isinstance(token, ControlToken) or token.name != "Dashboard session" or token.purpose:
         raise PermissionDenied("Sign in to the dashboard to use your Testing draft.")
-    workspace, _ = _workspace(request, workspace_id, SIMULATORS)
-    project = _project(workspace, project_id)
+    workspace, _ = _workspace(request, workspace_id, SIMULATORS, nowait=True)
+    project = _project(workspace, project_id, nowait=True)
     membership = get_object_or_404(
-        AccountMembership.objects.select_for_update(),
+        AccountMembership.objects.select_for_update(nowait=True),
         account=workspace, user_id=request.user.pk, is_active=True,
     )
     fresh = ControlPlaneTokenAuthentication().authenticate(request, touch_last_used=False)
@@ -103,7 +103,7 @@ class TestingStudioDraftView(TestingWorkspaceView):
     throttle_classes = [StudioDraftThrottle]
 
     @extend_schema(responses={200: dict, 403: dict, 404: dict, 503: dict})
-    @transaction.atomic
+    @draft_transaction
     def get(self, request, workspace_id, project_id):
         project, membership, receipt = _locked_scope(request, workspace_id, project_id)
         if request.query_params or "X-Hookstride-Delivery-Key" in request.headers:
@@ -126,7 +126,7 @@ class TestingStudioDraftView(TestingWorkspaceView):
     @extend_schema(request=TestingDraftInput, responses={
         200: dict, 400: dict, 403: dict, 404: dict, 409: dict, 429: dict, 503: dict,
     })
-    @transaction.atomic
+    @draft_transaction
     def put(self, request, workspace_id, project_id):
         project, membership, receipt = _locked_scope(request, workspace_id, project_id)
         if (
@@ -142,11 +142,11 @@ class TestingStudioDraftView(TestingWorkspaceView):
             return rejection
         expected = draft.pop("revision")
         target = get_object_or_404(
-            _MODELS[draft["mode"]].objects.select_for_update(),
+            _MODELS[draft["mode"]].objects.select_for_update(nowait=True),
             project=project, pk=draft["target"], is_active=True,
         )
         draft["target"] = str(target.pk)
-        row = TestingStudioDraft.objects.select_for_update().filter(
+        row = TestingStudioDraft.objects.select_for_update(nowait=True).filter(
             membership=membership, project=project,
         ).first()
         if expected != (row.revision if row else None):
