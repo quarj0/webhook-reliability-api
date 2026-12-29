@@ -23,6 +23,7 @@ urlpatterns = [
     *legacy_webhook_urlpatterns(),
     path("", include("config.testing_workspace_urls")),
     path("", include("config.studio_draft_urls")),
+    path("", include("config.destination_secret_urls")),
     *control_urlpatterns(),
     path(
         "billing/webhooks/paystack/", paystack_webhook, name="billing-paystack-webhook"
