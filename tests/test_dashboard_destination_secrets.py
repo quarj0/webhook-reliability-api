@@ -96,8 +96,10 @@ class DashboardDestinationSecretsTests(DashboardDestinationSecretsFixture, TestC
             "confirm": "true", "expected_updated_at": revision.isoformat(),
         }, format="json", secure=True)
         self.assertEqual(unconfirmed.status_code, 400)
-        rotated=self.rotate(revision)
+        with override_settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)):
+            rotated = self.rotate(revision)
         self.assertEqual(rotated.status_code,200,rotated.data)
+        self.assertEqual(rotated.data["projection_state"], "pending")
         self.assertNotIn("signing_secret",rotated.data)
         self.assertEqual(rotated["Cache-Control"],"private, no-store")
         self.endpoint.refresh_from_db()
@@ -133,7 +135,10 @@ class DashboardDestinationSecretsTests(DashboardDestinationSecretsFixture, TestC
             self.assertEqual(response.status_code, 403, response.data)
             self.endpoint.refresh_from_db()
             self.assertEqual(self.endpoint.signing_secret, original)
-        self.assertEqual(self.rotate().status_code, 200)
+        with override_settings(GO_DASHBOARD_PROJECT_ID=""):
+            rotated = self.rotate()
+        self.assertEqual(rotated.status_code, 200)
+        self.assertEqual(rotated.data["projection_state"], "not_required")
         self.endpoint.refresh_from_db()
         current = self.endpoint.signing_secret
         self.authenticate(name="Named management token", deferred=False, login_method=None)

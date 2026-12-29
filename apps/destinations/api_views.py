@@ -380,7 +380,7 @@ class DestinationDashboardRotateSecretView(DashboardDestinationSecretView):
             "updated_at": endpoint.updated_at,
             # Source commit is not proof that the asynchronous Go projection
             # has consumed the new signing configuration.
-            "projection_state": "pending" if project.django_admission_epoch else "not_required",
+            "projection_state": "pending" if uses_go_history(project) else "not_required",
         })
 
 
