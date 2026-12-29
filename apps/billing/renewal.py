@@ -60,6 +60,13 @@ def note_absent_checkout(reference, identity):
             lock_workspace(record.subscription.project.account_id)
             record.checkout_absent_at = timezone.now()
             record.save(update_fields=["checkout_absent_at"])
+            sub = ProjectSubscription.objects.select_for_update().get(pk=record.subscription_id)
+            if (sub.metadata or {}).get("renewal_reference") == reference:
+                metadata = dict(sub.metadata)
+                metadata.pop("renewal_reference", None)
+                metadata.pop("renewal_consent", None)
+                sub.metadata = metadata
+                sub.save(update_fields=["metadata", "updated_at"])
 
 
 def _unresolved_event_payment_records():

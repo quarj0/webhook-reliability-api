@@ -252,3 +252,34 @@ class UsdCheckoutTests(TestCase):
         self.rate.side_effect = cancel_and_return_rate
         self.assertIsNone(reserve_renewal(sub.pk))
         self.assertEqual(BillingRecord.objects.count(), 1)
+
+    def test_unissued_consent_blocks_only_until_confirmed_absent(self):
+        from cryptography.fernet import Fernet
+
+        from apps.billing.renewal import checkout_integration_identity, note_absent_checkout
+
+        with override_settings(PAYSTACK_RENEWAL_ENCRYPTION_KEY=Fernet.generate_key().decode()):
+            def start():
+                quote = self.quote(plan_code="team").json()
+                return self.client.post(
+                    f"{self.url}/usd-checkout/",
+                    {"quote_id": quote["quote_id"], "renew_team": True},
+                    format="json", secure=True,
+                )
+            with patch(f"{API}._paystack", side_effect=ValueError):
+                start()
+            old = BillingRecord.objects.get()
+            identity = checkout_integration_identity()
+            note_absent_checkout(old.external_id, identity)
+            self.assertEqual(start().status_code, 409)
+            BillingRecord.objects.filter(pk=old.pk).update(
+                created_at=timezone.now() - timedelta(hours=2),
+            )
+            note_absent_checkout(old.external_id, identity)
+            with patch(f"{API}._paystack", return_value={
+                "authorization_url": "https://checkout.paystack.com/test-session",
+            }):
+                self.assertEqual(start().status_code, 201)
+            new = BillingRecord.objects.exclude(pk=old.pk).get()
+            note_absent_checkout(old.external_id, identity)
+            self.assertEqual(new.subscription.metadata["renewal_reference"], new.external_id)
