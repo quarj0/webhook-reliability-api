@@ -275,6 +275,15 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
             with self.assertRaises(Error) as denied:
                 role.execute("SELECT * FROM hookstride_data.versioned_bearer_proof_runtime")
             self.assertEqual(denied.exception.sqlstate,"42501")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """SELECT count(*) FROM hookstride_data.versioned_billing_service_observation
+                   WHERE kind='bearer_inbound' AND login_oid=%s::regrole::oid
+                     AND target_id=%s AND runtime_manifest_digest=%s
+                     AND observed_at<=clock_timestamp() AND expires_at>clock_timestamp()""",
+                (login,qa.target,manifest),
+            )
+            self.assertEqual(cursor.fetchone(),(1,))
         owner=verified_user(
             email="bearer-atomic-admission@example.invalid",workspace_name="Bearer atomic fixture",
         )

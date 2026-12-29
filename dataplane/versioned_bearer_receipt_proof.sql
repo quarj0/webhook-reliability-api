@@ -951,6 +951,17 @@ ALTER TABLE hookstride_data.versioned_billing_role_commission
  'polling_runtime','polling_publisher','polling_control','inbound_scope','mtls_publisher',
  'mtls_inbound_publisher','mtls_listener','mtls_writer','hold_worker',
  'private_control_listener','private_control_writer','bearer_inbound'));
+-- Physical TLS identity records the exact commissioned service audience.
+-- Keep the baseline readiness matrix unchanged until the separate bearer
+-- edge is commissioned, but allow its real (not fabricated) observation.
+ALTER TABLE hookstride_data.versioned_billing_service_observation
+ DROP CONSTRAINT versioned_billing_service_observation_kind_check;
+ALTER TABLE hookstride_data.versioned_billing_service_observation
+ ADD CONSTRAINT versioned_billing_service_observation_kind_check CHECK(kind IN(
+ 'base','router','outbound','inbound','event_scope','custom_scope','replay_worker','replay_publisher',
+ 'polling_runtime','polling_publisher','polling_control','inbound_scope','mtls_publisher',
+ 'mtls_inbound_publisher','mtls_listener','mtls_writer','hold_worker',
+ 'private_control_listener','private_control_writer','bearer_inbound'));
 
 CREATE FUNCTION hookstride_data.versioned_bearer_admission_role_commissioned(require_fresh boolean)
 RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $role$
