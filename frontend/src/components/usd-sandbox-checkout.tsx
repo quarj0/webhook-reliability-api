@@ -53,6 +53,7 @@ type Props = {
 
 export function useSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain, blocked, checkoutReturnKey }: Props) {
   const [amount, setAmount] = useState<string | null>(null);
+  const [consentQuote, setConsentQuote] = useState<string | null>(null);
   const [quote, setQuote] = useState<{ offer: UsdOffer; details: UsdQuote } | null>(null);
   const [busy, setBusy] = useState(false);
   const [unknown, setUnknown] = useState(false);
@@ -97,6 +98,7 @@ export function useSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
         setNotice("Could not get an exact charge. Try requesting a new quote.");
         return;
       }
+      setConsentQuote(null);
       setQuote({ offer, details });
     } catch {
       setNotice("Could not get an exact charge. Try requesting a new quote.");
@@ -120,7 +122,10 @@ export function useSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
     try {
       const response = await fetch(base + "/usd-checkout", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quote_id: quote.details.quote_id }),
+        body: JSON.stringify({
+          quote_id: quote.details.quote_id,
+          ...(quote.details.teamRenewalAvailable && consentQuote === quote.details.quote_id ? {renew_team:true} : {}),
+        }),
       });
       if (response.status === 409) {
         setQuote(null);
@@ -158,7 +163,17 @@ export function useSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
         <p>USD price: <strong>{dollars(quote.offer)}</strong></p>
         <p>Paystack charge: <strong>{formatMoney("GHS", quote.details.amount_minor / 100)}</strong></p>
         <p className="text-zinc-400">Paystack test mode. No real charge.</p>
-        {quote.offer.plan_code === "team" && (
+        {quote.details.teamRenewalAvailable ? (
+          <label className="flex items-start gap-2 rounded-lg border border-zinc-800 p-3">
+            <input type="checkbox" className="mt-1" disabled={disabled}
+              checked={consentQuote === quote.details.quote_id}
+              onChange={e => setConsentQuote(e.target.checked ? quote.details.quote_id : null)} />
+            <span>Automatically renew Team every 30 days using my verified reusable card.
+              {" "}I authorize {formatMoney("GHS", quote.details.amount_minor / 100)} per renewal until cancelled.
+              {" "}We recalculate the GHS amount from {dollars(quote.offer)} each period.
+              If either price changes, automatic renewal stops and I must confirm a new checkout.</span>
+          </label>
+        ) : quote.offer.plan_code === "team" && (
           <p className="text-zinc-400">This checkout does not enable automatic renewal.</p>
         )}
         <p className="text-zinc-400">

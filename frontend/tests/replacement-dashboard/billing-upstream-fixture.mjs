@@ -73,6 +73,15 @@ export async function billingFixture(request, response) {
     stopped.add(scenario);
     return send(200,{...teamChange,renewal_configured:false,renewal_enabled:false,renewal_consent_pending:false});
   }
+  if (scenario === "nonrenewing" && request.method === "POST") {
+    if (request.url === root+"billing/usd-quote/") return send(201,{
+      rates_attribution_url:"https://www.exchangerate-api.com",plan_code:"team",flex_bundles:1,
+      list_amount_minor:3500,list_currency:"USD",credits_per_purchase:0,monthly_event_quota:250000,
+      quote_id:"11111111-1111-1111-1111-111111111111",currency:"GHS",amount_minor:42000,
+      expires_at:new Date(Date.now()+300000).toISOString(),team_renewal_available:true,
+    });
+    if (request.url === root+"billing/usd-checkout/") return send(409,{detail:"Quote expired."});
+  }
   if (scenario === "legacy-eligible" && request.method === "POST" && request.url === root+"billing/checkout/") {
     let raw="";
     for await(const chunk of request) raw+=chunk;
