@@ -1,0 +1,167 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestDashboardReadV3RestrictedPG(t *testing.T) {
+	dsn := os.Getenv("HOOKSTRIDE_DASHBOARD_V3_TEST_DSN")
+	if dsn == "" {
+		t.Skip("disposable restricted dashboard fixture not configured")
+	}
+	config, err := pgxpool.ParseConfig(dsn)
+	if err != nil || config.ConnConfig.Host != "127.0.0.1" ||
+		config.ConnConfig.Database != "hookstride_production_fixture" ||
+		config.ConnConfig.User != productionAPILogin || len(config.ConnConfig.Fallbacks) != 0 {
+		t.Fatal("unexpected dashboard read fixture connection")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var database, login string
+	if err := pool.QueryRow(ctx, "SELECT current_database(),session_user").Scan(&database, &login); err != nil ||
+		database != "hookstride_production_fixture" || login != productionAPILogin {
+		t.Fatal("wrong dashboard fixture identity")
+	}
+	s := postgresStore{pool}
+	key := func(value byte) [32]byte {
+		var digest [32]byte
+		for i := range digest {
+			digest[i] = value
+		}
+		return digest
+	}
+	own := "11000000-0000-4000-8000-000000000001"
+	foreign := "11000000-0000-4000-8000-000000000002"
+	digest := key(0x11)
+	for _, denied := range [][32]byte{key(1), key(2), key(9), key(0xff)} {
+		if _, err := s.dashboardDLQV3(ctx, denied, own, 10, 0); !errors.Is(err, errAuthorization) {
+			t.Fatal("non-dashboard digest received queue")
+		}
+		if _, err := s.dashboardMetricsV3(ctx, denied, own, 1); !errors.Is(err, errAuthorization) {
+			t.Fatal("non-dashboard digest received metrics")
+		}
+		if _, err := s.dashboardAnalyticsV3(ctx, denied, own, "1h"); !errors.Is(err, errAuthorization) {
+			t.Fatal("non-dashboard digest received analytics")
+		}
+	}
+	if _, err := s.dashboardDLQV3(ctx, digest, foreign, 10, 0); !errors.Is(err, errAuthorization) {
+		t.Fatal("foreign project received scoped queue")
+	}
+	if _, err := s.dashboardAnalyticsV3(ctx, digest, foreign, "1h"); !errors.Is(err, errAuthorization) {
+		t.Fatal("foreign project received scoped analytics")
+	}
+	if _, err := s.dashboardAnalyticsV3(ctx, digest, own, "361d"); !errors.Is(err, errAuthorization) {
+		t.Fatal("invalid window accepted")
+	}
+	ids := []string{}
+	for _, offset := range []int64{0, 3, 6} {
+		page, err := s.dashboardDLQV3(ctx, digest, own, 3, offset)
+		if err != nil || page.Count != 7 {
+			t.Fatalf("wrong actionable count: %d %v", page.Count, err)
+		}
+		var rows []map[string]json.RawMessage
+		if json.Unmarshal(page.Results, &rows) != nil {
+			t.Fatal("invalid queue")
+		}
+		for _, row := range rows {
+			if string(row["status"]) != `"failed"` || string(row["transport"]) != `"http"` || row["payload"] != nil {
+				t.Fatal("queue lost actionability or exposed payload")
+			}
+			ids = append(ids, string(row["id"]))
+		}
+	}
+	expected := []string{
+		`"77000000-0000-4000-8000-000000000015"`,
+		`"77000000-0000-4000-8000-000000000012"`,
+		`"77000000-0000-4000-8000-000000000010"`,
+		`"77000000-0000-4000-8000-000000000008"`,
+		`"77000000-0000-4000-8000-000000000007"`,
+		`"77000000-0000-4000-8000-000000000006"`,
+		`"77000000-0000-4000-8000-000000000004"`,
+	}
+	if len(ids) != len(expected) {
+		t.Fatal("queue cardinality differs")
+	}
+	for i := range ids {
+		if ids[i] != expected[i] {
+			t.Fatal("queue lost exact stable scoped lineage ordering")
+		}
+	}
+	raw, err := s.dashboardMetricsV3(ctx, digest, own, 1)
+	var m struct {
+		Failed           int64 `json:"failed"`
+		ActionableFailed int64 `json:"actionable_failed"`
+	}
+	if err != nil || json.Unmarshal(raw, &m) != nil || m.Failed != 10 || m.ActionableFailed != 7 {
+		t.Fatalf("historic failures or actionable count changed: %+v %v", m, err)
+	}
+	raw, err = s.dashboardAnalyticsV3(ctx, digest, own, "1h")
+	var analytics struct {
+		Current struct {
+			Latency struct {
+				Dispatch struct {
+					Samples   int     `json:"samples"`
+					P95       float64 `json:"p95"`
+					Histogram []struct {
+						Count int `json:"count"`
+					} `json:"histogram"`
+				} `json:"dispatch_ms"`
+			} `json:"latency"`
+		} `json:"current"`
+	}
+	if err != nil || json.Unmarshal(raw, &analytics) != nil ||
+		analytics.Current.Latency.Dispatch.Samples != 2 || analytics.Current.Latency.Dispatch.P95 != 75 ||
+		len(analytics.Current.Latency.Dispatch.Histogram) != 10 {
+		t.Fatalf("actual histogram mismatch: %v", err)
+	}
+	hist := analytics.Current.Latency.Dispatch.Histogram
+	if hist[2].Count != 1 || hist[3].Count != 1 {
+		t.Fatal("histogram fabricated or wrong actual boundaries")
+	}
+	var direct int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM hookstride_data.events").Scan(&direct); err == nil {
+		t.Fatal("restricted reader acquired direct event access")
+	}
+	var ready bool
+	if err := pool.QueryRow(ctx, "SELECT hookstride_data.api_contract_ready()").Scan(&ready); err != nil || ready {
+		t.Fatal("partial new grants unexpectedly satisfy old readiness")
+	}
+	// Verify actual fresh authorization after the query, not only at entry.
+	admin, err := pgxpool.ParseConfig(os.Getenv("DATABASE_URL"))
+	if err != nil || admin.ConnConfig.Host != "127.0.0.1" ||
+		admin.ConnConfig.Database != database || admin.ConnConfig.User != "ci" {
+		t.Fatal("unexpected disposable admin")
+	}
+	adminPool, err := pgxpool.NewWithConfig(ctx, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer adminPool.Close()
+	_, err = s.dashboardV3Read(ctx, digest, own, 2*time.Second,
+		func(ctx context.Context, tx pgx.Tx) (json.RawMessage, int, error) {
+			var raw json.RawMessage
+			if err := tx.QueryRow(ctx, `SELECT results FROM hookstride_data.api_actionable_dead_letters_v3($1,$2::uuid,3,0)`, digest[:], own).Scan(&raw); err != nil {
+				return nil, 0, err
+			}
+			if _, err := adminPool.Exec(ctx, "DELETE FROM hookstride_data.dashboard_read_keys WHERE digest=$1 AND project_id=$2::uuid", digest[:], own); err != nil {
+				return nil, 0, err
+			}
+			return raw, 0, nil
+		})
+	if !errors.Is(err, errAuthorization) {
+		t.Fatal("revoked dashboard read scope was released")
+	}
+}
