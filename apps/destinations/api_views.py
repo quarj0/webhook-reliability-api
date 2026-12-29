@@ -466,9 +466,10 @@ class DashboardDestinationSecretView(ControlPlaneAuthenticatedView):
             )
         else:
             valid = False
-        if valid:
+        if valid or challenge.attempts >= 5:
             challenge.used_at = now
-        challenge.save(update_fields=["attempts", "used_at"])
+            challenge.code_digest = ""
+        challenge.save(update_fields=["attempts", "used_at", "code_digest"])
         if not valid:
             return Response({"detail": "Invalid or expired verification."}, status=403)
         return None
@@ -521,6 +522,11 @@ class DestinationDashboardSecretChallengeView(DashboardDestinationSecretView):
                 return Response(
                     {"detail": "Wait before requesting another verification."}, status=429,
                 )
+            expired = list(DestinationSecretChallenge.objects.filter(
+                session__user=token.user, expires_at__lt=now-timedelta(days=1),
+            ).order_by("expires_at").values_list("pk", flat=True)[:100])
+            if expired:
+                DestinationSecretChallenge.objects.filter(pk__in=expired).delete()
             challenge = DestinationSecretChallenge.objects.create(
                 session=token, endpoint=endpoint, account_id=project.account_id,
                 project_id=project.pk, membership_id=member.pk,
@@ -541,7 +547,7 @@ class DestinationDashboardSecretChallengeView(DashboardDestinationSecretView):
                 )
             except (ImproperlyConfigured, serializers.ValidationError):
                 DestinationSecretChallenge.objects.filter(pk=challenge.pk).update(
-                    used_at=timezone.now(),
+                    used_at=timezone.now(), code_digest="",
                 )
                 return Response({"detail": "Verification email unavailable."}, status=503)
         return Response({

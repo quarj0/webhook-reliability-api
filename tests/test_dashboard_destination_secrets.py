@@ -230,11 +230,60 @@ class DashboardDestinationSecretsTests(DashboardDestinationSecretsFixture, TestC
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["signing_secret"], self.endpoint.signing_secret)
         self.assertEqual(
+            DestinationSecretChallenge.objects.get(pk=body["challenge"]).code_digest, "",
+        )
+        self.assertEqual(
             self.client.post(self.path("reveal"), body, format="json", secure=True).status_code,
             403,
         )
         self.token.refresh_from_db()
         self.assertLess(self.token.created_at, timezone.now()-timedelta(minutes=15))
+
+    def test_stepup_expiry_action_revision_and_current_membership_refuse(self):
+        ControlToken.objects.filter(pk=self.token.pk).update(
+            created_at=timezone.now()-timedelta(minutes=16),
+        )
+        with patch("apps.destinations.api_views._mail") as mail:
+            started = self.start_stepup()
+            self.assertEqual(started.status_code, 201, started.data)
+            code = re.search(r"code is (\d{8})", mail.call_args.args[2]).group(1)
+        body = {"challenge": started.data["challenge"], "code": code}
+        original = self.endpoint.signing_secret
+        wrong_operation = self.client.post(self.path("rotate"), {
+            **body, "confirm": True, "expected_updated_at": self.endpoint.updated_at.isoformat(),
+        }, format="json", secure=True)
+        self.assertEqual(wrong_operation.status_code, 403)
+        row = DestinationSecretChallenge.objects.get(pk=body["challenge"])
+        self.assertIsNone(row.used_at)
+        self.assertEqual(row.attempts, 0)
+        row.expires_at = timezone.now()-timedelta(seconds=1)
+        row.save(update_fields=["expires_at"])
+        self.assertEqual(
+            self.client.post(self.path("reveal"), body, format="json", secure=True).status_code,
+            403,
+        )
+        row.expires_at = timezone.now()+timedelta(minutes=1)
+        row.save(update_fields=["expires_at"])
+        self.endpoint.name = "Changed destination"
+        self.endpoint.save(update_fields=["name","updated_at"])
+        self.assertEqual(
+            self.client.post(self.path("reveal"), body, format="json", secure=True).status_code,
+            403,
+        )
+        row.endpoint_revision = self.endpoint.updated_at
+        row.save(update_fields=["endpoint_revision"])
+        AccountMembership.objects.filter(pk=self.member.pk).update(
+            role=AccountMembership.Role.VIEWER,
+        )
+        self.assertEqual(
+            self.client.post(self.path("reveal"), body, format="json", secure=True).status_code,
+            403,
+        )
+        self.endpoint.refresh_from_db()
+        self.assertEqual(self.endpoint.signing_secret, original)
+        self.assertFalse(WorkspaceAuditEvent.objects.filter(
+            account=self.workspace, action__startswith="destination_signing_secret_",
+        ).exists())
 
     def test_enrolled_totp_stepup_rotation_exact_revision(self):
         seed = "JBSWY3DPEHPK3PXP"
@@ -280,7 +329,8 @@ class DashboardDestinationSecretsTests(DashboardDestinationSecretsFixture, TestC
             subject_digest="a"*64,membership_updated_at=self.member.updated_at,
         )
         UserMFA.objects.filter(pk=self.mfa.pk).update(
-            confirmed_at=now-timedelta(minutes=1),enrollment_deferred=False,
+            confirmed_at=now-timedelta(hours=1),enrollment_deferred=False,
+            encrypted_secret=_encrypt("JBSWY3DPEHPK3PXP"),
         )
         prefix=uuid4().hex[:16]
         raw=f"whrsam_{prefix}_synthetic-dashboard-session"
@@ -301,8 +351,17 @@ class DashboardDestinationSecretsTests(DashboardDestinationSecretsFixture, TestC
         )
         self.assertEqual(foreign.status_code,403,foreign.data)
         self.assertNotIn("signing_secret",foreign.data)
+        ControlToken.objects.filter(pk=token.pk).update(
+            created_at=now-timedelta(minutes=16), mfa_verified_at=now-timedelta(minutes=16),
+        )
+        started = self.start_stepup()
+        self.assertEqual(started.status_code, 201, started.data)
+        self.assertEqual(started.data["method"], "totp")
         WorkspaceSAMLBinding.objects.filter(pk=binding.pk).update(invalidated_at=timezone.now())
-        revoked=self.client.post(self.path("reveal"),{},format="json",secure=True)
+        revoked = self.client.post(self.path("reveal"), {
+            "challenge": started.data["challenge"],
+            "code": _totp("JBSWY3DPEHPK3PXP", int(time.time())//30),
+        }, format="json", secure=True)
         self.assertIn(revoked.status_code,(401,403))
         self.assertNotIn("signing_secret",revoked.data)
 
@@ -344,3 +403,43 @@ class DashboardDestinationSecretConcurrencyTests(
         self.assertEqual(self.endpoint.signing_secret, original)
         self.assertEqual(self.rotate(revision).status_code, 200)
         self.assertEqual(self.rotate(revision).status_code, 409)
+
+    @skipUnlessDBFeature("has_select_for_update_nowait")
+    def test_concurrent_stepup_code_can_reveal_only_once(self):
+        ControlToken.objects.filter(pk=self.token.pk).update(
+            created_at=timezone.now()-timedelta(minutes=16),
+        )
+        with patch("apps.destinations.api_views._mail") as mail:
+            started = self.client.post(
+                self.path("reveal").replace(
+                    "dashboard-reveal-secret", "dashboard-secret-challenge",
+                ),
+                {"operation": "reveal",
+                 "expected_updated_at": self.endpoint.updated_at.isoformat()},
+                format="json", secure=True,
+            )
+            self.assertEqual(started.status_code, 201, started.data)
+            code = re.search(r"code is (\d{8})", mail.call_args.args[2]).group(1)
+        auth = self.client._credentials["HTTP_AUTHORIZATION"]
+        body = {"challenge": started.data["challenge"], "code": code}
+        begin = Event()
+
+        def consume():
+            try:
+                client = APIClient()
+                client.credentials(HTTP_AUTHORIZATION=auth)
+                begin.wait(5)
+                return client.post(
+                    self.path("reveal"), body, format="json", secure=True,
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            left = executor.submit(consume)
+            right = executor.submit(consume)
+            begin.set()
+            self.assertCountEqual([left.result(timeout=10), right.result(timeout=10)], [200, 403])
+        self.assertEqual(WorkspaceAuditEvent.objects.filter(
+            account=self.workspace, action="destination_signing_secret_revealed",
+        ).count(), 1)
