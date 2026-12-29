@@ -349,13 +349,27 @@ class SupportUserActionTests(TestCase):
         self.assertEqual(self.post("preview", body).status_code, 403)
         self.sub.plan_code = "team"
         self.sub.save(update_fields=["plan_code"])
+        invitation = SimpleNamespace(
+            pk=uuid.uuid4(), expires_at=timezone.now() + timedelta(days=7),
+        )
         with patch(
-            "apps.workspaces.api_views.send_invitation",
-            return_value=SimpleNamespace(pk=uuid.uuid4()),
+            "apps.workspaces.api_views.send_invitation", return_value=invitation,
         ) as send:
             approved = self.approve(body)
             send.assert_not_called()
-            self.assertEqual(self.post("confirm", approved).status_code, 200)
+            response = self.post("confirm", approved)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Cache-Control"], "private, no-store")
+            self.assertEqual(response.data, {
+                "success": True,
+                "result": {
+                    "id": str(invitation.pk),
+                    "workspace_id": str(self.account.pk),
+                    "expires_at": invitation.expires_at,
+                    "sent": True,
+                    "email_dispatch": "provider_accepted",
+                },
+            })
             send.assert_called_once()
             self.assertEqual(send.call_args.kwargs["account"], self.account)
             self.assertEqual(send.call_args.kwargs["invited_by"], self.user)

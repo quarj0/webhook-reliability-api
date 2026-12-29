@@ -40,6 +40,8 @@ class ProjectEnvironmentContractTests(TestCase):
             with self.subTest(params=params):
                 response = self.client.get(self.url, params)
                 self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(response["X-Hookstride-Project-Environment"], "v1:production")
+                self.assertEqual(response["Cache-Control"], "private, no-store")
                 self.assertEqual(
                     [(str(row["id"]), row["environment"]) for row in response.data],
                     [(str(self.project.pk), "production")],
@@ -49,10 +51,39 @@ class ProjectEnvironmentContractTests(TestCase):
         response = self.client.get(self.url, {"environment": "testing"})
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data, [])
+        self.assertEqual(response["X-Hookstride-Project-Environment"], "v1:testing")
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+
+    def test_receipt_requires_successful_authorization_and_unambiguous_environment(self):
+        header = "X-Hookstride-Project-Environment"
+        anonymous = APIClient().get(
+            self.url, {"environment": "production"},
+            HTTP_X_HOOKSTRIDE_PROJECT_ENVIRONMENT="v1:production",
+        )
+        self.assertEqual(anonymous.status_code, 401)
+        self.assertNotIn(header, anonymous)
+        testing = self.client.get(
+            self.url, {"environment": "testing"},
+            HTTP_X_HOOKSTRIDE_PROJECT_ENVIRONMENT="v1:production",
+        )
+        self.assertEqual(testing.status_code, 200)
+        self.assertEqual(testing.data, [])
+        self.assertEqual(testing[header], "v1:testing")
+        duplicate = self.client.get(self.url + "?environment=production&environment=testing")
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertNotIn(header, duplicate)
+        # Revoked membership must never leak the previously authorized project,
+        # even with the same valid account credential and requested environment.
+        AccountMembership.objects.filter(account=self.account).update(is_active=False)
+        result = self.client.get(self.url, {"environment": "production"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.data, [])
+        self.assertEqual(result[header], "v1:production")
 
     def test_unknown_environment_fails_validation(self):
         response = self.client.get(self.url, {"environment": "invalid"})
         self.assertEqual(response.status_code, 400, response.data)
+        self.assertNotIn("X-Hookstride-Project-Environment", response)
         response = self.client.post(
             self.url,
             {"account_id": str(self.account.pk), "name": "New", "environment": "invalid"},
