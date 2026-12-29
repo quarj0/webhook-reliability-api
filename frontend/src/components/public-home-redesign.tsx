@@ -57,8 +57,8 @@ const LIFECYCLE_STAGES = [
     color: "text-orange-400 border-orange-500/40 bg-orange-500/10",
     title: "Durable Intake, Credits & Idempotency",
     detail:
-      "Events are persisted transactionally before delivery. Credits meter by uncompressed payload (1 per started 64 KiB, max 256 KiB / 4 credits). Duplicate Idempotency-Keys are absorbed without extra charges.",
-    meta: "1–4 credits / payload • Idempotent intake",
+      "Events are persisted transactionally before delivery. Duplicate Idempotency-Keys are absorbed without extra charges.",
+    meta: "Durable acceptance • Stable event identity",
   },
   {
     id: "queued",
@@ -377,8 +377,8 @@ export default function HookstrideHomePage() {
                 No postpaid overage surprises.
               </h2>
               <p className="text-xs text-zinc-400">
-                Flex packs: {flexSummary} · 1 credit per started 64 KiB
-                uncompressed (max 256 KiB).
+                Flex packs: {flexSummary}. See our{" "}
+                <Link href="/billing-policy" className="text-orange-400 hover:text-orange-300">billing policy</Link>.
               </p>
             </div>
             <Link

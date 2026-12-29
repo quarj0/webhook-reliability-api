@@ -130,8 +130,9 @@ const BILLING_FAQS = [
     a: "Only unused active Flex prepaid pack credits carry forward while eligible. Free allowance resets monthly; unused included Team and Custom allowances expire at the end of their billing periods. Separately purchased eligible Flex credits retain their original terms.",
   },
   {
-    q: "How are credits metered?",
-    a: "Each accepted payload uses 1 credit per started 64 KiB of uncompressed data (minimum 1, maximum 256 KiB / 4 credits). Outbound fan-out charges per accepted destination; inbound charges once per distinct accepted notification.",
+    q: "Where can I read about credit billing?",
+    a: "Your workspace billing shows the credits included in your plan or pack.",
+    policy: true,
   },
   {
     q: "Are retries and duplicates billed again?",
@@ -420,7 +421,9 @@ export default function HookstridePricingPage() {
                   <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
                   <span>{item.q}</span>
                 </div>
-                <p className="text-xs leading-relaxed text-zinc-400">{item.a}</p>
+                <p className="text-xs leading-relaxed text-zinc-400">
+                  {item.a}{item.policy && <>{" "}<Link href="/billing-policy" className="text-orange-400 hover:text-orange-300">Read the billing policy.</Link></>}
+                </p>
               </div>
             ))}
           </div>

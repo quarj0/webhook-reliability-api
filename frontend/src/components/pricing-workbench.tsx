@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   FLEX_PACKS,
-  PAYLOAD_CREDIT_BANDS,
   estimateCustomMonthlyUsd,
   estimateTeamMonthlyUsd,
 } from "@/lib/billing-catalog";
@@ -227,7 +226,7 @@ export function PricingWorkbench() {
         ))}
       </section>
 
-      {/* Flex Packs + Credit Metering */}
+      {/* Flex Packs + Billing Policy */}
       <section id="flex-packs" className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="rounded-2xl border border-zinc-800 bg-[#111114] p-6">
           <div className="font-mono text-[10px] uppercase tracking-wider text-orange-400">
@@ -271,36 +270,19 @@ export function PricingWorkbench() {
 
         <div className="rounded-2xl border border-zinc-800 bg-[#111114] p-6">
           <div className="font-mono text-[10px] uppercase tracking-wider text-orange-400">
-            Credit metering
+            Credit billing
           </div>
           <h2 className="mt-1 text-xl font-semibold text-zinc-50">
-            Sized by uncompressed payload (max 256 KiB)
+            Know your credit allowance
           </h2>
           <p className="mt-1 text-xs text-zinc-400">
-            Lossless compression lowers storage usage, but billing uses
-            uncompressed payload size. Automatic retries, automatic recovery
-            replays, and idempotent duplicates do not consume extra credits.
+            Your workspace billing shows the credits included in your plan or
+            pack. Automatic retries, automatic recovery replays, and valid
+            idempotent duplicates do not consume extra credits.
           </p>
-          <div className="mt-4 overflow-x-auto rounded-xl border border-zinc-800">
-            <table className="w-full text-left text-xs sm:text-sm">
-              <thead className="border-b border-zinc-800 bg-[#09090b] font-mono text-[11px] uppercase text-zinc-400">
-                <tr>
-                  <th className="px-4 py-2.5">Uncompressed payload</th>
-                  <th className="px-4 py-2.5">Credits</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/70 bg-[#09090b]/50 text-zinc-200">
-                {PAYLOAD_CREDIT_BANDS.map((band) => (
-                  <tr key={band.range}>
-                    <td className="px-4 py-2.5 font-mono">{band.range}</td>
-                    <td className="px-4 py-2.5 font-mono text-orange-300">
-                      {band.credits}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Link href="/billing-policy" className="mt-4 inline-flex text-sm text-orange-400 hover:text-orange-300">
+            Read the Billing and Refund Policy →
+          </Link>
         </div>
       </section>
 

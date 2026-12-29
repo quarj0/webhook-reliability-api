@@ -184,11 +184,8 @@ export function PlanFeatures({
 export function UsageMeteringNote() {
   return (
     <>
-      Each accepted payload uses 1 credit per started 64 KiB of uncompressed
-      data, with a minimum of 1 credit and a maximum payload size of 256 KiB
-      (4 credits). Outbound events are charged per accepted destination;
-      inbound webhooks are charged once per distinct accepted notification.
-      Automatic retries, automatic recovery replays and valid idempotent
+      Credits follow the applicable purchase terms. Automatic retries,
+      automatic recovery replays and valid idempotent
       duplicates use no additional credits. Manual replays use credits.
       Already funded deliveries continue when credits run out. Eligible new
       events may be held for up to 24 hours, subject to buffer limits, and
