@@ -17,6 +17,7 @@ def control_urlpatterns():
         )
     from apps.destinations.api_views import (
         DestinationDashboardRevealSecretView,
+        DestinationDashboardSecretChallengeView,
         DestinationDashboardRotateSecretView,
     )
     from apps.events.advanced_analytics import ProjectAdvancedAnalyticsView
@@ -56,6 +57,12 @@ def control_urlpatterns():
     )
     routes.extend(
         [
+            path(
+                "control/v2/projects/<uuid:project_id>/destinations/"
+                "<uuid:destination_id>/dashboard-secret-challenge/",
+                DestinationDashboardSecretChallengeView.as_view(),
+                name="control-destination-dashboard-challenge",
+            ),
             path(
                 "control/v2/projects/<uuid:project_id>/destinations/"
                 "<uuid:destination_id>/dashboard-reveal-secret/",

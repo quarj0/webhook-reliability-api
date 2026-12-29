@@ -210,3 +210,38 @@ class TestingStudioDraft(models.Model):
                 fields=["membership", "project"], name="uniq_testing_studio_member_project",
             ),
         ]
+
+
+class DestinationSecretChallenge(models.Model):
+    """Single-use, purpose-bound proof; never a session or reusable grant."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    session = models.ForeignKey("controlplane.ControlToken", on_delete=models.CASCADE)
+    endpoint = models.ForeignKey("webhooks.Endpoint", on_delete=models.CASCADE)
+    account_id = models.UUIDField()
+    project_id = models.UUIDField()
+    membership_id = models.UUIDField()
+    membership_updated_at = models.DateTimeField()
+    endpoint_revision = models.DateTimeField()
+    operation = models.CharField(max_length=6)
+    method = models.CharField(max_length=5)
+    identity_digest = models.CharField(max_length=64)
+    mfa_confirmed_at = models.DateTimeField(null=True)
+    code_digest = models.CharField(max_length=64, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["session", "created_at"], name="dest_stepup_session_created")]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(operation__in=["reveal", "rotate"]),
+                name="dest_stepup_operation",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(method__in=["totp", "email"], attempts__lte=5),
+                name="dest_stepup_method_attempts",
+            ),
+        ]
