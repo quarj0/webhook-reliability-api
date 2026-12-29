@@ -70,6 +70,9 @@ func (s *inboundMTLSFixtureStore) accept(_ context.Context, key [32]byte, input 
 	if key != fixtureInternal || len(input.Deliveries) != 1 {
 		return nil, false, errAuthorization
 	}
+	if size := input.rawPayloadSizes[input.Deliveries[0].Endpoint]; size != measureRawPayload([]byte(`{ }`), rawOutboundJSON) {
+		return nil, false, errAuthorization
+	}
 	s.calls.Add(1)
 	return []event{{ID: inboundFixtureProject, Endpoint: input.Deliveries[0].Endpoint, Type: input.Deliveries[0].Type, Status: "pending"}}, false, nil
 }
@@ -143,7 +146,7 @@ func TestInboundMTLSRealTLSAndScopedWrite(t *testing.T) {
 		return &http.Client{Transport: tr, Timeout: 3 * time.Second}
 	}
 	send := func(c *http.Client, path, token string) (int, error) {
-		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(`{"endpoint":"10000000-0000-4000-8000-000000000002","event_type":"fixture","payload":{}}`))
+		req, err := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(`{"endpoint":"10000000-0000-4000-8000-000000000002","event_type":"fixture","payload":{ }}`))
 		if err != nil {
 			t.Fatal(err)
 		}

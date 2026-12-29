@@ -27,6 +27,9 @@ type inboundMessage struct {
 	Body         []byte
 	Destinations []string
 	Transformed  map[string][]byte
+	// Distinguish notification content from unsigned multipart wrapper bytes.
+	rawPayloadSize  rawPayloadMeasurement
+	wirePayloadSize rawPayloadMeasurement
 }
 type inboundResult struct {
 	ID                  string     `json:"id"`
@@ -81,6 +84,7 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	wireSize := measureRawPayload(body, rawObservedWire)
 	if dropboxForm {
 		body, err = dropboxCallbackJSON(body, mediaParams["boundary"])
 		if err != nil {
@@ -145,6 +149,10 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error())
 		return
 	}
+	msg.wirePayloadSize = wireSize
+	if dropboxForm {
+		msg.rawPayloadSize = measureRawPayload(body, rawExtractedCallbackJSON)
+	}
 	if src.Provider == "standard_webhooks" {
 		// The verifier authenticated the exact, unique Webhook-Id value.
 		msg.Key = r.Header.Get("Webhook-Id")
@@ -206,7 +214,9 @@ func parseInbound(src inboundSource, body []byte) (inboundMessage, error) {
 }
 
 func parseInboundContent(src inboundSource, body []byte, media string) (inboundMessage, error) {
-	msg := inboundMessage{Fingerprint: sha256.Sum256(body), Body: body}
+	origin := inboundRawPayloadOrigin(src.Provider, media, false)
+	msg := inboundMessage{Fingerprint: sha256.Sum256(body), Body: body,
+		rawPayloadSize: measureRawPayload(body, origin)}
 	var data map[string]json.RawMessage
 	switch media {
 	case "application/json":

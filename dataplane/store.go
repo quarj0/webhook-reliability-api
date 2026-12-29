@@ -42,6 +42,8 @@ type acceptance struct {
 	Key             string
 	Fingerprint     [32]byte
 	Deliveries      []delivery
+	// Internal numeric metadata only; dormant billing never changes acceptance.
+	rawPayloadSizes map[string]rawPayloadMeasurement
 	ReplayedFrom    string
 	BulkReplay      bool
 	DestinationTest bool
@@ -158,6 +160,7 @@ func (s postgresStore) acceptTransaction(ctx context.Context, key [32]byte, inpu
 			return nil, false, err
 		}
 		items = []delivery{source}
+		input.rawPayloadSizes = measureOutboundPayloads(items, rawGeneratedReplay)
 	}
 
 	endpoints := make([]string, len(items))
