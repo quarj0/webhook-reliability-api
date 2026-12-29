@@ -208,7 +208,7 @@ function TestingStudioForm({scope,actor,inv,busy,onRun,onReset}:{
     sources.map(row=>row.id),destinations.map(row=>row.id));
   const {mode,target,event_type:eventType,payload_json:data,http_status:httpStatus}=preference.draft;
   const targets=mode==="source"?sources:destinations;
-  return <form className="space-y-3" onSubmit={e=>{e.preventDefault();void onRun(preference.draft,preference.save);}}>
+  return <form className="space-y-3" onSubmit={e=>{e.preventDefault();void onRun(preference.draft,()=>preference.save(true));}}>
     <fieldset className="space-y-3" disabled={busy||preference.loading}>
       <label className="block text-xs text-zinc-400">Simulation target<select className={input} value={mode} onChange={e=>{
         const selected=e.target.value as "source"|"destination";
@@ -267,9 +267,8 @@ function TestingEvents({scope,actor,inv,nav,role}:{scope:Scope;actor:string;inv:
     let value:unknown;try{value=JSON.parse(data);if(!record(value))throw Error();}catch{setNotice("Enter a JSON object.");return;}
     pending.current=true;setBusy(true);setNotice("");setPreview([]);
     try{
-      await save();
-      if(!alive.current)return;
       if(!requestId.current){try{requestId.current=sessionStorage.getItem(requestStorage)??"";}catch{}requestId.current||=crypto.randomUUID();try{sessionStorage.setItem(requestStorage,requestId.current);}catch{}}
+      void save();
       const response=await mutate(scope,{action:"run",fields:{request_id:requestId.current,[mode+"_id"]:target,event_type:eventType,payload:value,http_status:httpStatus}});
       const result=eventResult(response,scope.project);
       if(!result)throw Error("Unconfirmed");

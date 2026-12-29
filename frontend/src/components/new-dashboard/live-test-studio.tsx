@@ -75,10 +75,6 @@ export function LiveTestStudio({
     let started = false;
     let prior: Attempt | undefined;
     try {
-      // Save the explicitly edited preference without changing the dispatch identity.
-      // Preference failure does not block an authorized test; status remains visible.
-      await configuration.save();
-      if (controller.signal.aborted) return;
       // Persist only opaque retry metadata, never the event payload or any credential.
       const data = new TextEncoder().encode(JSON.stringify([chosen.id, kind, payload]));
       const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
@@ -98,6 +94,9 @@ export function LiveTestStudio({
       const requestId = prior?.id ?? crypto.randomUUID();
       sessionStorage.setItem(storageKey, JSON.stringify({ id: requestId, draft }));
       started = true;
+      // Preference save is independent of delivery acceptance. Do not delay
+      // a user-authorized dispatch or change its opaque retry identity.
+      void configuration.save(true);
       const response = await fetch(`/api/projects/${project}/destinations/${chosen.id}/go-test`, {
         method: "POST", cache: "no-store", credentials: "same-origin",
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),

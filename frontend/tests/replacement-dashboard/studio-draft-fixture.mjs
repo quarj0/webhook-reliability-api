@@ -30,6 +30,9 @@ export async function studioDraftFixture(request,response){
   for await(const chunk of request)raw+=chunk;
   const {revision:expected,...draft}=JSON.parse(raw);
   if(Object.keys(draft).sort().join(",")!=="destination,event_type,payload_json")return reply(400,{});
+  if(String(draft.payload_json).includes("whrks_"))return reply(400,{
+    code:"STUDIO_CREDENTIAL_NOT_SAVED",unsafe_fixture_echo:draft.payload_json,
+  });
   if(expected!==(saved?.revision??null))return reply(409,{});
   const revision=randomUUID();
   drafts.set(user,{revision,draft});

@@ -61,6 +61,7 @@ export async function liveRequest(path, options = {}) {
         : "Backend request failed.",
     );
     error.status = response.status;
+    if (data?.code === "DESTINATION_REAUTH_REQUIRED") error.code = data.code;
     throw error;
   }
   return data;
@@ -738,6 +739,7 @@ function projectResourceDisplay(projectId, entries) {
     status: ep.is_active ? "Active" : "Paused",
     ...destinationObservationDisplay(ep.observation, ep.id),
     secret: "",
+    updatedAt: typeof ep.updated_at === "string" ? ep.updated_at : null,
     transport: ep.transport === "http" || ep.transport === "polling" ? ep.transport : null,
     signingProtocol: ep.transport === "polling" ? null : ep.signing_protocol === "standard_webhooks" ? "standard_webhooks" : "hookstride_hmac",
     lastDelivery: "—",

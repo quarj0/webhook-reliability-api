@@ -6,8 +6,8 @@ import {
   type TestingConfiguration,
 } from "@/lib/studio-draft";
 
-type Phase = "loading" | "ready" | "saving" | "unavailable" | "conflict";
-type Cursor = { revision: string | null; saved: string | null; scope: string };
+type Phase = "loading" | "ready" | "saving" | "unavailable" | "conflict" | "uncertain" | "credential";
+type Cursor = { revision: string | null; saved: string | null; scope: string; rejectedVersion?: number };
 const delay = 850;
 
 export function useTestingStudioDraft(actor:string, workspace:string, project:string,
@@ -16,6 +16,8 @@ export function useTestingStudioDraft(actor:string, workspace:string, project:st
   const scopeKey = scope ? JSON.stringify(scope) : "";
   const [draft, setDraft] = useState(initial);
   const [edited, setEdited] = useState(false);
+  const [editVersion, setEditVersion] = useState(0);
+  const [rejectedVersion, setRejectedVersion] = useState<number | null>(null);
   const [phase, setPhase] = useState<Phase>("loading");
   const cursor = useRef<Cursor | null>(null);
   const lifetime = useRef<AbortController | null>(null);
@@ -44,6 +46,8 @@ export function useTestingStudioDraft(actor:string, workspace:string, project:st
         setDraft(configuration);
         setSaved(serialized);
         setEdited(false);
+        setEditVersion(0);
+        setRejectedVersion(null);
         setPhase("ready");
       } catch {
         if (!controller.signal.aborted) setPhase("unavailable");
@@ -67,19 +71,21 @@ export function useTestingStudioDraft(actor:string, workspace:string, project:st
   const edit = (fields: Partial<TestingConfiguration>) => {
     setDraft(current => ({...current, ...fields}));
     setEdited(true);
+    setEditVersion(version => version + 1);
   };
-  const serialized = JSON.stringify(draft);
-  const valid = (draft.mode === "source" ? activeSources : activeDestinations).includes(draft.target) && validTestingStudioConfiguration(draft);
+  const serialized = useMemo(() => JSON.stringify(draft), [draft]);
+  const validDraft = useMemo(() => validTestingStudioConfiguration(draft), [draft]);
+  const valid = (draft.mode === "source" ? activeSources : activeDestinations).includes(draft.target) && validDraft;
   const dirty = edited && serialized !== saved;
-  const save = useCallback(async () => {
-    if (!scope || !valid || !dirty) return;
+  const save = useCallback(async (explicitDispatch = false) => {
+    if (!scope || !valid || (!dirty && !explicitDispatch)) return;
     // One in-flight save per page scope. A later edit waits for the current
     // confirmed revision rather than racing the original write.
     if (pending.current) await pending.current;
     const controller = lifetime.current;
     const current = cursor.current;
     if (!controller || controller.signal.aborted || !current || current.scope !== scopeKey ||
-        current.saved === serialized || pending.current) return;
+        current.saved === serialized || current.rejectedVersion === editVersion || pending.current) return;
     const write = async () => {
       setPhase("saving");
       try {
@@ -89,23 +95,34 @@ export function useTestingStudioDraft(actor:string, workspace:string, project:st
           body:JSON.stringify({revision:current.revision, ...draft}),
           signal:AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
         });
+        const body = response.status === 200 || response.status === 400
+          ? await response.json().catch(() => null) : null;
         const receipt = response.status === 200
-          ? matchedTestingStudioDraft(await response.json(), scope, true) : null;
+          ? matchedTestingStudioDraft(body, scope, true) : null;
         if (controller.signal.aborted) return;
         if (!receipt) {
+          if (response.status === 400 && body?.code === "STUDIO_CREDENTIAL_NOT_SAVED") {
+            // This known rejection did not commit. Retain its revision and
+            // only retry after an explicit edit; keep no extra rejected payload.
+            cursor.current = {...current, rejectedVersion:editVersion};
+            setRejectedVersion(editVersion);
+            setPhase("credential");
+            return;
+          }
           // Do not retry or fetch-and-overwrite after any uncertain write.
           // The request may have committed or another tab may own the revision.
           cursor.current = null;
-          setPhase(response.status === 409 ? "conflict" : "unavailable");
+          setPhase(response.status === 409 ? "conflict" : "uncertain");
           return;
         }
         cursor.current = {revision:receipt.revision, saved:serialized, scope:scopeKey};
         setSaved(serialized);
+        setRejectedVersion(null);
         setPhase("ready");
       } catch {
         if (!controller.signal.aborted) {
           cursor.current = null;
-          setPhase("unavailable");
+          setPhase("uncertain");
         }
       }
     };
@@ -113,13 +130,14 @@ export function useTestingStudioDraft(actor:string, workspace:string, project:st
     pending.current = promise;
     try { await promise; }
     finally { if (pending.current === promise) pending.current = null; }
-  }, [scope, scopeKey, url, valid, dirty, serialized, draft]);
+  }, [scope, scopeKey, url, valid, dirty, serialized, draft, editVersion]);
 
+  const maySave = phase === "ready" || (phase === "credential" && rejectedVersion !== editVersion);
   useEffect(() => {
-    if (phase !== "ready" || !dirty || !valid) return;
+    if (!maySave || !dirty || !valid) return;
     const timer = setTimeout(() => { void save(); }, delay);
     return () => clearTimeout(timer);
-  }, [phase, dirty, valid, save]);
+  }, [maySave, dirty, valid, save]);
 
   const loading = Boolean(scope && phase === "loading");
   let message = "Saved configuration unavailable until your account refreshes.";
@@ -127,10 +145,12 @@ export function useTestingStudioDraft(actor:string, workspace:string, project:st
     if (phase === "loading") message = "Loading your saved configuration…";
     else if (phase === "saving") message = "Saving configuration…";
     else if (phase === "conflict") message = "Configuration changed elsewhere. Reload before saving. Your unsaved edits are not stored.";
-    else if (phase === "unavailable") message = "Saved configuration unavailable. You can still run simulations. Unsaved edits won’t be restored until saved.";
+    else if (phase === "credential" && rejectedVersion === editVersion) message = "Remove Hookstride credentials from the configuration before saving.";
+    else if (phase === "uncertain") message = "Save could not be confirmed. Reload to check your last saved configuration before saving again.";
+    else if (phase === "unavailable") message = "Saved configuration could not be loaded. Simulation access is checked separately. Reload before saving edits.";
     else if (dirty) message = valid ? "Configuration not saved yet." : "Choose an active Testing resource and enter valid JSON to save.";
     else if (saved) message = "Last configuration saved for this project.";
     else message = "Your last valid configuration will be saved here.";
   }
-  return {draft, edit, save, loading, message, canSave:phase === "ready" && dirty && valid};
+  return {draft, edit, save, loading, message, canSave:maySave && dirty && valid};
 }

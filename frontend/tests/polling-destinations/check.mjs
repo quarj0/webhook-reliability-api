@@ -16,6 +16,7 @@ const prefix='whpc_aaaaaaaa...aaaa';
 const root='/control/v2/projects/'+project+'/destinations/';
 const polling=root+destination+'/polling/consumers/';
 const timestamp='2026-01-01T00:00:00Z';
+let hmacSecret='whsec_synthetic_first', hmacRevision=timestamp, hmacCalls=[], reauth=false, uncertain=false;
 const eventId='66666666-6666-6666-6666-666666666666';
 const historyRoot='/control/v2/projects/'+project+'/events/';
 let badProgress=false, fakeAttempts=false;
@@ -37,6 +38,21 @@ const fixture=createServer(async(req,res)=>{
     badProgress?{...event,polling:{...event.polling,state:'queued'}}:event;
   if(url.pathname===historyRoot)return send(200,{count:1,next:null,previous:null,results:[historyEvent]});
   if(url.pathname===historyRoot+eventId+'/')return send(200,{...historyEvent,attempts:fakeAttempts?[{attempt_number:1,created_at:timestamp}]:[],payload:{fixture:true}});
+  if(url.pathname.endsWith('/dashboard-reveal-secret/') || url.pathname.endsWith('/dashboard-rotate-secret/')){
+    if(req.method==='OPTIONS')return send(200,{},{Allow:'POST, OPTIONS'});
+    let raw='';for await(const chunk of req)raw+=chunk;
+    const body=JSON.parse(raw);hmacCalls.push({path:url.pathname,body});
+    if(role==='viewer')return send(403,{});
+    if(!url.pathname.startsWith(root+http.id+'/'))return send(404,{});
+    if(reauth)return send(403,{code:'DESTINATION_REAUTH_REQUIRED',detail:'Sign in again'});
+    if(url.pathname.endsWith('/dashboard-reveal-secret/')){
+      assert.deepEqual(body,{});
+      return send(200,{endpoint:http.id,signing_secret:hmacSecret});
+    }
+    if(body.confirm!==true || body.expected_updated_at!==hmacRevision)return send(409,{});
+    hmacSecret='whsec_synthetic_rotated';hmacRevision='2026-01-01T00:00:01Z';
+    return uncertain?send(503,{}):send(200,{endpoint:http.id,updated_at:hmacRevision,projection_state:'pending'});
+  }
   if(req.method==='OPTIONS')return send(200,{},{Allow:'GET, POST, PATCH, DELETE, OPTIONS'});
   if(url.pathname===root+'observability/') {observationScopes.push(url.searchParams.getAll('destination'));return send(404,{});}
   if(url.pathname.endsWith('/mtls/')) {
@@ -119,7 +135,31 @@ try{
   assert.equal((await edit({url:'https://receiver.invalid'})).status,400);
   assert.equal((await edit({})).status,200);
   assert.deepEqual(writes.at(-1),{name:'Renamed'});
-  assert.equal((await post(live,{destination_action:'rotate',project_id:project,destination_id:destination})).status,409);
+  assert.equal((await post(live,{destination_action:'rotate',project_id:project,destination_id:destination})).status,400);
+  const secretAction=(action,extra={},destinationId=http.id,h=headers)=>post(live,{
+    destination_action:action,project_id:project,destination_id:destinationId,...extra
+  },h);
+  assert.equal((await secretAction('reveal',{},destination)).status,404);
+  assert.equal((await secretAction('reveal',{extra:true})).status,400);
+  assert.equal((await secretAction('reveal',{},http.id,{...headers,Origin:'https://foreign.invalid'})).status,403);
+  role='viewer';assert.equal((await secretAction('reveal')).status,403);role='developer';
+  reauth=true;let revealed=await secretAction('reveal');assert.equal(revealed.status,403);
+  assert.equal((await revealed.json()).code,'DESTINATION_REAUTH_REQUIRED');reauth=false;
+  revealed=await secretAction('reveal');assert.equal(revealed.status,200);
+  assert.equal(revealed.headers.get('cache-control'),'private, no-store');
+  assert.deepEqual(await revealed.json(),{id:http.id,signing_secret:hmacSecret});
+  const rotatePayload={confirm:true,expected_updated_at:timestamp};
+  assert.equal((await secretAction('rotate',{...rotatePayload,confirm:false})).status,400);
+  const rotation=await secretAction('rotate',rotatePayload);assert.equal(rotation.status,200);
+  assert.deepEqual(await rotation.json(),{id:http.id,updated_at:hmacRevision,projection_state:'pending'});
+  assert.equal((await secretAction('rotate',rotatePayload)).status,409);
+  assert.equal((await secretAction('reveal').then(r=>r.json())).signing_secret,hmacSecret);
+  uncertain=true;
+  const previousCalls=hmacCalls.length;
+  const ambiguous=await secretAction('rotate',{confirm:true,expected_updated_at:hmacRevision});
+  assert.equal(ambiguous.status,503);assert.match((await ambiguous.json()).detail,/verify the current signing secret/i);
+  assert.equal(hmacCalls.length,previousCalls+1);
+  assert(hmacCalls.every(c=>c.path.includes('/dashboard-')));
   const query=control+'?'+new URLSearchParams(scope);
   response=await fetch(query,{headers});
   assert.equal(response.status,200);

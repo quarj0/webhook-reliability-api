@@ -376,7 +376,16 @@ test("TLS draft BFF rejects injected credentials, wrong scope, cross-origin, sta
     expect((await context.request.get(path,{headers:{...headers,"X-Hookstride-Project-Environment":"v1:testing"}})).status()).toBe(400);
     const saved=await context.request.put(path,{headers,data:draft});
     expect(saved.status()).toBe(200);
-    expect((await saved.json()).draft).toBeUndefined();
+    const savedReceipt=await saved.json();
+    expect(savedReceipt.draft).toBeUndefined();
+    const syntheticCredential="whrks_"+"a".repeat(16)+"_"+"B".repeat(43);
+    const rejected=await context.request.put(path,{headers,data:{...draft,revision:savedReceipt.revision,
+      payload_json:JSON.stringify({credential:syntheticCredential})}});
+    expect(rejected.status()).toBe(400);
+    expect(await rejected.json()).toEqual({code:"STUDIO_CREDENTIAL_NOT_SAVED",detail:"Remove Hookstride credentials before saving."});
+    const retained=await (await context.request.get(path,{headers})).json();
+    expect(retained.revision).toBe(savedReceipt.revision);
+    expect(retained.draft.payload_json).toBe(draft.payload_json);
     await session(context,tls,"whrctl_studio_draft_fixture_owner_a2");
     expect((await (await context.request.get(path,{headers})).json()).draft.payload_json).toBe(draft.payload_json);
     expect((await context.request.put(path,{headers,data:draft})).status()).toBe(409);
@@ -394,4 +403,77 @@ test("the draft scope uses the verified dashboard Production identity, never Tes
   expect(studioDraftScope(JSON.stringify([actor,workspace,"Production","developer"])+":"+secondary,project)).toBeNull();
   expect(studioDraftScope(JSON.stringify([actor,workspace,"Testing","developer"])+":"+project,project)).toBeNull();
   expect(studioDraftScope(JSON.stringify([actor,workspace,"Production","viewer"])+":"+project,project)).toBeNull();
+});
+
+test("uncertain preference save neither delays explicit dispatch nor reports saved",async({page,context})=>{
+  await session(context);
+  await mockStudio(page,"developer");
+  let writes=0, dispatches=0;
+  let finishSave:()=>void=()=>{};
+  const saveGate=new Promise<void>(resolve=>{finishSave=resolve;});
+  await page.route(`**/api/projects/${project}/studio-draft`,async route=>{
+    if(route.request().method()==="GET")return route.fallback();
+    writes++;
+    await saveGate;
+    return route.fulfill({status:503,json:{detail:"Fixture cannot confirm preference save."}});
+  });
+  await page.route(`**/api/projects/${project}/destinations/${secondary}/go-test*`,async route=>{
+    if(route.request().method()==="GET")return route.fulfill({status:200,json:{
+      project,destination:secondary,workflow:"test_studio_v1",authorization:"dashboard_session",dispatch:"live",
+    }});
+    ++dispatches;
+    const body=route.request().postDataJSON();
+    return route.fulfill({status:202,json:{id:eventId,project,destination:secondary,workflow:"test_studio_v1",
+      request_id:body.request_id,authorization:"dashboard_session"}});
+  });
+  try{
+    await page.goto("/dashboard?mode=production&section=test-studio");
+    await page.getByRole("combobox",{name:"Target Destination"}).selectOption(secondary);
+    await page.getByRole("textbox",{name:"JSON Event Payload"}).fill('{"test":true,"case":"uncertain"}');
+    await page.getByRole("button",{name:"Dispatch Signed Test Event"}).click();
+    // The preference response is deliberately still blocked. Dispatch and its
+    // result controls must be independent from a slow/failed preference save.
+    await expect.poll(()=>writes).toBe(1);
+    await expect.poll(()=>dispatches).toBe(1);
+    await expect(page.getByRole("status").filter({hasText:"Signed test accepted"})).toBeVisible();
+    await expect(page.getByRole("button",{name:"Inspect event",exact:true})).toBeEnabled();
+    await expect(page.getByText("Saving configuration…",{exact:true})).toBeVisible();
+  }finally{finishSave();}
+  await expect(page.getByText(/Save could not be confirmed. Reload to check/)).toBeVisible();
+  await expect(page.getByText("Last configuration saved for this project.",{exact:true})).toHaveCount(0);
+  expect(writes).toBe(1);
+  expect(dispatches).toBe(1);
+});
+
+test("recognized credential save rejection is safe and a subsequent ordinary edit can save",async({page,context})=>{
+  await session(context);
+  const drafts=new Map<string,StoredDraft>();
+  await mockStudio(page,"developer",()=>true,actor,drafts);
+  const synthetic="whrks_"+"a".repeat(16)+"_"+"B".repeat(43);
+  let rejected=0;
+  await page.route(`**/api/projects/${project}/studio-draft`,route=>{
+    if(route.request().method()==="PUT"&&route.request().postDataJSON().payload_json.includes(synthetic)){
+      rejected++;
+      return route.fulfill({status:400,json:{code:"STUDIO_CREDENTIAL_NOT_SAVED",detail:synthetic}});
+    }
+    return route.fallback();
+  });
+  let dispatches=0;
+  await page.route("**/go-test*",route=>{
+    if(route.request().method()!=="GET")dispatches++;
+    return route.fulfill({status:503,json:{}});
+  });
+  await page.goto("/dashboard?mode=production&section=test-studio");
+  await page.getByRole("combobox",{name:"Target Destination"}).selectOption(secondary);
+  const payload=page.getByRole("textbox",{name:"JSON Event Payload"});
+  await payload.fill(JSON.stringify({fixture:synthetic}));
+  await expect(page.getByText("Remove Hookstride credentials from the configuration before saving.")).toBeVisible();
+  expect(drafts.has(actor)).toBe(false);
+  expect(rejected).toBe(1);
+  const safe='{"token":"order-tag","value":9007199254740993}';
+  await payload.fill(safe);
+  await expect(page.getByText("Last configuration saved for this project.",{exact:true})).toBeVisible();
+  expect(drafts.get(actor)?.draft.payload_json).toBe(safe);
+  expect(await page.evaluate(()=>JSON.stringify({...localStorage,...sessionStorage}))).not.toContain(synthetic);
+  expect(dispatches).toBe(0);
 });

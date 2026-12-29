@@ -83,6 +83,13 @@ export async function PUT(request: Request, context: RouteContext) {
       method:"PUT", headers: studioScopeHeaders(scope), signal:AbortSignal.timeout(8000),
       body:JSON.stringify({revision, ...draft}),
     }, token);
+    if (response.status === 400) {
+      const rejection = await boundedJSON(response.body);
+      if (rejection && typeof rejection === "object" &&
+          (rejection as Record<string,unknown>).code === "STUDIO_CREDENTIAL_NOT_SAVED")
+        return reply({code:"STUDIO_CREDENTIAL_NOT_SAVED",detail:"Remove Hookstride credentials before saving."},400);
+      return denied(400);
+    }
     if (response.status !== 200) return denied(response.status);
     const result = matchedTestingStudioDraft(await boundedJSON(response.body), scope, true);
     if (result) return reply(result, 200);

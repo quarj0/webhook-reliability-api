@@ -647,6 +647,19 @@ for (const [name, viewport, mobile] of [
     }
     let provisioned = false;
     let provisionRequests = 0;
+    let draftReads = 0;
+    await page.route('**/api/projects/'+projectId+'/studio-draft', route => {
+      const request = route.request(), headers = request.headers();
+      expect(provisioned).toBe(true);
+      expect(request.method()).toBe('GET');
+      expect(headers['x-hookstride-studio-actor']).toBe(accountFixture().user.public_id);
+      expect(headers['x-hookstride-studio-workspace']).toBe(workspaceId);
+      expect(headers['x-hookstride-project-environment']).toBe('v1:production');
+      expect(headers['x-hookstride-delivery-key']).toBeUndefined();
+      draftReads++;
+      return route.fulfill({json:{actor:accountFixture().user.public_id,workspace:workspaceId,
+        project:projectId,environment:'production',revision:null,draft:null}});
+    });
     const scopedReads = new Set<string>();
     await page.route('**/api/dashboard/live**', async route => {
       const request = route.request();
@@ -752,6 +765,7 @@ for (const [name, viewport, mobile] of [
     expect(requests).toEqual([]);
     expect(scopedReads.has('overview')).toBe(true);
     expect(scopedReads.has('security')).toBe(true);
+    expect(draftReads).toBe(1);
     expect(provisionRequests).toBe(1);
   });
 }
