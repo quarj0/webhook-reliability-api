@@ -382,6 +382,25 @@ def run_reviewed_main_expansion(executor, leafs):
             "ALTER COLUMN transcript_shared SET DEFAULT true"
         )
     assert report()["migrations"] == []
+    for corrupt, restore in (
+        ("ALTER TABLE public.webhooks_event RENAME COLUMN payload TO fixture_missing_payload",
+         "ALTER TABLE public.webhooks_event RENAME COLUMN fixture_missing_payload TO payload"),
+        ("ALTER TABLE public.webhooks_event ALTER COLUMN payload SET STORAGE EXTERNAL",
+         "ALTER TABLE public.webhooks_event ALTER COLUMN payload SET STORAGE EXTENDED"),
+        ("ALTER TABLE public.webhooks_event ALTER COLUMN payload SET COMPRESSION pglz",
+         "ALTER TABLE public.webhooks_event ALTER COLUMN payload SET COMPRESSION lz4"),
+    ):
+        with connection.cursor() as cursor:
+            cursor.execute(corrupt)
+        try:
+            report()
+        except CommandError as error:
+            assert "payload compression differs" in str(error), str(error)
+        else:
+            raise AssertionError("Dormant payload catalog drift accepted")
+        with connection.cursor() as cursor:
+            cursor.execute(restore)
+        assert report()["migrations"] == []
     print("PASS exact auth controller plan/apply/empty, old-writer default and backup ACL")
     
 

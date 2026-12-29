@@ -217,19 +217,34 @@ def _verify_dashboard_catalog(backup):
             if cursor.fetchall() != [(expected, True)]:
                 raise CommandError("Reviewed dashboard legacy DB default differs.")
         cursor.execute("""
-            SELECT a.attrelid::regclass::text,a.attname,a.attcompression
-            FROM pg_attribute a
-            WHERE a.attnum>0 AND NOT a.attisdropped AND a.attstorage='x'
-              AND (a.attrelid,a.attname) IN (
-                  ('public.webhooks_event'::regclass,'payload'),
-                  ('public.webhooks_deliveryattempt'::regclass,'request_body'),
-                  ('public.webhooks_deliveryattempt'::regclass,'response_body'),
-                  ('public.ingress_incomingmessage'::regclass,'payload')
-              )
-              AND EXISTS (SELECT FROM pg_settings
-                          WHERE name='default_toast_compression' AND 'lz4'=ANY(enumvals))
+            SELECT EXISTS (SELECT FROM pg_settings
+                WHERE name='default_toast_compression' AND 'lz4'=ANY(enumvals))
         """)
-        if any(compression != "l" for _, _, compression in cursor.fetchall()):
+        lz4_available = cursor.fetchone()[0]
+        cursor.execute("""
+            SELECT c.relname,a.attname,a.attstorage,a.attcompression
+            FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
+            JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relkind='r'
+              AND a.attnum>0 AND NOT a.attisdropped
+              AND (c.relname,a.attname) IN (
+                  ('webhooks_event','payload'),
+                  ('webhooks_deliveryattempt','request_body'),
+                  ('webhooks_deliveryattempt','response_body'),
+                  ('ingress_incomingmessage','payload')
+              )
+            ORDER BY c.relname,a.attname
+        """)
+        rows = cursor.fetchall()
+        expected = [
+            ("ingress_incomingmessage", "payload"),
+            ("webhooks_deliveryattempt", "request_body"),
+            ("webhooks_deliveryattempt", "response_body"),
+            ("webhooks_event", "payload"),
+        ]
+        if ([(table, field) for table, field, _, _ in rows] != expected
+                or any(storage != "x" or (lz4_available and compression != "l")
+                       for _, _, storage, compression in rows)):
             raise CommandError("Reviewed dormant payload compression differs.")
 
 
