@@ -195,6 +195,7 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
         serializer = RotationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
+            project=lock_project_control_actor(request,project)
             lock_api_key_capacity(project)
             old = get_object_or_404(
                 APIKey.objects.select_for_update(),
