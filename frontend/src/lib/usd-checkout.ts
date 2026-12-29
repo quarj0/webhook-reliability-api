@@ -10,6 +10,7 @@ export type UsdOffer = {
   monthly_event_quota: number | null;
 };
 export type UsdQuote = {
+  teamRenewalAvailable?: boolean;
   quote_id: string;
   amount_minor: number;
   expires_at: string;
@@ -73,7 +74,7 @@ export function parseUsdQuote(value: unknown, selected: UsdOffer, now = Date.now
       typeof o.expires_at !== "string") return null;
   const expiresAt = Date.parse(o.expires_at);
   if (!Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + 660_000) return null;
-  return { quote_id: o.quote_id, amount_minor: o.amount_minor, expires_at: o.expires_at };
+  return { ...(offer.plan_code === "team" && o.team_renewal_available === true ? { teamRenewalAvailable: true } : {}), quote_id: o.quote_id, amount_minor: o.amount_minor, expires_at: o.expires_at };
 }
 
 export function paystackDestination(value: unknown): string | null {

@@ -165,7 +165,7 @@ function BillingManagerContent({
   const renewalEnabled = subscription.auto_renew === true;
   const consentPending = subscription.renewal_consent_pending === true;
   const canOptIn = subscription.auto_renew_available === true && !renewalPending && !consentPending;
-  const workspaceRenewalPanel = workspaceTeam?.active || renewalConfigured ||
+  const workspaceRenewalPanel = workspaceTeam?.renewal_price_changed || workspaceTeam?.active || renewalConfigured ||
     downgrade?.state === "reconciliation_pending" ||
     (workspaceTeam && effectivePlan === "free" && canOptIn);
   const canEnableAtCheckout = usdCheckout.state === "legacy" && canOptIn && !activeTeam &&
@@ -595,8 +595,10 @@ function BillingManagerContent({
             </div>
             {!renewalConfigured && !canEnableAtCheckout && !workspaceTeam.payment_pending && (
               <p role="status" className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 text-xs text-zinc-300">
-                {usdCheckout.state === "sandbox"
-                  ? "USD checkout supports one-time payments only. To continue on Team, return to Billing & Quota after your paid period ends and select Team again."
+                {workspaceTeam.renewal_price_changed
+                  ? "The Team price or GHS amount changed. No renewal charge was made. Select Team and confirm the new quote to continue."
+                  : usdCheckout.state === "sandbox"
+                  ? "Your current payment will not renew automatically. To buy another 30 days, select Team again and choose Renew Team. This starts a new checkout. Eligible checkouts offer optional automatic renewal before payment."
                   : usdCheckout.state === "checking" ? "Checking automatic renewal availability…"
                   : usdCheckout.state === "unavailable" ? "Checkout availability could not be verified. Reload billing to retry."
                   : activeTeam ? "You can opt in at an eligible Team checkout after your current paid period ends."

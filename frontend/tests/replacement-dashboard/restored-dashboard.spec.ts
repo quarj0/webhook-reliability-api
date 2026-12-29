@@ -1538,7 +1538,7 @@ test("Compact Team Disable confirms existing authority; one-time USD checkout ex
     await expect(off.renewal).toContainText("up to 24 hours when credit holding is available");
     await expect(off.free.getByRole("button",{name:"Downgrade to Free"})).toHaveCount(0);
     await expect(off.renewal.getByRole("button",{name:"Enable",exact:true})).toHaveCount(0);
-    await expect(off.renewal).toContainText("USD checkout supports one-time payments only");
+    await expect(off.renewal).toContainText("Your current payment will not renew automatically");
     await expect(off.renewal).toContainText("select Team again");
     await expect(off.renewal.getByRole("button",{name:"Review Team checkout"})).toHaveCount(0);
     expect(off.mutations).toEqual([]);
@@ -1621,3 +1621,24 @@ for (const scenario of ["missing_free","invalid_free"] as const)
       expect(mutations).toEqual([]);
     } finally {await context.close();}
   });
+
+test("USD Team optional renewal is bound to one reviewed quote", async ({browser}) => {
+  const {context,page,mutations}=await teamBillingBrowser(browser,"nonrenewing");
+  try {
+    const renew=page.getByRole("button",{name:"Renew Team",exact:true});
+    await renew.click();
+    const section=page.getByRole("region",{name:"Review checkout quote"});
+    const opt=section.getByRole("checkbox",{name:/Automatically renew Team/});
+    await expect(opt).not.toBeChecked();
+    await opt.check();
+    await section.getByRole("button",{name:"Cancel"}).click();
+    await renew.click();
+    await expect(opt).not.toBeChecked();
+    await expect(section).toContainText("I must confirm a new checkout");
+    await opt.check();
+    const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/usd-checkout"));
+    await section.getByRole("button",{name:"Confirm and continue to Paystack"}).click();
+    expect((await response).status()).toBe(409);
+    expect(mutations.at(-1)?.body).toEqual({quote_id:"11111111-1111-1111-1111-111111111111",renew_team:true});
+  } finally { await context.close(); }
+});
