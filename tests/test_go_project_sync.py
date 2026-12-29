@@ -1355,7 +1355,7 @@ def test_fleet_shopify_setup_ignores_obsolete_pilot_restrictions(staging_project
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("provider", ["checkout", "sumsub"])
+@pytest.mark.parametrize("provider", ["checkout", "sumsub", "standard_webhooks"])
 def test_native_source_setup_requires_project_authority_and_capable_edge(
     staging_project, settings, monkeypatch, provider,
 ):
@@ -1388,7 +1388,8 @@ def test_native_source_setup_requires_project_authority_and_capable_edge(
     endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://example.com")
     outside = Endpoint.objects.create(project=other, name="Other", url="https://example.com")
     path = f"/control/v2/projects/{project.pk}/incoming/sources/"
-    secret = "fixture-provider-signing-secret"
+    secret = ("whsec_"+base64.b64encode(b"s"*32).decode("ascii")
+              if provider=="standard_webhooks" else "fixture-provider-signing-secret")
     payload = {
         "name": "Provider events", "provider": provider, "routing": "rules",
         "default_destination": str(endpoint.pk), "signing_secret": secret,
@@ -1414,6 +1415,13 @@ def test_native_source_setup_requires_project_authority_and_capable_edge(
     cache.delete("go-native-setup:" + origin_hash)
     headers["X-Hookstride-Native-Setup"] = "checkout,sumsub,unknown"
     assert client.get(path).json()["native_setup_providers"] == ["checkout", "sumsub"]
+    if provider=="standard_webhooks":
+        assert client.post(path,payload,format="json").status_code==400
+    cache.delete("go-native-setup:" + origin_hash)
+    headers["X-Hookstride-Native-Setup"] = "checkout,sumsub,standard_webhooks,unknown"
+    assert client.get(path).json()["native_setup_providers"] == [
+        "checkout", "standard_webhooks", "sumsub"
+    ]
     assert client_for(viewer).post(path, payload, format="json").status_code == 403
     for changes, expected in [
         ({"provider": "cloudinary"}, 400),
@@ -1437,7 +1445,8 @@ def test_native_source_setup_requires_project_authority_and_capable_edge(
     route = EventRoute.objects.get(source=source, endpoint=endpoint, event_pattern="*")
     assert not seal_managed_sources(project.pk, b"k" * 32)
     assert source.pk in dict(seal_managed_sources(project.pk, b"k" * 32, fleet=True))
-    replacement = "fixture-replacement-provider-secret"
+    replacement = ("whsec_"+base64.b64encode(b"t"*32).decode("ascii")
+                   if provider=="standard_webhooks" else "fixture-replacement-provider-secret")
     rotation = client.post(
         path + str(source.pk) + "/secret/", {"signing_secret": replacement}, format="json",
     )
@@ -1445,6 +1454,18 @@ def test_native_source_setup_requires_project_authority_and_capable_edge(
     source.refresh_from_db()
     assert source.get_signing_secret() == replacement
     assert replacement.encode() not in client.get(path).content
+    if provider=="standard_webhooks":
+        for invalid in (
+            "whsec_invalid",
+            "whsec_" + base64.b64encode(b"x" * 8).decode("ascii"),
+            replacement + "\n",
+        ):
+            failed = client.post(
+                path + str(source.pk) + "/secret/", {"signing_secret": invalid}, format="json"
+            )
+            assert failed.status_code==400
+        source.refresh_from_db()
+        assert source.get_signing_secret()==replacement
     route.is_active = False
     route.save(update_fields=["is_active"])
     assert not seal_managed_sources(project.pk, b"k" * 32, fleet=True)
@@ -1454,4 +1475,4 @@ def test_native_source_rollout_does_not_expand_legacy_create_serializer():
 
     legacy = IncomingSourceCreateSerializer().fields["provider"].choices
     managed = control_api.SourceInput().fields["provider"].choices
-    assert set(managed) - set(legacy) == {"checkout", "sumsub"}
+    assert set(managed) - set(legacy) == {"checkout", "sumsub", "standard_webhooks"}

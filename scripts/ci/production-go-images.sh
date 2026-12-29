@@ -360,8 +360,17 @@ if [[ "$ready" != 1 ]]; then docker logs "$api" >&2; exit 1; fi
 raw_inbound='{"id":"fixture-native-event","type":"fixture.received","data":{"value":1}}'
 stamp="$(date +%s)"
 signature="$(printf '%s' "$stamp.$raw_inbound" | openssl dgst -sha256 -hmac ci-fixture-only-provider-secret | awk '{print $NF}')"
+raw_standard='{"id":"unrelated-body-id","type":"fixture.received","data":{"value":1}}'
+raw_standard_conflict='{"id":"unrelated-body-id","type":"fixture.received","data":{"value":2}}'
+std_signature() { printf '%s' "$1.$stamp.$2" | openssl dgst -sha256 -hmac '11111111111111111111111111111111' -binary | openssl base64 -A; }
+std_one="$(std_signature fixture-standard-1 "$raw_standard")"
+std_two="$(std_signature fixture-standard-2 "$raw_standard")"
+std_conflict="$(std_signature fixture-standard-1 "$raw_standard_conflict")"
+
 docker run --rm -i --network "container:$api" --entrypoint bash \
-  -e RAW_INBOUND="$raw_inbound" -e SIGNATURE="$signature" -e STAMP="$stamp" postgres:18 -seu <<'API_HTTP'
+  -e RAW_INBOUND="$raw_inbound" -e SIGNATURE="$signature" -e STAMP="$stamp" \
+  -e RAW_STANDARD="$raw_standard" -e RAW_STANDARD_CONFLICT="$raw_standard_conflict" \
+  -e STD_ONE="$std_one" -e STD_TWO="$std_two" -e STD_CONFLICT="$std_conflict" postgres:18 -seu <<'API_HTTP'
   set -o pipefail
   request() {
     local method="$1" path="$2" expected="$3" body="$4"; shift 4
@@ -396,12 +405,23 @@ docker run --rm -i --network "container:$api" --entrypoint bash \
   request POST "$path" 200 "$RAW_INBOUND" "X-Webhook-Timestamp: $STAMP" "X-Webhook-Signature: sha256=$SIGNATURE"
   request POST "$path" 200 "$RAW_INBOUND" "X-Webhook-Timestamp: $STAMP" "X-Webhook-Signature: sha256=$SIGNATURE"
   request POST /api/v2/events/ 429 "$body" "$key" 'Idempotency-Key: fixture-quota-exhausted'
+  standard='/ingest/v2/44000000-0000-4000-8000-000000000002/'
+  other='/ingest/v2/44000000-0000-4000-8000-000000000003/'
+  request POST "$standard" 401 "$RAW_STANDARD" 'Webhook-Id: fixture-standard-1' "Webhook-Timestamp: $STAMP" 'Webhook-Signature: v1,invalid'
+  request POST "$other" 401 "$RAW_STANDARD" 'Webhook-Id: fixture-standard-1' "Webhook-Timestamp: $STAMP" "Webhook-Signature: v1,$STD_ONE"
+  request POST "$standard" 401 "$RAW_STANDARD" 'Webhook-Id: fixture-standard-1' 'Webhook-Id: fixture-standard-other' "Webhook-Timestamp: $STAMP" "Webhook-Signature: v1,$STD_ONE"
+  request POST "$standard" 200 "$RAW_STANDARD" 'Webhook-Id: fixture-standard-1' "Webhook-Timestamp: $STAMP" "Webhook-Signature: v1,$STD_ONE"
+  request POST "$standard" 200 "$RAW_STANDARD" 'Webhook-Id: fixture-standard-1' "Webhook-Timestamp: $STAMP" "Webhook-Signature: v1,$STD_ONE"
+  request POST "$standard" 409 "$RAW_STANDARD_CONFLICT" 'Webhook-Id: fixture-standard-1' "Webhook-Timestamp: $STAMP" "Webhook-Signature: v1,$STD_CONFLICT"
+  request POST "$standard" 200 "$RAW_STANDARD" 'Webhook-Id: fixture-standard-2' "Webhook-Timestamp: $STAMP" "Webhook-Signature: v1,$STD_TWO"
 API_HTTP
-[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT consumed FROM hookstride_data.workspace_intake_grants')" == 2 ]]
-[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT count(*) FROM hookstride_data.events')" == 2 ]]
-[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT count(*) FROM hookstride_data.delivery_outbox')" == 2 ]]
+[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT min(consumed)=2 AND max(consumed)=2 AND count(*)=2 FROM hookstride_data.workspace_intake_grants')" == t ]]
+[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT count(*) FROM hookstride_data.events')" == 4 ]]
+[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT count(*) FROM hookstride_data.delivery_outbox')" == 4 ]]
 [[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT count(*) FROM hookstride_data.acceptance_receipts')" == 1 ]]
-[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT count(*) FROM hookstride_data.inbound_receipts')" == 1 ]]
+[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT count(*) FROM hookstride_data.inbound_receipts')" == 3 ]]
+[[ "$(docker exec "$db" psql -X -U postgres -d fixture -Atc "SELECT array_agg(external_id ORDER BY external_id)::text FROM hookstride_data.inbound_receipts WHERE source_id='44000000-0000-4000-8000-000000000002' AND project_id='11000000-0000-4000-8000-000000000002'")" == '{fixture-standard-1,fixture-standard-2}' ]]
+echo "PASS: restricted TLS Standard Webhooks signed identity, replay conflict and cross-project denial"
 echo "PASS: restricted HTTP single and signed inbound, duplicate receipts, authentication and quota"
 
 docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \
