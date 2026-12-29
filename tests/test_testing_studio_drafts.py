@@ -1,4 +1,5 @@
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -197,3 +198,21 @@ def test_competing_workspace_lock_cannot_deadlock_or_commit_either_draft(scope):
     assert not draft_models.TestingStudioDraft.objects.exists()
     for client, path, draft in cases:
         assert client.put(path, draft, format="json").status_code == 200
+
+
+
+def test_stale_studio_actor_cannot_record_simulation_or_reuse_project_request(scope):
+    account, user, member, project, destination, _ = scope
+    other = get_user_model().objects.create_user(username="testing-draft-stale-cookie")
+    AccountMembership.objects.create(account=account, user=other, role="developer")
+    wrong, _ = browser(account, other, actor=user)
+    path = url(account, project).replace("studio-draft/", "events/")
+    request = {
+        "request_id": str(uuid4()), "destination_id": str(destination.pk),
+        "event_type": "fixture.test", "payload": {}, "http_status": 200,
+    }
+    response = wrong.post(path, request, format="json")
+    assert response.status_code == 403
+    assert response["Cache-Control"] == "private, no-store"
+    assert not testing.TestingWorkspaceSimulation.objects.exists()
+    assert not Event.objects.exists()

@@ -58,7 +58,7 @@ jobs:
           from xml.etree import ElementTree
           report = ElementTree.parse(sys.argv[1])
           cases = report.findall(".//testcase")
-          assert len(cases) == 26
+          assert len(cases) == 27
           assert "test_competing_workspace_lock_cannot_deadlock_or_commit_either_draft" in {
               case.attrib["name"] for case in cases
           }
@@ -66,6 +66,9 @@ jobs:
               case.attrib["name"] for case in cases
           }
           assert "test_testing_draft_scope_revision_and_modes_remain_exact" in {
+              case.attrib["name"] for case in cases
+          }
+          assert "test_stale_studio_actor_cannot_record_simulation_or_reuse_project_request" in {
               case.attrib["name"] for case in cases
           }
           assert not report.findall(".//skipped")
