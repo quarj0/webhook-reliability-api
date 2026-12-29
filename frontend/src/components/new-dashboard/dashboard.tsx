@@ -472,13 +472,16 @@ function EnvironmentDashboard({
     triggerToast("Workspace Updated", "Organization display name saved.");
   };
 
-  const copyToClipboard = async (text, id, failureMessage = "Select the value and copy it manually.") => {
+  const copyToClipboard = async (text, id, failureMessage = "Select the value and copy it manually.", isCurrent = () => true) => {
+    if (!isCurrent()) return false;
     try {
       await navigator.clipboard.writeText(text);
+      if (!isCurrent()) return false;
       setCopiedId(id);
       setTimeout(() => setCopiedId(null), 1800);
       return true;
     } catch {
+      if (!isCurrent()) return false;
       triggerToast(
         "Clipboard Unavailable",
         failureMessage,

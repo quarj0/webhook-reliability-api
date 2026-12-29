@@ -178,3 +178,52 @@ for(const transition of ['navigation','project','mode-account'] as const)test('l
       .toEqual(transition==='mode-account'?['fixture-sentinel',secretB]:['fixture-sentinel']);
   }finally{release();await context.close();}
 });
+
+test('previously revealed Destination secret is concealed on Overview and on return; real expiry still hides it',async({browser})=>{
+  const context=await browser.newContext({ignoreHTTPSErrors:true});
+  try{
+    await session(context,'fresh');const page=await context.newPage(),operations=writes(page);
+    await page.goto(origin+'/dashboard?mode=production&section=destinations');
+    const httpCard=page.getByRole('heading',{name:'HTTP fixture receiver'}).locator('xpath=ancestor::div[contains(@class,"rounded-xl")][1]');
+    const revealButton=httpCard.getByRole('button',{name:'Reveal Signing Secret',exact:true});
+    await revealButton.click();
+    await expect(page.getByTestId('one-time-destination-secret')).toHaveText(secretA);
+    expect(await page.evaluate(()=>JSON.stringify({local:{...localStorage},session:{...sessionStorage}}))).not.toContain(secretA);
+    await page.locator('nav').getByRole('button',{name:'Overview',exact:true}).click();
+    await expect(row(page)).toBeVisible();await noSecret(page);
+    await page.locator('nav').getByRole('button',{name:/Destinations/}).click();
+    await expect(revealButton).toBeEnabled();await noSecret(page);
+    await expect(page.getByTestId('one-time-destination-secret')).toHaveCount(0);
+    // Fake only the browser clock; actual BFF reveal is still performed.
+    await page.clock.install();
+    await revealButton.click();await expect(page.getByTestId('one-time-destination-secret')).toHaveText(secretA);
+    await page.clock.fastForward(61_000);
+    await expect(page.getByTestId('one-time-destination-secret')).toHaveCount(0);
+    await noSecret(page);expect(operations).toEqual([reveal,reveal]);
+  }finally{await context.close();}
+});
+
+test('clipboard result from an abandoned Overview project cannot show stale success or fallback',async({browser})=>{
+  for(const result of ['reject','resolve']){
+    const context=await browser.newContext({ignoreHTTPSErrors:true});
+    try{
+      await session(context,'switch');
+      const page=await context.newPage(),operations=writes(page);
+      await page.addInitScript(()=>{
+        Object.defineProperty(navigator.clipboard,'writeText',{value:()=>new Promise<void>((resolve,reject)=>{
+          Object.defineProperty(window,'__fixtureCompleteClipboard',{configurable:true,value:(success:boolean)=>success?resolve():reject(new DOMException('Clipboard unavailable','NotAllowedError'))});
+        })});
+      });
+      await open(page);await copy(page).click();
+      await expect.poll(()=>page.evaluate(()=>typeof Reflect.get(window,'__fixtureCompleteClipboard'))).toBe('function');
+      await page.locator('aside select').selectOption(second);
+      await expect(page.getByText('No destination endpoints registered in this environment yet.')).toBeVisible();
+      await page.evaluate(success=>Reflect.get(window,'__fixtureCompleteClipboard')(success),result==='resolve');
+      await page.locator('aside select').selectOption(project);
+      await expect(copy(page)).toBeEnabled();
+      await expect(page.getByText('Clipboard Unavailable',{exact:true})).toHaveCount(0);
+      await expect(copy(page).locator('.lucide-check')).toHaveCount(0);
+      await noSecret(page);expect(operations).toEqual([reveal]);
+    }finally{await context.close();}
+  }
+});

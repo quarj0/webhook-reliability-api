@@ -112,7 +112,7 @@ export function useDestinationActions({
       if (action === "copy") {
         const copied = await copyToClipboard(result.signing_secret, "destination-secret:" + epId,
           activeNav==="overview" ? "Open Destinations and choose Reveal Signing Secret to copy the displayed value manually." :
-            "Choose Reveal Signing Secret and copy the displayed value manually.");
+            "Choose Reveal Signing Secret and copy the displayed value manually.", current);
         if (copied && current()) setUncertainRotation(prev => ({...prev,[secretResourceScope + ":" + epId]:false}));
         return;
       }
