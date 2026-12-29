@@ -602,6 +602,11 @@ if WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS not in {1800, 3600, 7200, 21600, 4320
 _database_maintenance_schedule = crontab(minute="*/30")
 
 CELERY_BEAT_SCHEDULE = {
+    "prune-testing-simulations": {
+        "task": "apps.ingress.tasks.prune_testing_simulations",
+        "schedule": 60.0,
+        "options": {"expires": 55},
+    },
     "reconcile-webhook-delivery-queue": {
         "task": "apps.webhooks.tasks.reconcile_delivery_queue",
         "schedule": (

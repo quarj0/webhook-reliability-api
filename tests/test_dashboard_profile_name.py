@@ -7,7 +7,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.controlplane.base import User
-from apps.controlplane.models import ControlToken
+from apps.controlplane.models import ControlToken, UserPublicIdentity
 
 URL = "/control/v2/me/"
 
@@ -32,10 +32,12 @@ def test_name_edit_is_account_scoped_and_persisted(customer):
         username="other@example.test", email="other@example.test",
         first_name="Other", last_name="Account",
     )
+    identity = str(UserPublicIdentity.for_user(user))
+    assert identity != str(UserPublicIdentity.for_user(other))
     response = client.patch(URL, {"full_name": "  Kofi  Mensah Boateng  "}, format="json")
     assert response.status_code == 200, response.content
     assert response.json() == {
-        "id": user.pk, "email": "profile@example.test",
+        "id": user.pk, "email": "profile@example.test", "public_id": identity,
         "first_name": "Kofi", "last_name": "Mensah Boateng",
     }
     assert "no-store" in response["Cache-Control"]
@@ -60,6 +62,7 @@ def test_name_edit_is_account_scoped_and_persisted(customer):
     {"full_name": "Valid", "email": "other@example.test"},
     {"full_name": "Valid", "is_staff": True},
     {"full_name": "Valid", "user_id": 17},
+    {"full_name": "Valid", "public_id": "00000000-0000-0000-0000-000000000001"},
 ])
 def test_rejects_invalid_names_and_other_identity_fields(customer, payload):
     user, _, client = customer

@@ -65,6 +65,9 @@ class FailureAlertOutbox(models.Model):
     sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+    go_destination_id = models.UUIDField(null=True, editable=False)
+    go_issue_http_status = models.PositiveSmallIntegerField(null=True, editable=False)
+
     class Meta:
         constraints = [
             models.CheckConstraint(
@@ -86,6 +89,17 @@ class FailureAlertOutbox(models.Model):
             models.UniqueConstraint(
                 fields=["project", "go_event_id"], condition=models.Q(go_event_id__isnull=False),
                 name="alert_unique_go_failure",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(go_issue_http_status__isnull=True) | models.Q(
+                    go_issue_http_status__gte=300, go_issue_http_status__lte=599,
+                    go_event_id__isnull=False, go_destination_id__isnull=False,
+                )), name="alert_go_issue_status_scope",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(go_destination_id__isnull=True) | models.Q(
+                    go_event_id__isnull=False,
+                )), name="alert_go_destination_scope",
             ),
         ]
         indexes = [
@@ -130,6 +144,8 @@ class RecoveryAlertOutbox(models.Model):
     sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+    go_generation = models.PositiveBigIntegerField(null=True, editable=False)
+
     class Meta:
         constraints = [
             models.UniqueConstraint(
@@ -145,6 +161,17 @@ class RecoveryAlertOutbox(models.Model):
                     | models.Q(sequence__isnull=True, django_notice__isnull=False)
                 ),
                 name="alert_recovery_source_exactly_one",
+            ),
+            models.UniqueConstraint(
+                fields=["project", "destination_id", "go_generation"],
+                condition=models.Q(go_generation__isnull=False),
+                name="alert_unique_recovery_generation",
+            ),
+            models.CheckConstraint(
+                condition=(models.Q(go_generation__isnull=True) | models.Q(
+                    go_generation__gt=0, sequence__isnull=False,
+                )),
+                name="alert_recovery_generation_scope",
             ),
         ]
         indexes = [

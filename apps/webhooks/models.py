@@ -62,6 +62,8 @@ class Project(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    data_plane_synced_at = models.DateTimeField(null=True, editable=False)
+
     class Meta:
         ordering = ["account__name", "name"]
         constraints = [

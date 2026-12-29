@@ -219,6 +219,20 @@ def consume_code(*, challenge_id, code):
     return challenge
 
 
+def lock_verified_email_user(user, challenge):
+    """Must run inside the identity issuance transaction, after code consumption."""
+    user = get_user_model().objects.select_for_update().filter(
+        pk=user.pk, is_active=True, username__iexact=challenge.email,
+        email__iexact=challenge.email,
+    ).first()
+    if user is None or not EmailChallenge.objects.filter(
+        pk=challenge.pk, used_at__isnull=False, expires_at__gt=timezone.now(),
+    ).exists():
+        raise ValidationError("Invalid or expired code.")
+    return user
+
+
+
 def _provision_workspace(user, name):
     label = (name or "My Workspace").strip()[:120]
     root = slugify(label)[:60] or "workspace"

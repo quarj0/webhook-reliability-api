@@ -183,12 +183,20 @@ OFFLINE_REVIEW_FILES = frozenset({"scripts/ops/database_migration_check.py"})
 
 
 MIGRATION_PATH = re.compile(r"apps/([A-Za-z0-9_]+)/migrations/([0-9][A-Za-z0-9_]*)\.py")
+# Exact empty package marker for the newly reviewed security migration graph.
+# A marker alone is not a schema expansion and never becomes a manifest node.
+SECURITY_MIGRATION_MARKER = "apps/security/migrations/__init__.py"
+DESTINATIONS_MIGRATION_MARKER = "apps/destinations/migrations/__init__.py"
+EMPTY_GIT_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 
 
 def supported_paths(paths, *, allow_expansion=False):
     """Allow guarded expansions, but not infrastructure or ownership changes."""
     for path in paths:
-        if allow_expansion and MIGRATION_PATH.fullmatch(path):
+        if allow_expansion and (
+            MIGRATION_PATH.fullmatch(path)
+            or path in {SECURITY_MIGRATION_MARKER, DESTINATIONS_MIGRATION_MARKER}
+        ):
             continue
         if (path in HOST_CONTROL or path in HOST_FILES or path in NON_RUNTIME
                 or path in OFFLINE_REVIEW_FILES):
@@ -215,6 +223,19 @@ def new_migration_files(github, before, after, paths):
     old_tree = _revision_tree(github, before)
     new_tree = _revision_tree(github, after)
     result = set()
+    if SECURITY_MIGRATION_MARKER in migrations:
+        require(SECURITY_MIGRATION_MARKER not in old_tree
+                and new_tree.get(SECURITY_MIGRATION_MARKER) == ("blob", "100644", EMPTY_GIT_BLOB)
+                and "apps/security/migrations/0001_workspace_saml_configuration.py" in migrations,
+                "Only the exact new empty security migration package is eligible")
+        migrations.remove(SECURITY_MIGRATION_MARKER)
+    if DESTINATIONS_MIGRATION_MARKER in migrations:
+        require(DESTINATIONS_MIGRATION_MARKER not in old_tree
+                and new_tree.get(DESTINATIONS_MIGRATION_MARKER)
+                == ("blob", "100644", EMPTY_GIT_BLOB)
+                and "apps/destinations/migrations/0001_project_replay_runtime.py" in migrations,
+                "Only the exact new empty destinations migration package is eligible")
+        migrations.remove(DESTINATIONS_MIGRATION_MARKER)
     for path in migrations:
         match = MIGRATION_PATH.fullmatch(path)
         entry = new_tree.get(path)
