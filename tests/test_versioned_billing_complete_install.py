@@ -682,10 +682,10 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 )
                 self.assertEqual(worker.execute(
                     "SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",
-                    (expired_hold,qa.target),
+                    (project.pk,expired_hold),
                 ).fetchone(),("expired",))
                 self.assertEqual(worker.execute(
-                    "SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",(hold,qa.target),
+                    "SELECT hookstride_data.process_event_plan_hold(%s,%s,true)",(project.pk,hold),
                 ).fetchone(),("released",))
             with connection.cursor() as cursor:
                 cursor.execute(
