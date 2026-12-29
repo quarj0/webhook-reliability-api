@@ -5,11 +5,12 @@ on:
       - review/main-auth-schema-prerequisite-20261227
       - review/main-paid-security-auth-prerequisite-20261227
       - review/main-dormant-dashboard-schema-20261229
+      - review/main-restricted-dashboard-v3-runtime-20261229
 permissions:
   contents: read
 jobs:
   postgres-histories:
-    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/review/main-auth-schema-prerequisite-20261227' || github.ref == 'refs/heads/review/main-paid-security-auth-prerequisite-20261227' || github.ref == 'refs/heads/review/main-dormant-dashboard-schema-20261229')
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/review/main-auth-schema-prerequisite-20261227' || github.ref == 'refs/heads/review/main-paid-security-auth-prerequisite-20261227' || github.ref == 'refs/heads/review/main-dormant-dashboard-schema-20261229' || github.ref == 'refs/heads/review/main-restricted-dashboard-v3-runtime-20261229')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     services:

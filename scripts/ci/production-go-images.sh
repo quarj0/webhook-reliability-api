@@ -225,13 +225,22 @@ CREATE TABLE public.webhooks_account (
 );
 CREATE TABLE public.webhooks_project (
     id uuid PRIMARY KEY, account_id uuid NOT NULL REFERENCES public.webhooks_account(id),
-    is_active boolean NOT NULL, django_admission_epoch uuid
+    is_active boolean NOT NULL, django_admission_epoch uuid,
+    environment varchar(10) NOT NULL DEFAULT 'production'
 );
 CREATE TABLE public.billing_workspacegoallocation (
     id uuid PRIMARY KEY, workspace_id uuid NOT NULL REFERENCES public.webhooks_account(id),
     epoch bigint NOT NULL, target_id uuid, month date NOT NULL, source varchar(4) NOT NULL,
     expires_at timestamptz NOT NULL, units bigint NOT NULL, project_ids jsonb NOT NULL,
-    refund_seal_requested_at timestamptz, consumed bigint
+    refund_seal_requested_at timestamptz, consumed bigint, subscription_id uuid
+);
+-- Empty source shapes for the new isolated private-read startup proof only.
+CREATE TABLE public.controlplane_projectsubscription (
+    id uuid PRIMARY KEY, project_id uuid NOT NULL, plan_code text NOT NULL,
+    status text NOT NULL, provider text NOT NULL, current_period_end timestamptz
+);
+CREATE TABLE public.controlplane_projectsubscriptionsecurityepoch (
+    subscription_id uuid PRIMARY KEY, epoch uuid NOT NULL
 );
 SQL
 target="$(docker exec "$db" psql -X -U postgres -d fixture -Atc 'SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton')"
@@ -323,6 +332,13 @@ echo "PASS: production worker rejects wrong target/plaintext; restricted TLS wor
 # Exercise the production API binary with its real TLS runtime login. A
 # deliberately broadened grant must revoke readiness without a restart.
 owner_sql < scripts/ci/rehearse-production-api-image.sql
+# Synthetic image DB only. New binary requires the full exact V3 inventory.
+for source in dataplane/production_timing_history_v2_draft.sql \
+    dataplane/production_delivery_security_posture_draft.sql \
+    dataplane/production_dashboard_reads_v3_draft.sql \
+    dataplane/production_dashboard_reads_v3_activation.sql; do
+  owner_sql < "$source"
+done
 unset owner_password
 api_password="$(openssl rand -hex 24)"
 docker exec "$db" psql -X -U postgres -d fixture -v ON_ERROR_STOP=1 \

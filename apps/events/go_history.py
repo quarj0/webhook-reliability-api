@@ -6,7 +6,9 @@ from time import monotonic
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import anyio
 import httpx
+from asgiref.sync import async_to_sync
 from django.conf import settings
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.utils.urls import remove_query_param, replace_query_param
@@ -16,6 +18,7 @@ from apps.webhooks.log_redaction import safe_text, safe_url, safe_value
 from apps.webhooks.models import Endpoint
 
 _client = httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False)
+ANALYTICS_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _max_response_bytes = 2 * 1024 * 1024
 _event_fields = (
     "id",
@@ -52,6 +55,13 @@ _filters = (
 class GoHistoryUnavailable(APIException):
     status_code = 503
     default_detail = "Go delivery history is temporarily unavailable."
+
+
+class AnalyticsWindowTooLarge(APIException):
+    status_code = 503
+    default_detail = {
+        "code": "ANALYTICS_WINDOW_TOO_LARGE", "detail": "Choose a shorter analytics window.",
+    }
 
 
 class GoHistoryReadOnly(APIException):
@@ -119,6 +129,156 @@ def _read(project, path, params=None, *, event=False):
 
 
 
+
+def private_history_v2_url(path):
+    if path not in {
+        "events/dead-letter/", "delivery-metrics/", "advanced-analytics/",
+        "workspace-allowance/", "delivery-security/",
+    }:
+        raise ValueError("Unknown private dashboard read route")
+    legacy = go_api_url(path)
+    return legacy.removesuffix("/api/v1/" + path) + "/internal/v2/history/" + path
+
+
+async def _bounded_private_response(url, params, headers, *, timeout, cap, analytics=False):
+    # One cancellation scope covers DNS, connect, headers, every body chunk
+    # and stream cleanup. A peer cannot extend it by trickling bytes.
+    with anyio.fail_after(timeout):
+        async with httpx.AsyncClient(
+            timeout=timeout, follow_redirects=False, trust_env=False,
+        ) as client:
+            async with client.stream(
+                "GET", url, params=params, headers={**headers, "Accept-Encoding": "identity"},
+            ) as response:
+                if (response.headers.get_list("X-Hookstride-Data-Plane") != ["go"]
+                        or response.headers.get_list("X-Hookstride-Private-History-V2") != ["1"]
+                        or response.headers.get_list("Content-Encoding") not in ([], ["identity"])):
+                    raise GoHistoryUnavailable
+                status = response.status_code
+                if status == 400:
+                    raise ValidationError("Invalid dashboard read filters.")
+                if status != 200 and not (analytics and status == 503):
+                    raise GoHistoryUnavailable
+                body = bytearray()
+                limit = cap if status == 200 else 1024
+                async for chunk in response.aiter_raw():
+                    if len(body) + len(chunk) > limit:
+                        raise GoHistoryUnavailable
+                    body.extend(chunk)
+                return status, bytes(body)
+
+
+def bounded_private_json(project, path, params, *, timeout, cap, analytics=False):
+    try:
+        token = project_history_token(project)
+        deadline = monotonic() + timeout
+        status, body = async_to_sync(_bounded_private_response)(
+            private_history_v2_url(path), params,
+            {"Authorization": f"Bearer {token}", "X-Hookstride-Project": str(project.pk)},
+            timeout=timeout, cap=cap, analytics=analytics,
+        )
+        value = json.loads(body)
+        if monotonic() > deadline or not isinstance(value, dict):
+            raise GoHistoryUnavailable
+        if status == 503:
+            if value == {
+                "code": "ANALYTICS_WINDOW_TOO_LARGE",
+                "detail": "Choose a shorter analytics window.",
+            }:
+                raise AnalyticsWindowTooLarge
+            raise GoHistoryUnavailable
+        return value
+    except (TimeoutError, httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, RecursionError):
+        raise GoHistoryUnavailable from None
+
+
+def _read_v3(project, path, params, *, analytics=False):
+    """Canonical scope and singleton probe markers, no legacy/public fallback."""
+    return bounded_private_json(
+        project, path, params, timeout=20 if analytics else 3,
+        cap=_max_response_bytes, analytics=analytics,
+    )
+
+
+def dead_letter_page(request, project, page_size):
+    """Server-complete actionable queue; never approximate from history pages."""
+    if set(request.query_params) - {"queue", "page", "page_size"}:
+        raise ValidationError("The actionable queue accepts only pagination.")
+    if any(len(request.query_params.getlist(key)) != 1 for key in request.query_params):
+        raise ValidationError("The actionable queue accepts only one value per filter.")
+    raw_page = request.query_params.get("page") or "1"
+    try:
+        page = 1 if raw_page == "last" else int(raw_page)
+        offset = (page - 1) * page_size
+        if not 1 <= page_size <= 100 or page < 1 or offset > 1_000_000:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise NotFound("Invalid page.") from None
+
+    def read_page(start):
+        data = _read_v3(project, "events/dead-letter/", {"limit": page_size, "offset": start})
+        count, events = data.get("count"), data.get("results")
+        if (data.get("queue") != "dead-letter" or type(count) is not int or count < 0
+                or not isinstance(events, list)
+                or len(events) != min(page_size, max(0, count-start))
+                or any(not isinstance(event, dict) or event.get("status") != "failed"
+                       or event.get("transport") != "http" for event in events)):
+            raise GoHistoryUnavailable
+        try:
+            ids = [str(UUID(event["id"])) for event in events]
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise GoHistoryUnavailable from None
+        if len(set(ids)) != len(ids):
+            raise GoHistoryUnavailable
+        return count, events
+
+    count, events = read_page(offset)
+    if raw_page == "last" and count > page_size:
+        page = (count - 1) // page_size + 1
+        offset = (page - 1) * page_size
+        if offset > 1_000_000:
+            raise NotFound("Invalid page.")
+        count, events = read_page(offset)
+    if page > 1 and offset >= count:
+        raise NotFound("Invalid page.")
+    endpoints = _destinations(project, events)
+    rows = []
+    for event in events:
+        endpoint = endpoints.get(event["endpoint"])
+        if endpoint is not None and endpoint.transport != Endpoint.Transport.HTTP:
+            raise GoHistoryUnavailable
+        summary = _event_summary(event, endpoint)
+        code = event.get("last_http_status")
+        summary["last_http_status"] = code if type(code) is int and 100 <= code <= 599 else None
+        summary["transport"] = "http"
+        rows.append(summary)
+    current = request.build_absolute_uri()
+    return {
+        "queue": "dead-letter", "count": count,
+        "next": replace_query_param(current, "page", page+1)
+            if offset+page_size < count else None,
+        "previous": (remove_query_param(current, "page") if page == 2 else
+                     replace_query_param(current, "page", page-1) if page > 2 else None),
+        "results": rows,
+    }
+
+
+def advanced_analytics(project, window):
+    return _read_v3(project, "advanced-analytics/", {"window": window}, analytics=True)
+
+
+def delivery_metrics_v3(project, days):
+    result = _project_summary(
+        project, "delivery-metrics/", ("window", "events", "attempts", "queue", "notes"),
+        {"days": days}, include_trend=True, reader=_read_v3,
+    )
+    if ("trend" not in result or any(
+            type(result["queue"].get(key)) is not int or result["queue"][key] < 0
+            for key in ("retrying", "failed"))):
+        raise GoHistoryUnavailable
+    return result
+
+
 def delivery_security_observation(project, handoff):
     """A newer attestation must use the exact private v2 marker; no legacy fallback."""
     try:
@@ -161,7 +321,7 @@ def _destinations(project, events):
     return {
         str(endpoint.id): endpoint
         for endpoint in Endpoint.objects.filter(project_id=project.id, id__in=ids).only(
-            "name", "url"
+            "name", "url", "transport"
         )
     }
 
@@ -379,8 +539,8 @@ def delivery_metrics(project, days):
     )
 
 
-def _project_summary(project, path, fields, params=None, *, include_trend=False):
-    data = _read(project, path, params)
+def _project_summary(project, path, fields, params=None, *, include_trend=False, reader=None):
+    data = (reader or _read)(project, path, params)
     if data.get("project") != str(project.id) or any(
         not isinstance(data.get(key), dict) for key in fields
     ):

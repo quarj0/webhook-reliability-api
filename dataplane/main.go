@@ -164,6 +164,9 @@ func main() {
 		if err := checkProductionAPIContract(startup, writer); err != nil {
 			log.Fatal("production Go ingress authorization contract unavailable")
 		}
+		if err := checkProductionDashboardV3Contract(startup, writer); err != nil {
+			log.Fatal("exact Production dashboard read contract unavailable")
+		}
 	}
 	// V2 is the normal public data-plane API. Tenant authorization and
 	// database ownership, not a deployment feature flag, gate execution.
@@ -213,11 +216,13 @@ func main() {
 	if !idleSelection {
 		previewAuthorization = (postgresStore{ingressReader}).authorizeDeliveryPreview
 	}
+	var dashboardV3 productionDashboardV3Reader
 	var metricsStore deliveryMetricsStore = newCachedDeliveryMetrics(postgresStore{metrics})
 	if productionIngress {
 		// The aggregate itself reauthenticates. Do not reuse an owner-only
 		// cached project query with the restricted login.
 		metricsStore = postgresStore{metrics}
+		dashboardV3 = postgresStore{metrics}
 	}
 	srv := http.Server{
 		Addr: listen,
@@ -227,6 +232,7 @@ func main() {
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: metricsStore,
+			dashboardV3:          dashboardV3,
 			admission:            admission,
 			destinationHealthReader: postgresStore{metrics},
 			recoveryNoticeReader: postgresStore{metrics},
@@ -236,6 +242,9 @@ func main() {
 						return err
 					}
 					if err := checkProductionAPIContract(ctx, writer); err != nil {
+						return err
+					}
+					if err := checkProductionDashboardV3Contract(ctx, writer); err != nil {
 						return err
 					}
 				}
