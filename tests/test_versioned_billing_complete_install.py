@@ -254,6 +254,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
             user=cfg["USER"],password=cfg["PASSWORD"],sslmode="disable",
         )
         with (
+            self.assertRaises(DatabaseError) as unactivated,
             override_settings(GO_INBOUND_ORIGIN="https://api-dev.hookstride.com"),
             connect(owner_dsn,autocommit=True) as target,
             transaction.atomic(),
@@ -267,79 +268,93 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 ),
                 "draining",
             )
-        for source in sources:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """SELECT proof.activation_id,proof.snapshot_sha256,proof.config_generation,
-                              proof.source_ciphertext_sha256,proof.source_revision,
-                              proof.publication_xid=receipt.transaction_id,
-                              proof.snapshot_sha256=sha256(c.config)
-                       FROM hookstride_data.versioned_bearer_projection_proofs proof
-                       JOIN hookstride_data.versioned_delivery_configuration_receipt receipt
-                         ON receipt.project_id=proof.project_id
-                       JOIN hookstride_data.inbound_source_configs c
-                         ON c.project_id=proof.project_id AND c.id=proof.source_id
-                       WHERE proof.source_id=%s""", (source.pk,),
-                )
-                (activation,snapshot,generation,ciphertext,revision,
-                 same_xid,same_snapshot)=cursor.fetchone()
-                self.assertGreater(generation,0)
-                self.assertEqual(ciphertext,hashlib.sha256(source.signing_secret.encode()).digest())
-                self.assertEqual(revision,source.updated_at)
-                self.assertTrue(same_xid and same_snapshot)
-                args=(source.pk,project.pk,project.account_id,qa.target,activation,snapshot)
-                check=(
-                    "SELECT hookstride_data.versioned_bearer_projection_matches"
-                    "(%s,%s,%s,%s,%s,%s,%s)"
-                )
-                cursor.execute(check,(*args,False))
-                self.assertEqual(cursor.fetchone(),(True,))
-                cursor.execute(check,(*args,True))
-                self.assertEqual(cursor.fetchone(),(False,))
-                foreign=(source.pk,project.pk,uuid4(),qa.target,activation,snapshot)
-                cursor.execute(check,(*foreign,False))
-                self.assertEqual(cursor.fetchone(),(False,))
-            # A current profile alone cannot make a stale target secret
-            # authoritative, even when the source revision is unchanged.
-            with transaction.atomic():
-                rotated = IncomingSource.objects.get(pk=source.pk)
-                rotated.signing_secret = (
-                    "synthetic-rotated-projection-token_123"
-                    if source.provider=="telegram" else
-                    "Basic "+base64.b64encode(b"synthetic:rotated-projection").decode()
-                )
-                rotated.save(update_fields=["signing_secret"])
-                self.assertEqual(rotated.updated_at,source.updated_at)
-                self.assertTrue(attest_bearer_source_profile(source.pk))
+            for source in sources:
                 with connection.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT proof.activation_id,proof.snapshot_sha256,proof.config_generation,
+                                  proof.source_ciphertext_sha256,proof.source_revision,
+                                  proof.publication_xid=receipt.transaction_id,
+                                  proof.snapshot_sha256=sha256(c.config)
+                           FROM hookstride_data.versioned_bearer_projection_proofs proof
+                           JOIN hookstride_data.versioned_delivery_configuration_receipt receipt
+                             ON receipt.project_id=proof.project_id
+                           JOIN hookstride_data.inbound_source_configs c
+                             ON c.project_id=proof.project_id AND c.id=proof.source_id
+                           WHERE proof.source_id=%s""", (source.pk,),
+                    )
+                    (activation,snapshot,generation,ciphertext,revision,
+                     same_xid,same_snapshot)=cursor.fetchone()
+                    self.assertGreater(generation,0)
+                    self.assertEqual(
+                        ciphertext,hashlib.sha256(source.signing_secret.encode()).digest(),
+                    )
+                    self.assertEqual(revision,source.updated_at)
+                    self.assertTrue(same_xid and same_snapshot)
+                    args=(source.pk,project.pk,project.account_id,qa.target,activation,snapshot)
+                    check=(
+                        "SELECT hookstride_data.versioned_bearer_projection_matches"
+                        "(%s,%s,%s,%s,%s,%s,%s)"
+                    )
                     cursor.execute(check,(*args,False))
+                    self.assertEqual(cursor.fetchone(),(True,))
+                    cursor.execute(check,(*args,True))
                     self.assertEqual(cursor.fetchone(),(False,))
-                transaction.set_rollback(True)
-            with (
-                self.assertRaises(DatabaseError) as forged, transaction.atomic(),
-                connection.cursor() as cursor,
-            ):
-                cursor.execute(
-                    "UPDATE hookstride_data.versioned_bearer_projection_proofs "
-                    "SET snapshot_sha256=sha256(convert_to('forged','UTF8')) WHERE source_id=%s",
-                    (source.pk,),
-                )
-            self.assertEqual(forged.exception.__cause__.sqlstate,"HSB02")
-            with (
-                self.assertRaises(DatabaseError) as unavailable, transaction.atomic(),
-                connection.cursor() as cursor,
-            ):
-                cursor.execute(
-                    "SELECT hookstride_data.versioned_bearer_source_scope(%s,%s,%s,%s,%s,%s)",
-                    (source.pk,project.pk,activation,snapshot,qa.target,source.provider),
-                )
-            self.assertEqual(unavailable.exception.__cause__.sqlstate,"HSB02")
+                    foreign=(source.pk,project.pk,uuid4(),qa.target,activation,snapshot)
+                    cursor.execute(check,(*foreign,False))
+                    self.assertEqual(cursor.fetchone(),(False,))
+                # A current profile alone cannot make a stale target secret
+                # authoritative, even when the source revision is unchanged.
+                with transaction.atomic():
+                    rotated = IncomingSource.objects.get(pk=source.pk)
+                    rotated.signing_secret = (
+                        "synthetic-rotated-projection-token_123"
+                        if source.provider=="telegram" else
+                        "Basic "+base64.b64encode(b"synthetic:rotated-projection").decode()
+                    )
+                    rotated.save(update_fields=["signing_secret"])
+                    self.assertEqual(rotated.updated_at,source.updated_at)
+                    self.assertTrue(attest_bearer_source_profile(source.pk))
+                    with connection.cursor() as cursor:
+                        cursor.execute(check,(*args,False))
+                        self.assertEqual(cursor.fetchone(),(False,))
+                    transaction.set_rollback(True)
+                with (
+                    self.assertRaises(DatabaseError) as forged, transaction.atomic(),
+                    connection.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "UPDATE hookstride_data.versioned_bearer_projection_proofs "
+                        "SET snapshot_sha256=sha256(convert_to('forged','UTF8')) "
+                        "WHERE source_id=%s",
+                        (source.pk,),
+                    )
+                self.assertEqual(forged.exception.__cause__.sqlstate,"HSB02")
+                with (
+                    self.assertRaises(DatabaseError) as unavailable, transaction.atomic(),
+                    connection.cursor() as cursor,
+                ):
+                    cursor.execute(
+                        "SELECT hookstride_data.versioned_bearer_source_scope(%s,%s,%s,%s,%s,%s)",
+                        (source.pk,project.pk,activation,snapshot,qa.target,source.provider),
+                    )
+                self.assertEqual(unavailable.exception.__cause__.sqlstate,"HSB02")
+        # A complete configuration projection is only provisional until
+        # the existing independent billing lineage commits. Never weaken it.
+        self.assertEqual(unactivated.exception.__cause__.sqlstate,"HSB02")
+        self.assertIn(
+            "versioned delivery configuration receipt unavailable",str(unactivated.exception),
+        )
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT versioned_billing_target_id,versioned_delivery_target_id "
                 "FROM hookstride_data.projects WHERE id=%s",(project.pk,),
             )
-            self.assertEqual(cursor.fetchone(),(None,qa.target))
+            self.assertEqual(cursor.fetchone(),(None,None))
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.versioned_bearer_projection_proofs "
+                "WHERE project_id=%s", (project.pk,),
+            )
+            self.assertEqual(cursor.fetchone(),(0,))
             cursor.execute(
                 "SELECT count(*) FROM hookstride_data.event_plan_meter_lots WHERE workspace_id=%s",
                 (project.account_id,),
