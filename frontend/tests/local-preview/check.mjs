@@ -22,8 +22,10 @@ const fixture=createServer(async(req,res)=>{
   assert.equal(req.url,"/control/v2/projects/"+project+"/local-sessions/");
   sessionReads++;
   if(scenario==="slow") await wait(2000);
+  if(scenario==="timeout"&&sessionReads===1){await wait(5500);if(res.destroyed)return;}
   if(scenario==="transient"&&sessionReads===1)return send(503,{private:"not-for-browser"});
   if(scenario==="rate"&&sessionReads===1)return send(429,{private:"not-for-browser"},{"Retry-After":"1"});
+  if(scenario==="invalid-rate")return send(429,{private:"not-for-browser"},{"Retry-After":"1.5"});
   if(scenario==="invalid")return send(200,{sessions:[null],private:"not-for-browser"});
   if(scenario==="denied")return send(403,{private:"not-for-browser"});
   if(scenario==="expired")return send(401,{private:"not-for-browser"});
@@ -61,10 +63,19 @@ try{
   scenario="transient";sessionReads=0;inventoryReads=0;
   assert.equal((await verify()).available,true);
   assert.equal(sessionReads,2);assert.equal(inventoryReads,2);
+  scenario="timeout";sessionReads=0;inventoryReads=0;
+  const timed=Date.now();
+  assert.equal((await verify()).available,true);
+  assert.equal(sessionReads,2);assert.equal(inventoryReads,2);assert.ok(Date.now()-timed>=4900);
   scenario="rate";sessionReads=0;inventoryReads=0;
   const started=Date.now();
   assert.equal((await verify()).available,true);
   assert.equal(sessionReads,2);assert.equal(inventoryReads,2);assert.ok(Date.now()-started>=950);
+  scenario="invalid-rate";sessionReads=0;
+  response=await get();assert.equal(response.status,429);
+  assert.equal(response.headers.get("Retry-After"),null);
+  assert.equal((await verify()).available,false);
+  assert.equal(sessionReads,2); // one direct receipt, one verifier attempt; no automatic retry
   scenario="ready";sessionReads=0;inventoryReads=0;inventoryFailure=1;
   assert.equal((await verify()).available,true);
   assert.equal(sessionReads,1);assert.equal(inventoryReads,2);

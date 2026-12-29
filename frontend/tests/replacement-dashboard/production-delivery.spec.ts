@@ -486,7 +486,7 @@ test("Portal DNS records are separately copyable and verify exact saved ownershi
 test("Local Development retries temporary verification failures and distinguishes denied or expired sessions",async({page,context})=>{
   await context.addCookies([{name:"hookstride_web_session",value:fixtureCookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
   const attempts:number[]=[];
-  let scenario:"recover"|"rate"|"timeout"|"invalid"|"denied"|"expired"="recover";
+  let scenario:"recover"|"rate"|"timeout"|"invalid"|"invalid-rate"|"invalid-body"|"denied"|"expired"="recover";
   await page.route("**/api/dashboard/live**",route=>{
     const section=new URL(route.request().url()).searchParams.get("section");
     if(section==="local-preview"){
@@ -495,6 +495,8 @@ test("Local Development retries temporary verification failures and distinguishe
       if(scenario==="rate"&&attempts.length===1)return route.fulfill({status:429,headers:{"Retry-After":"1"},json:{available:false}});
       if(scenario==="timeout"&&attempts.length===1)return route.abort("timedout");
       if(scenario==="invalid")return route.fulfill({status:502,json:{available:false,reason:"invalid"}});
+      if(scenario==="invalid-rate")return route.fulfill({status:429,headers:{"Retry-After":"1.5"},json:{available:false}});
+      if(scenario==="invalid-body")return route.fulfill({json:[{available:true}]});
       if(scenario==="denied")return route.fulfill({status:403,json:{available:false,reason:"restricted"}});
       if(scenario==="expired")return route.fulfill({status:401,json:{available:false,reason:"session"}});
       return route.fulfill({json:{available:true}});
@@ -514,7 +516,7 @@ test("Local Development retries temporary verification failures and distinguishe
     await guide.getByLabel("Development source").selectOption(projectId);
     await expect(guide.getByText(/listen 8000/)).toBeVisible();
   }
-  for(const [state,message] of [["invalid",/Couldn’t verify local forwarding/],["denied",/requires the development API/],["expired",/session is no longer valid/]] as const){
+  for(const [state,message] of [["invalid",/Couldn’t verify local forwarding/],["invalid-rate",/Couldn’t verify local forwarding/],["invalid-body",/Couldn’t verify local forwarding/],["denied",/requires the development API/],["expired",/session is no longer valid/]] as const){
     scenario=state;attempts.length=0;
     await page.goto("/dashboard?mode=production&section=sources");
     await expect(guide.getByText(message)).toBeVisible();

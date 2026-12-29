@@ -61,7 +61,13 @@ test("local verification retries only transient failures and respects budget and
     return Response.json({available:true});
   },ctl.signal,2000)).available,true);
   assert.equal(attempts,2);
-  for (const [status,retryAfter] of [[401,null],[403,null],[404,null],[502,null],[429,null],[429,"60"]]) {
+  const now=Date.UTC(2026,11,29,18,12,0);
+  assert.equal(lib.retryDelay("0",now),0);
+  assert.equal(lib.retryDelay("2",now),2000);
+  assert.equal(lib.retryDelay("Tue, 29 Dec 2026 18:12:02 GMT",now),2000);
+  const malformed=["1.5","0.5","-1","1e3","9999999999999999999999999","2026-12-29","Tue, 29 Feb 2026 18:12:00 GMT","Mon, 29 Dec 2026 18:12:02 GMT","Tue, 29 Dec 2026 24:12:02 GMT","Tue, 29 Dec 2026 18:12:02 UTC"];
+  for(const value of malformed)assert.equal(lib.retryDelay(value,now),null,value);
+  for (const [status,retryAfter] of [[401,null],[403,null],[404,null],[502,null],[429,null],[429,"60"],...malformed.map(value=>[429,value])]) {
     attempts=0;
     const denied=await lib.verifyLocalPreview(async()=>{
       ++attempts;
@@ -69,6 +75,10 @@ test("local verification retries only transient failures and respects budget and
     },ctl.signal,1000);
     assert.equal(denied.available,false);
     assert.equal(attempts,1);
+  }
+  for(const body of [[],null,true,"true",{available:"true"},{available:1}]){
+    const rejected=await lib.verifyLocalPreview(async()=>Response.json(body),ctl.signal);
+    assert.equal(rejected.available,false);
   }
   attempts=0;
   const stopped=new AbortController();

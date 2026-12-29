@@ -22,10 +22,13 @@ export function retryDelay(value: string | null, now = Date.now()): number | nul
   if (value === null) return null;
   if (/^\d+$/.test(value)) {
     const delay = Number(value) * 1000;
-    return Number.isSafeInteger(delay) ? delay : Infinity;
+    return Number.isSafeInteger(delay) ? delay : null;
   }
+  // Do not let Date.parse reinterpret ambiguous numeric-like, normalized
+  // invalid dates or non-HTTP strings as an already elapsed retry deadline.
+  if (!/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)) return null;
   const date = Date.parse(value);
-  return Number.isFinite(date) ? Math.max(0, date - now) : null;
+  return Number.isFinite(date) && new Date(date).toUTCString() === value ? Math.max(0, date - now) : null;
 }
 
 export async function checkLocalPreview(
@@ -83,8 +86,9 @@ export async function verifyLocalPreview(
       if (response.status === 403 || response.status === 404) return { available: false, reason: "restricted" };
       if (response.status === 200) {
         const data = await response.json().catch(() => null);
-        return !overall.aborted && data?.available === true ? { available: true } :
-          data?.reason === "restricted" ? { available: false, reason: "restricted" } : unavailable();
+        if (overall.aborted || !data || typeof data !== "object" || Array.isArray(data)) return unavailable();
+        return data.available === true ? { available: true } :
+          data.reason === "restricted" ? { available: false, reason: "restricted" } : unavailable();
       }
       if (response.status === 429) {
         const requested = retryDelay(response.headers.get("Retry-After"));
