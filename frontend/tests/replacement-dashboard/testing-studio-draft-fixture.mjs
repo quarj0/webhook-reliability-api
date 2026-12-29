@@ -1,11 +1,11 @@
 import {randomUUID} from "node:crypto";
-const actor="81111111-1111-1111-1111-111111111111",workspace="11111111-1111-1111-1111-111111111111",
+const actor="81111111-1111-4111-8111-111111111111",workspace="11111111-1111-1111-1111-111111111111",
   project="22222222-2222-2222-2222-222222222222";
 const drafts=new Map();
 const identities=new Map([
   ["Bearer whrctl_testing_draft_fixture_owner",actor],
   ["Bearer whrctl_fixture_new_testing_owner_session",actor],
-  ["Bearer whrctl_fixture_other_testing_owner","81111111-1111-1111-1111-222222222222"],
+  ["Bearer whrctl_fixture_other_testing_owner","81111111-1111-4111-8111-222222222222"],
 ]);
 export async function testingStudioDraftFixture(request,response){
   const user=identities.get(request.headers.authorization);

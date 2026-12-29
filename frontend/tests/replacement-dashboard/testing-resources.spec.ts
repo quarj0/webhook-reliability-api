@@ -93,7 +93,7 @@ test("source decoder accepts more than 102 connections but preserves scope and i
 });
 
 test("Testing Studio privately restores its source/receiver, payload and response without running a simulation",async({browser,page,context})=>{
-  const actor="81111111-1111-1111-1111-111111111111",otherActor="81111111-1111-1111-1111-222222222222";
+  const actor="81111111-1111-4111-8111-111111111111",otherActor="81111111-1111-4111-8111-222222222222";
   const raw='{ "value":9007199254740993, "a":1, "a":2, "exp":1e+2 }\n';
   const draftMap=new Map<string,{revision:string;draft:Record<string,unknown>}>();
   const site="http://127.0.0.1:3213";
@@ -171,7 +171,7 @@ test("Testing Studio privately restores its source/receiver, payload and respons
 });
 
 test("Testing draft BFF accepts only exact Testing session scope on real loopback TLS",async({browser})=>{
-  const tls="https://127.0.0.1:3215",actor="81111111-1111-1111-1111-111111111111";
+  const tls="https://127.0.0.1:3215",actor="81111111-1111-4111-8111-111111111111";
   const ctx=await browser.newContext({ignoreHTTPSErrors:true});
   try{
     const path=`${tls}/api/testing/workspaces/${workspace}/projects/${project}/studio-draft`;
