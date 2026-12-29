@@ -22,6 +22,7 @@ on:
       - apps/workspaces/api_views.py
       - tests/test_workspace_invitation_delivery.py
       - tests/test_workspace_transfer_invite_resend.py
+      - tests/test_support_user_actions.py
 permissions:
   contents: read
 concurrency:
@@ -90,11 +91,11 @@ jobs:
         run: |
           set -euo pipefail
           export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_account_fixture?sslmode=disable"
-          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/workspace-invitation.xml" tests/test_workspace_invitation_delivery.py tests/test_workspace_transfer_invite_resend.py
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/workspace-invitation.xml" tests/test_workspace_invitation_delivery.py tests/test_workspace_transfer_invite_resend.py tests/test_support_user_actions.py::SupportUserActionTests::test_invitation_preview_does_not_send_and_confirm_uses_existing_service
           uv run python - <<'PY'
           import os
           from pathlib import Path
           from xml.etree.ElementTree import parse
           cases = parse(Path(os.environ["RUNNER_TEMP"]) / "workspace-invitation.xml").findall(".//testcase")
-          assert len(cases) == 17 and all(len(case) == 0 for case in cases)
+          assert len(cases) == 18 and all(len(case) == 0 for case in cases)
           PY
