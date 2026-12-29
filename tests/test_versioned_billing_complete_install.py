@@ -123,7 +123,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
                 "versioned_mtls_inbound_binding", "versioned_paid_configuration_witness",
                 "versioned_paid_configuration_receipts", "versioned_paid_owner_projection_witness",
                 "versioned_bearer_proof_runtime", "versioned_bearer_receipt_origins",
-                "versioned_bearer_edge_nonces",
+                "versioned_bearer_edge_nonces", "versioned_bearer_source_profiles",
             ):
                 cursor.execute(f"SELECT count(*) FROM hookstride_data.{relation}")
                 self.assertEqual(cursor.fetchone(), (0,), relation)
@@ -208,6 +208,7 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
         from apps.controlplane.go_inbound_sync import seal_managed_source_projection
         from apps.controlplane.passwordless import verified_user
         from apps.ingress.models import EventRoute, IncomingSource
+        from apps.ingress.versioned_bearer_profile import attest_bearer_source_profile
         from apps.webhooks.models import Endpoint, Project
         from tests.project_fixtures import create_test_project
         from tests.versioned_billing_qa_fixture import PASSWORD
@@ -292,11 +293,123 @@ class VersionedBillingCompleteSchemaInstallTests(TransactionTestCase):
             )
             cursor.execute("SELECT hookstride_data.versioned_bearer_proof_tables_private()")
             self.assertEqual(cursor.fetchone(),(True,))
+        # The source owner must independently validate actual decrypted
+        # credentials before any bearer receipt proof may bind. The exact
+        # persisted ciphertext/revision, not a raw credential, is recorded.
+        for provider, _, _, _, _ in cases:
+            source = sources[provider]
+            self.assertTrue(attest_bearer_source_profile(source.pk))
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """SELECT provider,credential_profile,source_revision,
+                              ciphertext_sha256
+                       FROM hookstride_data.versioned_bearer_source_profiles
+                       WHERE source_id=%s""", (source.pk,),
+                )
+                self.assertEqual(cursor.fetchone(),(
+                    provider,
+                    "telegram-secret-token-v1" if provider=="telegram" else "chargebee-basic-v1",
+                    source.updated_at, hashlib.sha256(source.signing_secret.encode()).digest(),
+                ))
+                cursor.execute(
+                    "SELECT hookstride_data.versioned_bearer_source_profile_current"
+                        "(%s,%s,%s,%s)",
+                    (source.pk,project.pk,project.account_id,qa.target),
+                )
+                self.assertEqual(cursor.fetchone(),(True,))
+            with transaction.atomic():
+                # Exact credential/revision changes invalidate the previous
+                # proof, even if provider and workspace have not changed.
+                IncomingSource.objects.filter(pk=source.pk).update(
+                    signing_secret="synthetic-invalid-ciphertext",
+                )
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT hookstride_data.versioned_bearer_source_profile_current"
+                        "(%s,%s,%s,%s)",
+                        (source.pk,project.pk,project.account_id,qa.target),
+                    )
+                    self.assertEqual(cursor.fetchone(),(False,))
+                self.assertFalse(attest_bearer_source_profile(source.pk))
+                transaction.set_rollback(True)
+            with transaction.atomic():
+                rotated = IncomingSource.objects.get(pk=source.pk)
+                rotated.signing_secret = (
+                    "synthetic-rotated-telegram-token_123"
+                    if provider=="telegram" else
+                    "Basic "+base64.b64encode(b"synthetic:rotated-secret").decode()
+                )
+                rotated.save(update_fields=["signing_secret","updated_at"])
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT hookstride_data.versioned_bearer_source_profile_current"
+                        "(%s,%s,%s,%s)",
+                        (source.pk,project.pk,project.account_id,qa.target),
+                    )
+                    self.assertEqual(cursor.fetchone(),(False,))
+                self.assertTrue(attest_bearer_source_profile(source.pk))
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT source_revision,ciphertext_sha256 "
+                        "FROM hookstride_data.versioned_bearer_source_profiles WHERE source_id=%s",
+                        (rotated.pk,),
+                    )
+                    self.assertEqual(cursor.fetchone(),(
+                        rotated.updated_at,hashlib.sha256(rotated.signing_secret.encode()).digest(),
+                    ))
+                transaction.set_rollback(True)
+        invalid = IncomingSource.objects.create(
+            project=project,provider="chargebee",name="Incompatible profile fixture",
+            go_managed=True,signing_secret="old-arbitrary-header-token",
+            routing="rules",is_active=False,
+        )
+        self.assertFalse(attest_bearer_source_profile(invalid.pk))
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.versioned_bearer_source_profiles "
+                "WHERE source_id=%s",
+                (invalid.pk,),
+            )
+            self.assertEqual(cursor.fetchone(),(0,))
+            cursor.execute(
+                "SELECT hookstride_data.attest_versioned_bearer_source_profile"
+                    "(%s,%s,%s,%s,%s,%s,%s)",
+                (sources["telegram"].pk,project.pk,uuid4(),"telegram","telegram-secret-token-v1",
+                 sources["telegram"].updated_at,
+                 hashlib.sha256(sources["telegram"].signing_secret.encode()).digest()),
+            )
+            self.assertEqual(cursor.fetchone(),(False,))
+        erased = IncomingSource.objects.create(
+            project=project,provider="telegram",name="Synthetic profile erasure fixture",
+            go_managed=True,signing_secret="synthetic-erasure-token_123",
+            routing="rules",is_active=False,
+        )
+        erased_id = erased.pk
+        self.assertTrue(attest_bearer_source_profile(erased_id))
+        erased.delete()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT count(*) FROM hookstride_data.versioned_bearer_source_profiles "
+                "WHERE source_id=%s", (erased_id,),
+            )
+            self.assertEqual(cursor.fetchone(),(0,))
+        invalid.delete()
         cfg = connection.settings_dict
         dsn = make_conninfo(
             host=cfg["HOST"],port=cfg["PORT"],dbname=cfg["NAME"],user=login,password=PASSWORD,
             sslmode="verify-full",sslrootcert=os.environ["HOOKSTRIDE_BILLING_ROUTER_TEST_CA"],
         )
+
+        with connect(dsn,autocommit=True) as restricted, self.assertRaises(Error) as denied:
+            restricted.execute(
+                "SELECT hookstride_data.attest_versioned_bearer_source_profile"
+                "(%s,%s,%s,%s,%s,%s,%s)",
+                (sources["telegram"].pk,project.pk,project.account_id,
+                 "telegram","telegram-secret-token-v1",
+                 sources["telegram"].updated_at,
+                 hashlib.sha256(sources["telegram"].signing_secret.encode()).digest()),
+            )
+        self.assertEqual(denied.exception.sqlstate,"42501")
 
         def arguments(source, provider, body, key, event_type, receipt, duplicate=True):
             return [

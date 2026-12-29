@@ -58,6 +58,160 @@ CREATE INDEX versioned_bearer_nonce_expiry
 REVOKE ALL ON TABLE hookstride_data.versioned_bearer_proof_runtime,
  hookstride_data.versioned_bearer_receipt_origins,hookstride_data.versioned_bearer_edge_nonces FROM PUBLIC;
 
+-- Source-side credential profile proof. The source owner decrypts and
+-- validates the exact credential in-process; SQL records only ciphertext
+-- binding and protocol profile. No credential, secret digest or provider
+-- traffic is emitted. This proof alone does not admit or debit a receipt.
+CREATE TABLE hookstride_data.versioned_bearer_source_profiles (
+ source_id uuid PRIMARY KEY,
+ project_id uuid NOT NULL,
+ workspace_id uuid NOT NULL,
+ target_id uuid NOT NULL,
+ provider text NOT NULL,
+ credential_profile text NOT NULL,
+ source_revision timestamptz NOT NULL CHECK(isfinite(source_revision)),
+ ciphertext_sha256 bytea NOT NULL CHECK(octet_length(ciphertext_sha256)=32),
+ validated_xid xid8 NOT NULL DEFAULT pg_current_xact_id(),
+ observed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ CHECK((provider='telegram' AND credential_profile='telegram-secret-token-v1')
+    OR (provider='chargebee' AND credential_profile='chargebee-basic-v1'))
+);
+REVOKE ALL ON TABLE hookstride_data.versioned_bearer_source_profiles FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.guard_versioned_bearer_source_profile()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog AS $profile$
+BEGIN
+ IF TG_OP='DELETE' THEN
+   IF EXISTS(SELECT FROM public.ingress_incomingsource src WHERE src.id=OLD.source_id)
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='current bearer credential profile immutable'; END IF;
+   RETURN OLD;
+ END IF;
+ IF TG_OP='UPDATE' THEN
+   IF (NEW.source_id,NEW.project_id,NEW.workspace_id,NEW.target_id)
+      IS DISTINCT FROM (OLD.source_id,OLD.project_id,OLD.workspace_id,OLD.target_id)
+   THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer credential profile scope immutable'; END IF;
+ END IF;
+ IF current_setting('role',true) IS DISTINCT FROM 'none'
+    OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.ingress_incomingsource'::regclass)
+    OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.webhooks_project'::regclass)
+    OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.webhooks_account'::regclass)
+    OR NOT hookstride_data.versioned_mtls_source_physical_pin_matches()
+    OR NEW.validated_xid IS DISTINCT FROM pg_current_xact_id()
+    OR NOT pg_try_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||NEW.workspace_id::text,0))
+    OR NOT EXISTS(SELECT FROM hookstride_data.versioned_billing_connection_pin pin
+      WHERE singleton AND pin.target_id=NEW.target_id AND pin.commissioning_until>clock_timestamp())
+    OR NOT EXISTS(SELECT FROM public.ingress_incomingsource src
+      JOIN public.webhooks_project p ON p.id=src.project_id AND p.account_id=NEW.workspace_id
+      JOIN public.webhooks_account a ON a.id=p.account_id
+      WHERE src.id=NEW.source_id AND src.project_id=NEW.project_id
+        AND src.provider=NEW.provider AND src.updated_at=NEW.source_revision
+        AND sha256(convert_to(src.signing_secret,'UTF8'))=NEW.ciphertext_sha256
+        AND src.go_managed AND src.routing='rules' AND src.reference_path=''
+        AND p.environment='production' AND p.is_active AND a.is_active
+      FOR SHARE OF src,p,a NOWAIT)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer credential profile unavailable'; END IF;
+ NEW.observed_at:=clock_timestamp();
+ RETURN NEW;
+END;
+$profile$;
+REVOKE ALL ON FUNCTION hookstride_data.guard_versioned_bearer_source_profile() FROM PUBLIC;
+CREATE TRIGGER guard_versioned_bearer_source_profile
+ BEFORE INSERT OR UPDATE OR DELETE ON hookstride_data.versioned_bearer_source_profiles
+ FOR EACH ROW EXECUTE FUNCTION hookstride_data.guard_versioned_bearer_source_profile();
+
+-- Source credential profile metadata has no financial retention purpose.
+-- Delete it with the actual authorized source; do not retain a ciphertext
+-- digest or cross-project link after normal source/account erasure.
+CREATE FUNCTION hookstride_data.erase_versioned_bearer_source_profile()
+RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $erase$
+BEGIN
+ DELETE FROM hookstride_data.versioned_bearer_source_profiles
+ WHERE source_id=OLD.id;
+ RETURN NULL;
+END;
+$erase$;
+REVOKE ALL ON FUNCTION hookstride_data.erase_versioned_bearer_source_profile() FROM PUBLIC;
+CREATE TRIGGER erase_versioned_bearer_source_profile
+ AFTER DELETE ON public.ingress_incomingsource FOR EACH ROW
+ EXECUTE FUNCTION hookstride_data.erase_versioned_bearer_source_profile();
+
+CREATE FUNCTION hookstride_data.versioned_bearer_source_profile_current(
+ requested_source uuid,requested_project uuid,requested_workspace uuid,requested_target uuid
+) RETURNS boolean LANGUAGE sql SET search_path=pg_catalog AS $profile$
+ SELECT EXISTS(SELECT FROM hookstride_data.versioned_bearer_source_profiles v
+     JOIN public.ingress_incomingsource src ON src.id=v.source_id AND src.project_id=v.project_id
+     JOIN public.webhooks_project p ON p.id=src.project_id AND p.account_id=v.workspace_id
+     JOIN public.webhooks_account a ON a.id=p.account_id
+     WHERE v.source_id=requested_source AND v.project_id=requested_project
+       AND v.workspace_id=requested_workspace AND v.target_id=requested_target
+       AND v.provider=src.provider AND v.source_revision=src.updated_at
+       AND v.ciphertext_sha256=sha256(convert_to(src.signing_secret,'UTF8'))
+       AND src.go_managed AND src.routing='rules' AND src.reference_path=''
+       AND p.environment='production' AND p.is_active AND a.is_active);
+$profile$;
+REVOKE ALL ON FUNCTION hookstride_data.versioned_bearer_source_profile_current(uuid,uuid,uuid,uuid) FROM PUBLIC;
+
+CREATE FUNCTION hookstride_data.attest_versioned_bearer_source_profile(
+ requested_source uuid,requested_project uuid,requested_workspace uuid,
+ requested_provider text,requested_profile text,expected_revision timestamptz,
+ expected_ciphertext_sha256 bytea
+) RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $profile$
+DECLARE target uuid; src record; proof hookstride_data.versioned_bearer_source_profiles%ROWTYPE;
+BEGIN
+ -- A current source-table owner is the trusted decryption boundary. A
+ -- restricted API, ordinary Go writer, or provider can never attest syntax.
+ IF current_setting('role',true) IS DISTINCT FROM 'none'
+    OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.ingress_incomingsource'::regclass)
+    OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.webhooks_project'::regclass)
+    OR session_user::regrole::oid<>(SELECT relowner FROM pg_class WHERE oid='public.webhooks_account'::regclass)
+    OR NOT hookstride_data.versioned_mtls_source_physical_pin_matches()
+    OR NOT hookstride_data.versioned_bearer_proof_tables_private()
+    OR requested_source IS NULL OR requested_project IS NULL OR requested_workspace IS NULL
+    OR expected_revision IS NULL OR octet_length(expected_ciphertext_sha256) IS DISTINCT FROM 32
+    OR NOT coalesce((requested_provider='telegram' AND requested_profile='telegram-secret-token-v1')
+       OR (requested_provider='chargebee' AND requested_profile='chargebee-basic-v1'),false)
+ THEN RETURN false; END IF;
+ IF NOT pg_try_advisory_xact_lock(hashtextextended('hookstride-go-escrow:'||requested_workspace::text,0))
+ THEN RETURN false; END IF;
+ SELECT pin.target_id INTO target FROM hookstride_data.versioned_billing_connection_pin pin
+ WHERE singleton AND pin.commissioning_until>clock_timestamp() FOR SHARE NOWAIT;
+ IF NOT FOUND THEN RETURN false; END IF;
+ SELECT r.provider,r.updated_at,sha256(convert_to(r.signing_secret,'UTF8')) ciphertext
+ INTO src FROM public.ingress_incomingsource r
+ JOIN public.webhooks_project p ON p.id=r.project_id AND p.account_id=requested_workspace
+ JOIN public.webhooks_account a ON a.id=p.account_id
+ WHERE r.id=requested_source AND r.project_id=requested_project
+   AND r.go_managed AND r.routing='rules' AND r.reference_path=''
+   AND p.environment='production' AND p.is_active AND a.is_active
+ FOR SHARE OF r,p,a NOWAIT;
+ IF NOT FOUND OR src.provider IS DISTINCT FROM requested_provider
+    OR src.updated_at IS DISTINCT FROM expected_revision
+    OR src.ciphertext IS DISTINCT FROM expected_ciphertext_sha256
+ THEN RETURN false; END IF;
+ INSERT INTO hookstride_data.versioned_bearer_source_profiles(
+  source_id,project_id,workspace_id,target_id,provider,credential_profile,source_revision,
+  ciphertext_sha256,validated_xid,observed_at)
+ VALUES(requested_source,requested_project,requested_workspace,target,requested_provider,requested_profile,
+   expected_revision,expected_ciphertext_sha256,pg_current_xact_id(),clock_timestamp())
+ ON CONFLICT(source_id) DO UPDATE SET
+    provider=EXCLUDED.provider,credential_profile=EXCLUDED.credential_profile,
+    source_revision=EXCLUDED.source_revision,ciphertext_sha256=EXCLUDED.ciphertext_sha256,
+    validated_xid=EXCLUDED.validated_xid,observed_at=EXCLUDED.observed_at
+ WHERE versioned_bearer_source_profiles.project_id=EXCLUDED.project_id
+   AND versioned_bearer_source_profiles.workspace_id=EXCLUDED.workspace_id
+   AND versioned_bearer_source_profiles.target_id=EXCLUDED.target_id
+ RETURNING * INTO proof;
+ IF NOT FOUND OR NOT hookstride_data.versioned_bearer_source_profile_current(
+     requested_source,requested_project,requested_workspace,target)
+    OR NOT hookstride_data.versioned_mtls_source_physical_pin_matches()
+    OR NOT hookstride_data.versioned_bearer_proof_tables_private()
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer credential profile changed'; END IF;
+ RETURN true;
+EXCEPTION WHEN lock_not_available THEN RETURN false;
+END;
+$profile$;
+REVOKE ALL ON FUNCTION hookstride_data.attest_versioned_bearer_source_profile(uuid,uuid,uuid,text,text,timestamptz,bytea) FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.versioned_bearer_json_unambiguous(value json,depth integer)
 RETURNS boolean LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $json$
 DECLARE child json;
@@ -153,8 +307,9 @@ BEGIN
    AND p.config_expires_at>clock_timestamp() AND own.expires_at>clock_timestamp()
    AND c.expires_at>clock_timestamp()
  FOR SHARE OF src,s,a,p,b,own,c NOWAIT;
- IF current_workspace IS DISTINCT FROM workspace THEN
-   RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer source scope unavailable'; END IF;
+ IF current_workspace IS DISTINCT FROM workspace
+    OR NOT hookstride_data.versioned_bearer_source_profile_current(p_source,p_project,workspace,p_target)
+ THEN RAISE EXCEPTION USING ERRCODE='HSB02',MESSAGE='bearer source scope unavailable'; END IF;
  RETURN workspace;
 END;
 $scope$;
@@ -358,7 +513,7 @@ CREATE CONSTRAINT TRIGGER require_versioned_bearer_receipt_origin
 
 CREATE FUNCTION hookstride_data.versioned_bearer_proof_tables_private()
 RETURNS boolean LANGUAGE plpgsql SET search_path=pg_catalog AS $acl$
-DECLARE owner_oid oid; relation oid; fn oid; caller oid; wrapper oid;
+DECLARE owner_oid oid; relation oid; fn oid; caller oid; wrapper oid; source_owner oid; attest oid;
 BEGIN
  SELECT nspowner INTO owner_oid FROM pg_namespace WHERE nspname='hookstride_data';
  IF owner_oid IS NULL OR NOT hookstride_data.versioned_billing_connection_pins_private()
@@ -369,7 +524,8 @@ BEGIN
  FOREACH relation IN ARRAY ARRAY[
    'hookstride_data.versioned_bearer_proof_runtime'::regclass::oid,
    'hookstride_data.versioned_bearer_receipt_origins'::regclass::oid,
-   'hookstride_data.versioned_bearer_edge_nonces'::regclass::oid
+   'hookstride_data.versioned_bearer_edge_nonces'::regclass::oid,
+   'hookstride_data.versioned_bearer_source_profiles'::regclass::oid
  ] LOOP
    IF NOT EXISTS(SELECT FROM pg_class c WHERE c.oid=relation AND c.relowner=owner_oid AND c.relkind='r')
       OR EXISTS(SELECT FROM pg_class c CROSS JOIN LATERAL
@@ -388,8 +544,14 @@ BEGIN
  END LOOP;
  SELECT login_oid INTO caller FROM hookstride_data.versioned_bearer_proof_runtime WHERE singleton;
  wrapper:=to_regprocedure('hookstride_data.versioned_bearer_bind_receipt(uuid,uuid,uuid,bytea,text,text,text,text,uuid,boolean,uuid,bytea,timestamptz,text,text)')::oid;
- IF wrapper IS NULL THEN RETURN false; END IF;
+ SELECT relowner INTO source_owner FROM pg_class WHERE oid='public.ingress_incomingsource'::regclass;
+ attest:=to_regprocedure('hookstride_data.attest_versioned_bearer_source_profile(uuid,uuid,uuid,text,text,timestamptz,bytea)')::oid;
+ IF wrapper IS NULL OR attest IS NULL OR source_owner IS NULL THEN RETURN false; END IF;
  FOREACH fn IN ARRAY ARRAY[
+   'hookstride_data.guard_versioned_bearer_source_profile()'::regprocedure::oid,
+   'hookstride_data.erase_versioned_bearer_source_profile()'::regprocedure::oid,
+   'hookstride_data.versioned_bearer_source_profile_current(uuid,uuid,uuid,uuid)'::regprocedure::oid,
+   attest,
    'hookstride_data.versioned_bearer_json_unambiguous(json,integer)'::regprocedure::oid,
    'hookstride_data.versioned_bearer_notification_identity(text,text)'::regprocedure::oid,
    'hookstride_data.versioned_bearer_source_scope(uuid,uuid,uuid,bytea,uuid,text)'::regprocedure::oid,
@@ -409,12 +571,13 @@ BEGIN
       OR EXISTS(SELECT FROM pg_proc p CROSS JOIN LATERAL
           aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
           WHERE p.oid=fn AND a.grantee<>owner_oid
-            AND (fn<>wrapper OR a.grantee IS DISTINCT FROM caller OR a.is_grantable))
+            AND (a.is_grantable OR NOT ((fn=wrapper AND a.grantee IS NOT DISTINCT FROM caller)
+              OR (fn=attest AND a.grantee=source_owner))))
       OR EXISTS(SELECT FROM pg_roles r WHERE r.oid<>owner_oid AND NOT r.rolsuper
         AND r.rolname NOT IN('pg_read_all_data','pg_write_all_data')
         AND (has_function_privilege(r.oid,fn,'EXECUTE WITH GRANT OPTION')
           OR (has_function_privilege(r.oid,fn,'EXECUTE')
-              AND (fn<>wrapper OR r.oid IS DISTINCT FROM caller))))
+              AND NOT ((fn=wrapper AND r.oid IS NOT DISTINCT FROM caller) OR (fn=attest AND r.oid=source_owner)))))
    THEN RETURN false; END IF;
  END LOOP;
  RETURN true;
