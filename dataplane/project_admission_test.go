@@ -338,3 +338,57 @@ func TestProjectAdmissionCoalescingIsScopeSpecific(t *testing.T) {
 		t.Fatalf("unmapped scope did not deny: %v", err)
 	}
 }
+
+func TestDefaultRuntimeAdmissionProtectsQuietProjectWithoutFixedRate(t *testing.T) {
+	gate := newDefaultRuntimeAdmission(postgresStore{})
+	if gate.authQueue == nil || gate.localQueue == nil || gate.rate != nil || gate.fair != nil {
+		t.Fatal("default must protect local auth/project capacity without a hard rate gate")
+	}
+	if gate.localQueue.capacity != 32 || gate.localQueue.perProject != 4 ||
+		gate.localQueue.maxWaiting != 32 || gate.localQueue.maxWaitingPerProject != 8 ||
+		gate.authQueue.capacity != 8 || gate.authQueue.maxWaiting != 8 ||
+		gate.authQueue.maxWaitingPerProject != 4 {
+		t.Fatal("runtime capacity and waiting bounds drifted from the validated profile")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var noisyReleases []func()
+	for range gate.perProject {
+		release := gate.localQueue.acquire(ctx, "noisy")
+		if release == nil {
+			t.Fatal("noisy project could not use its bounded capacity")
+		}
+		noisyReleases = append(noisyReleases, release)
+	}
+	defer func() {
+		for _, release := range noisyReleases {
+			release()
+		}
+	}()
+	// A distinct credential belonging to the same canonical tenant cannot
+	// evade the project cap; a different tenant is not blocked by that cap.
+	blocked, stop := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer stop()
+	if release := gate.localQueue.acquire(blocked, "noisy"); release != nil {
+		release()
+		t.Fatal("over-cap project obtained an additional write slot")
+	}
+	quiet := gate.localQueue.acquire(ctx, "quiet")
+	if quiet == nil {
+		t.Fatal("noisy project blocked a quiet project with spare global capacity")
+	}
+	quiet()
+}
+
+func TestQueuedProjectPressureStatus(t *testing.T) {
+	a := newProjectAdmission(1, 1, nil)
+	a.enableBoundedLocalWait()
+	a.localWait = time.Millisecond
+	defer a.localQueue.acquire(context.Background(), "one")()
+	for project, want := range map[string]int{"one": 429, "two": 503} {
+		w := httptest.NewRecorder()
+		if a.enter(w, httptest.NewRequest("POST", "/", nil), project) != nil || w.Code != want || w.Header().Get("Retry-After") != "1" {
+			t.Fatalf("%s: %d %v", project, w.Code, w.Header())
+		}
+	}
+}

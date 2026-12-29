@@ -25,7 +25,13 @@ func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSou
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	var releaseHold func()
+	defer func() {
+		_ = tx.Rollback(ctx)
+		if releaseHold != nil {
+			releaseHold()
+		}
+	}()
 	var limit *int64
 	var pollingCommissioned bool
 	err = tx.QueryRow(ctx, `SELECT monthly_limit,(environment='production' AND polling_admission_epoch IS NOT NULL) FROM hookstride_data.projects WHERE id=$1 AND active AND ((NOT $2 AND config_expires_at IS NULL) OR config_expires_at>transaction_timestamp()) FOR SHARE`, source.Project, source.snapshot != nil).Scan(&limit, &pollingCommissioned)
@@ -120,8 +126,15 @@ func (s postgresStore) acceptInboundBatch(ctx context.Context, source inboundSou
 	if rollbackErr := funded.Rollback(ctx); rollbackErr != nil {
 		return nil, rollbackErr
 	}
-	if !errors.Is(err, errQuota) {
+	// A legacy/uncommissioned source is not eligible for a hold even
+	// when unmetered lane capacity is available; preserve its quota response.
+	if !errors.Is(err, errQuota) || source.activation == "" {
 		return nil, err
+	}
+	// Do not queue a hold while retaining a shared writer connection.
+	releaseHold = s.tryCreditHoldLane()
+	if releaseHold == nil {
+		return nil, errCreditHoldBusy
 	}
 	results, err = holdInboundItems(ctx, tx, source, messages, order)
 	if err != nil {

@@ -183,10 +183,9 @@ func main() {
 	intake := newGroupedIntake(postgresStore{writer})
 	var admission *projectAdmission
 	if admissionEnabled {
-		admission = newRuntimeAdmission(postgresStore{ingressReader}, os.Getenv("HOOKSTRIDE_GO_BOUNDED_AUTH_WAIT") == "1")
+		admission = newDefaultRuntimeAdmission(postgresStore{ingressReader})
 		if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
 			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
-			admission.enableBoundedLocalWait()
 			if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {
 				admission.rateRetryAfter = "1"
 			}

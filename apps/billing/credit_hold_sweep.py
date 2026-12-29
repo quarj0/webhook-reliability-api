@@ -6,7 +6,7 @@ from time import monotonic
 import psycopg
 from django.db import transaction
 
-from apps.billing.credit_hold_notices import notification_ready
+from apps.billing.credit_hold_notices import worker_evidence_ready as notification_ready
 from apps.billing.models import CreditHoldExpiryNotice
 from apps.webhooks.models import Account
 
@@ -185,4 +185,9 @@ def run_credit_hold_sweep(target, target_id):
         "SELECT admission_contract_version=1 FROM hookstride_data.credit_hold_runtime "
         "WHERE singleton"
     ).fetchone()[0]
+    if not (ready and contract_active):
+        logger.warning(
+            "Credit hold gates: reconciliation=%s notice_evidence=%s contract=%s",
+            healthy, ready if healthy else "unchecked", contract_active,
+        )
     return ready and contract_active

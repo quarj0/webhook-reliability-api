@@ -343,6 +343,8 @@ def send_test_failure_alert(project_id, owner_id, window_id=None, test_ordinal=1
         hour = window.window_start.astimezone(UTC).strftime("%Y%m%d%H")
     elif test_ordinal != 1:
         return
+    from apps.billing.credit_hold_notices import observe_alert_delivery
+
     idempotency_key = f"hookstride-alert-test-{project_id}-{hour}"
     if test_ordinal != 1:
         idempotency_key += f"-{test_ordinal}"
@@ -367,4 +369,7 @@ def send_test_failure_alert(project_id, owner_id, window_id=None, test_ordinal=1
         )
         require_email_acceptance(response)
     except (httpx.HTTPError, RuntimeError) as exc:
+        observe_alert_delivery(now, error=exc)
         logger.warning("Delivery alert test deferred (%s)", type(exc).__name__)
+    else:
+        observe_alert_delivery(now, response=response)
