@@ -246,6 +246,32 @@ class AdvancedAnalyticsTests(TestCase):
             with self.assertRaises(GoHistoryUnavailable):
                 validate_snapshot(bad, self.project, "24h")
 
+    @skipUnless(connection.vendor == "postgresql", "real PostgreSQL ranked histogram groups")
+    def test_histogram_resource_limit_preserves_exact_totals_and_rank(self):
+        self.team()
+        endpoints = [
+            Endpoint.objects.create(
+                project=self.project, name=f"Receiver {index}",
+                url=f"https://example.test/receiver-{index}",
+            )
+            for index in range(101)
+        ]
+        for endpoint in endpoints:
+            self.event(2, "pending", endpoint=endpoint)
+        self.event(2, "pending", endpoint=endpoints[-1])
+        response = self.client.get(self.path() + "?window=24h")
+        self.assertEqual(response.status_code, 200, response.data)
+        data = response.data
+        self.assertEqual(data["coverage"]["destination_groups"], 101)
+        self.assertEqual(data["current"]["events"]["accepted"], 102)
+        expected = [str(endpoints[-1].pk)] + sorted(str(row.pk) for row in endpoints[:-1])[:99]
+        self.assertEqual([row["id"] for row in data["destinations"]], expected)
+        self.assertEqual(data["destinations"][0]["events"]["accepted"], 2)
+        for row in data["destinations"]:
+            self.assertEqual(
+                row["latency"]["end_to_end_ms"]["histogram"], expected_histogram([0] * 10),
+            )
+
     def test_go_drift_refuses_wrong_scope(self):
         self.team()
         with (

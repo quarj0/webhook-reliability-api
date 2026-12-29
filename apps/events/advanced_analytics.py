@@ -146,8 +146,8 @@ def metrics(value):
                 lower, upper = HISTOGRAM_BOUNDS[index:index + 2]
                 require(type(row["lower_ms"]) is int and row["lower_ms"] == lower)
                 require(
-                    (row["upper_ms"] is None if upper is None else
-                     type(row["upper_ms"]) is int and row["upper_ms"] == upper)
+                    row["upper_ms"] is None if upper is None else
+                    type(row["upper_ms"]) is int and row["upper_ms"] == upper
                 )
                 counts.append(integer(row["count"]))
             require(sum(counts) == samples)
