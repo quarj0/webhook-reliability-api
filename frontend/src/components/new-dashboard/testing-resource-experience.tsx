@@ -5,6 +5,8 @@ import {useEffect,useRef,useState,type FormEvent,type ReactNode} from "react";
 import {inventory as readInventory,eventResult,receipt as readReceipt,resource as readResource,record,recoveryPolicy,recoveryResult,type Inventory,type Kind,type Resource,type Receipt,type Preview,type Outcome,type RecoveryPolicy,type RecoveryKind} from "@/lib/testing-resources";
 import {liveRequest} from "./live-dashboard-api";
 import {PlanUpgradeNotice,PlanUpgradeProvider} from "./plan-upgrade";
+import {useTestingStudioDraft} from "./use-testing-studio-draft";
+import {parseTestingPending,testingDraftFingerprint,testingDraftScope,type TestingPending,type TestingConfiguration} from "@/lib/studio-draft";
 
 const api="/api/dashboard/testing/resources";
 const card="rounded-xl bg-[#111113] border border-zinc-800/90 p-4 sm:p-5 space-y-3";
@@ -195,16 +197,51 @@ function RecoveryPanel({scope,outcome,receipt,policy,rows,refresh}:{scope:Scope;
   </div>;
 }
 
-function TestingEvents({scope,inv,nav,role}:{scope:Scope;inv:Inventory;nav:string;role:string}){
+function TestingStudioForm({scope,actor,inv,busy,onRun,onReset}:{
+  scope:Scope;actor:string;inv:Inventory;busy:boolean;
+  onRun:(draft:TestingConfiguration,save:()=>Promise<void>)=>Promise<void>;onReset:()=>void;
+}){
+  const sources=inv.sources.filter(row=>row.is_active),destinations=inv.destinations.filter(row=>row.is_active);
+  const [initial]=useState<TestingConfiguration>({mode:"source",target:sources[0]?.id??"",
+    event_type:"test.event",payload_json:"{}",http_status:200});
+  const preference=useTestingStudioDraft(actor,scope.workspace,scope.project,initial,
+    sources.map(row=>row.id),destinations.map(row=>row.id));
+  const {mode,target,event_type:eventType,payload_json:data,http_status:httpStatus}=preference.draft;
+  const targets=mode==="source"?sources:destinations;
+  return <form className="space-y-3" onSubmit={e=>{e.preventDefault();void onRun(preference.draft,()=>preference.save(true));}}>
+    <fieldset className="space-y-3" disabled={busy||preference.loading}>
+      <label className="block text-xs text-zinc-400">Simulation target<select aria-label="Simulation target" className={input} value={mode} onChange={e=>{
+        const selected=e.target.value as "source"|"destination";
+        preference.edit({mode:selected,target:(selected==="source"?sources:destinations)[0]?.id??""});
+      }}><option value="source">Saved source routing</option><option value="destination">Direct Testing receiver</option></select></label>
+      <select aria-label="Testing simulation resource" className={input} required value={targets.some(row=>row.id===target)?target:""}
+        onChange={e=>preference.edit({target:e.target.value})}><option value="">Select Testing resource</option>
+        {targets.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select>
+      {target&&!targets.some(row=>row.id===target)&&<p className="text-amber-300 text-xs">The saved Testing resource is no longer active. Choose another resource.</p>}
+      <label className="block text-xs text-zinc-400">Event type<input className={input} required maxLength={160}
+        value={eventType} onChange={e=>preference.edit({event_type:e.target.value})}/></label>
+      <label className="block text-xs text-zinc-400">JSON payload<textarea aria-label="JSON payload" className={input+" font-mono"} rows={5}
+        required value={data} onChange={e=>preference.edit({payload_json:e.target.value})}/></label>
+      <label className="block text-xs text-zinc-400">Simulated receiver response<select aria-label="Simulated receiver response" className={input} value={httpStatus}
+        onChange={e=>preference.edit({http_status:Number(e.target.value)})}>{[200,202,400,401,429,500,503].map(code=><option key={code} value={code}>HTTP {code}</option>)}</select></label>
+      <p role="status" className="text-xs text-zinc-400">{preference.message}</p>
+      {preference.canSave&&<button type="button" className="text-indigo-300 underline text-xs" onClick={()=>void preference.save()}>Save configuration</button>}
+      <button className={primary} type="submit" disabled={busy||!targets.some(row=>row.id===target)}>Dispatch signed simulation</button>{" "}
+      <button className={button} type="button" disabled={busy} onClick={onReset}>Start new simulation</button>
+    </fieldset>
+  </form>;
+}
+
+function TestingEvents({scope,actor,inv,nav,role}:{scope:Scope;actor:string;inv:Inventory;nav:string;role:string}){
   const [rows,setRows]=useState<Receipt[]>([]),[preview,setPreview]=useState<Preview[]>([]);
   const [policy,setPolicy]=useState<RecoveryPolicy|null>(null);
   const [cursor,setCursor]=useState<string|null>(null),[after,setAfter]=useState("");
   const [version,setVersion]=useState(0),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
-  const [notice,setNotice]=useState(""),[mode,setMode]=useState<"source"|"destination">("source");
-  const [target,setTarget]=useState(inv.sources.find(s=>s.is_active)?.id??""),[eventType,setEventType]=useState("test.event");
-  const [data,setData]=useState("{}"),[httpStatus,setHttpStatus]=useState(200);
-  const pending=useRef(false),alive=useRef(true),requestId=useRef("");
-  const requestStorage="hookstride.dashboard.testing.pending-event."+scope.workspace+"."+scope.project;
+  const [notice,setNotice]=useState("");
+  const pending=useRef(false),alive=useRef(true),requestId=useRef<TestingPending|null>(null);
+  const legacyStorage="hookstride.dashboard.testing.pending-event."+scope.workspace+"."+scope.project;
+  const requestStorage=testingDraftScope(actor,scope.workspace,scope.project)
+    ? "hookstride.dashboard.testing.pending-event.v2."+actor+"."+scope.workspace+"."+scope.project : "";
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   useEffect(()=>{
     const controller=new AbortController();
@@ -226,38 +263,62 @@ function TestingEvents({scope,inv,nav,role}:{scope:Scope;inv:Inventory;nav:strin
     const timer=setTimeout(()=>setRows(prev=>prev.filter(r=>Date.parse(r.expires_at)>Date.now())),Math.max(1,next-Date.now()+1));
     return()=>clearTimeout(timer);
   },[rows]);
-  async function run(event:FormEvent){
-    event.preventDefault();if(!inv.can_manage||pending.current||!target)return;
+  async function run(configuration:TestingConfiguration,save:()=>Promise<void>){
+    const {mode,target,event_type:eventType,payload_json:data,http_status:httpStatus}=configuration;
+    if(!inv.can_manage||pending.current||!(mode==="source"?inv.sources:inv.destinations).some(r=>r.id===target&&r.is_active))return;
+    if(!requestStorage){setNotice("Refresh your account before dispatching a simulation.");return;}
     let value:unknown;try{value=JSON.parse(data);if(!record(value))throw Error();}catch{setNotice("Enter a JSON object.");return;}
     pending.current=true;setBusy(true);setNotice("");setPreview([]);
-    if(!requestId.current){try{requestId.current=sessionStorage.getItem(requestStorage)??"";}catch{}requestId.current||=crypto.randomUUID();try{sessionStorage.setItem(requestStorage,requestId.current);}catch{}}
     try{
-      const response=await mutate(scope,{action:"run",fields:{request_id:requestId.current,[mode+"_id"]:target,event_type:eventType,payload:value,http_status:httpStatus}});
+      const fingerprint=await testingDraftFingerprint(configuration);
+      if(!alive.current)return;
+      let legacy:null|string=null,stored:null|string=null;
+      try{
+        legacy=sessionStorage.getItem(legacyStorage);
+        stored=sessionStorage.getItem(requestStorage);
+      }catch{
+        setNotice("Browser storage is unavailable. No simulation was sent. Enable browser storage and retry.");
+        return;
+      }
+      if(legacy!==null){
+        setNotice("A previous simulation could not be associated with this account. Check history, then choose Start new simulation if intended.");
+        return;
+      }
+      const existing=requestId.current??parseTestingPending(stored);
+      if((stored!==null&&!existing)||(existing&&existing.draft!==fingerprint)){
+        setNotice("An earlier simulation is unconfirmed. Check history and retry its original configuration, or choose Start new simulation if intended.");
+        return;
+      }
+      requestId.current=existing??{id:crypto.randomUUID(),draft:fingerprint};
+      const opaque=JSON.stringify(requestId.current);
+      try{
+        sessionStorage.setItem(requestStorage,opaque);
+        if(sessionStorage.getItem(requestStorage)!==opaque)throw Error("Unconfirmed pending record");
+      }catch{
+        setNotice("Browser storage could not record this request. No simulation was sent. Free browser storage and retry.");
+        return;
+      }
+      void save();
+      const response=await mutate(scope,{action:"studio-run",studio_actor:actor,fields:{request_id:requestId.current.id,[mode+"_id"]:target,event_type:eventType,payload:value,http_status:httpStatus}});
       const result=eventResult(response,scope.project);
       if(!result)throw Error("Unconfirmed");
       if(!alive.current)return;
-      requestId.current="";try{sessionStorage.removeItem(requestStorage);}catch{}
+      requestId.current=null;if(requestStorage)try{sessionStorage.removeItem(requestStorage);}catch{}
       setPreview(result.preview);setNotice(result.already_recorded?"Existing simulation confirmed. Preview was not retained.":"Simulation recorded. No webhook was sent.");
       setAfter("");setLoading(true);setVersion(v=>v+1);
     }catch(error){if(alive.current&&!unauthorized(error))setNotice("Simulation unconfirmed. Retry the same request, or start a new simulation only if intended.");}
     finally{pending.current=false;if(alive.current)setBusy(false);}
   }
   const outcomes=rows.flatMap(row=>row.deliveries),latest=(d:Outcome)=>d.recovery?.status??d.status,filtered=nav==="dlq"?rows.filter(r=>r.deliveries.some(d=>latest(d)!=="simulated_delivered")):rows;
-  const targets=(mode==="source"?inv.sources:inv.destinations).filter(r=>r.is_active);
   return <section className={card}>
     <h2 className="text-sm font-semibold">{nav==="test-studio"?"Test Webhook Studio":nav==="dlq"?"Simulated failure outcomes":"Testing simulation history"}</h2>
     <p className="text-xs text-zinc-400">Actual persisted simulation outcomes, retained for 48 hours. These are never network delivery or Production metrics.</p>
-    {nav==="test-studio"&&inv.can_manage&&<form className="space-y-3" onSubmit={run}>
-      <label className="block text-xs text-zinc-400">Simulation target<select className={input} value={mode} onChange={e=>{const selected=e.target.value as "source"|"destination";setMode(selected);setTarget((selected==="source"?inv.sources:inv.destinations).find(r=>r.is_active)?.id??"");}}><option value="source">Saved source routing</option><option value="destination">Direct Testing receiver</option></select></label>
-      <select aria-label="Testing simulation resource" className={input} required value={target} onChange={e=>setTarget(e.target.value)}><option value="">Select Testing resource</option>{targets.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select>
-      <label className="block text-xs text-zinc-400">Event type<input className={input} required maxLength={160} value={eventType} onChange={e=>setEventType(e.target.value)}/></label>
-      <label className="block text-xs text-zinc-400">JSON payload<textarea className={input+" font-mono"} rows={5} required value={data} onChange={e=>setData(e.target.value)}/></label>
-      <label className="block text-xs text-zinc-400">Simulated receiver response<select className={input} value={httpStatus} onChange={e=>setHttpStatus(Number(e.target.value))}>{[200,202,400,401,429,500,503].map(code=><option key={code} value={code}>HTTP {code}</option>)}</select></label>
-      <button className={primary} type="submit" disabled={busy||!target}>Dispatch signed simulation</button>{" "}
-      <button className={button} type="button" disabled={busy} onClick={()=>{requestId.current="";try{sessionStorage.removeItem(requestStorage);}catch{}setNotice("New simulation request selected; earlier results remain in history.");}}>Start new simulation</button>
-    </form>}
+    {nav==="test-studio"&&inv.can_manage&&<TestingStudioForm scope={scope} actor={actor} inv={inv}
+      busy={busy} onRun={run} onReset={()=>{try{sessionStorage.removeItem(legacyStorage);if(requestStorage)sessionStorage.removeItem(requestStorage);}catch{
+        setNotice("Browser storage is unavailable. The earlier request was not cleared.");return;
+      }requestId.current=null;setNotice("New simulation request selected; earlier results remain in history.");}}/>}
     {notice&&<p role="status" className="text-xs">{notice}</p>}
-    {preview.map(p=><div className={card} key={p.destination_id}><p className="text-xs font-medium">Computed signed preview · no network sent</p><pre className="text-[11px] whitespace-pre-wrap break-all">{JSON.stringify(p.headers,null,2)}{"\n"}{p.body}</pre><p className="text-xs text-zinc-400">Preview payload and headers are not retained.</p></div>)}
+    {preview.map(p=><div className={card} key={p.destination_id}><p className="text-xs font-medium">Computed signed preview · no network sent</p><pre className="text-[11px] whitespace-pre-wrap break-all">{JSON.stringify(p.headers,null,2)}{"\n"}{p.body}</pre><p className="text-xs text-zinc-400">Simulation history does not retain preview payloads or headers. Your private Studio draft is separate.</p></div>)}
     {nav==="overview"&&<div className="grid gap-2 grid-cols-2"><div className={card}>Loaded simulations: {rows.length}</div><div className={card}>Simulated delivered: {outcomes.filter(d=>latest(d)==="simulated_delivered").length}</div><div className={card}>Simulated retrying: {outcomes.filter(d=>latest(d)==="simulated_retrying").length}</div><div className={card}>Simulated failed: {outcomes.filter(d=>latest(d)==="simulated_failed").length}</div><p className="text-xs text-zinc-500">Counts reflect the loaded history page, not live throughput.</p></div>}
     {nav==="dlq"&&policy&&inv.can_manage&&outcomes.some(d=>latest(d)==="simulated_failed"&&inv.destinations.some(r=>r.id===d.destination_id&&r.is_active))&&policy.plan!=="team"&&
       <PlanUpgradeProvider live testing plan={policy.plan} features={null} role={role}>
@@ -271,7 +332,7 @@ function TestingEvents({scope,inv,nav,role}:{scope:Scope;inv:Inventory;nav:strin
   </section>;
 }
 
-export function TestingResourceExperience({workspace,project,nav,role,fallback}:{workspace:string;project:string;nav:string;role:string;fallback:ReactNode}){
+export function TestingResourceExperience({actor,workspace,project,nav,role,fallback}:{actor:string;workspace:string;project:string;nav:string;role:string;fallback:ReactNode}){
   const [inv,setInv]=useState<Inventory|null>(null),[loading,setLoading]=useState(true),[version,setVersion]=useState(0);
   const scope={workspace,project};
   const kind=nav==="security"?"keys":nav==="routing"?"routes":nav==="sources"||nav==="destinations"?nav:null;
@@ -307,6 +368,6 @@ export function TestingResourceExperience({workspace,project,nav,role,fallback}:
   // browser fixture or a fallback after an explicit access denial.
   if(!inv)return denied ? errorNotice : <>{errorNotice}{fallback}</>;
   if(kind)return <>{errorNotice}<ResourcePanel key={kind} scope={scope} kind={kind} inv={inv} refresh={()=>setVersion(v=>v+1)}/></>;
-  if(eventView)return <>{errorNotice}<TestingEvents key={workspace+":"+project} scope={scope} inv={inv} nav={nav} role={role}/></>;
+  if(eventView)return <>{errorNotice}<TestingEvents key={actor+":"+workspace+":"+project} scope={scope} actor={actor} inv={inv} nav={nav} role={role}/></>;
   return fallback;
 }
