@@ -217,7 +217,7 @@ export function SupportSection({
                           HookStride AI Diagnostics Assistant
                         </h2>
                       </div>
-                      <div ref={bottom} aria-live="polite" className="max-h-[55vh] overflow-y-auto p-3.5 rounded-lg bg-[#09090b] border border-zinc-800 text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap break-words">
+                      <div ref={bottom} aria-live="polite" className="hs-dashboard-support-answer max-h-[55vh] overflow-y-auto p-3.5 rounded-lg bg-[#09090b] border border-zinc-800 text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap break-words">
                         {Array.isArray(supportReply) ? supportReply.map((turn,index)=>(
                           <article key={index} className="py-3 first:pt-0 last:pb-0 border-b last:border-0 border-zinc-800">
                             <h3 className="font-semibold mb-1.5 text-zinc-100">{turn.role==="user"?"You":"Assistant"}</h3>
