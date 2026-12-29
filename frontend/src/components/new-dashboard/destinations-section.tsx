@@ -2,6 +2,7 @@
 // @ts-nocheck
 'use client';
 
+import { ReplayTriggerHelp } from "./replay-trigger-help";
 import { useState } from 'react';
 import { PlanUpgradeNotice, usePlanRestriction, usePlanRestrictionResolver } from './plan-upgrade';
 import { DestinationIdRow } from './destination-id-row';
@@ -460,6 +461,7 @@ export function DestinationsSection({
                                     </>
                                   )}
                                 </select>
+                                {selectedMode && <ReplayTriggerHelp scheduled={selectedMode==="scheduled"}/>}
                                 {live && policyDraft && <span className="text-amber-300" role="status">Unsaved policy: choose a permitted trigger and cap.</span>}
                               </div>
                             )}

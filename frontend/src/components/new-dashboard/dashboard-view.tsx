@@ -206,6 +206,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     setLogHttpClassFilter,
     logSourceFilter,
     setLogSourceFilter,
+    logRange, setLogRange,
     logDestinationFilter,
     setLogDestinationFilter,
     ranges,
@@ -654,6 +655,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* 2. SEARCHABLE LOGS VIEW */}
                 {!showNoProjectEmptyState && activeNav === "logs" && (
                   <SearchableLogsSection
+                    logRange={logRange} setLogRange={setLogRange}
                     logQuery={logQuery}
                     setLogQuery={setLogQuery}
                     logSearchScope={logSearchScope}

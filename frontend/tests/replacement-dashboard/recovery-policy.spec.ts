@@ -201,7 +201,9 @@ for (const scenario of ["team","flex","inherit"]) test(`registration saves ${sce
     await expect(trigger.locator("option")).toHaveCount(scenario==="flex"?1:2);
     await expect(cap.locator("option")).toHaveCount(scenario==="flex"?3:10);
     if(scenario==="team"){
+      await expect(dialog).toContainText("Best for steady traffic");
       await trigger.selectOption("scheduled_sweeps");
+      await expect(dialog).toContainText("Best for occasional traffic");
       await cap.selectOption("7");
     }else if(scenario==="flex"){
       await toggle.click();

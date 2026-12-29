@@ -10,7 +10,7 @@ import { replayEntitlements, recoverPreviewEvents } from './replay-policy';
 
 export function useDashboardDerived({
   events, live, deadLetterQueue, liveEventDetail, activeProjectId, selectedEventId,
-  logStatusFilter, logSourceFilter, logDestinationFilter, logHttpClassFilter,
+  logRange, logStatusFilter, logSourceFilter, logDestinationFilter, logHttpClassFilter,
   logQuery, logSearchScope, currentPlanId, endpoints, isSandboxEnv, hasProjects,
   accountDeletedScreen, setEvents, sources, sourceQuery, sourceProviderFilter,
   sourceStatusFilter, sourceSortBy, sourcePage, setSourcePage, SOURCES_PER_PAGE,
@@ -67,6 +67,10 @@ export function useDashboardDerived({
   const filteredEvents = useMemo(() => {
     if (live) return envScopedEvents; // Production uses the authoritative retained query, not a first-page client filter.
     return envScopedEvents.filter((ev) => {
+      if (logRange?.from) {
+        const ms=Date.parse(ev.timestamp);
+        if (!Number.isFinite(ms) || ms<Date.parse(logRange.from) || ms>=Date.parse(logRange.to)+86400000) return false;
+      }
       if (logStatusFilter !== "All" && ev.status !== logStatusFilter)
         return false;
       if (logSourceFilter !== "All" && ev.source !== logSourceFilter)
@@ -118,6 +122,7 @@ export function useDashboardDerived({
     envScopedEvents,
     live,
     logQuery,
+    logRange,
     logSearchScope,
     logStatusFilter,
     logHttpClassFilter,
