@@ -295,6 +295,9 @@ def send_test_failure_alert(project_id, owner_id, window_id=None, test_ordinal=1
         .filter(project_id=project_id, owner_id=owner_id, enabled=True)
         .first()
     )
+    from .fanout_settings import email_tests_allowed
+    if not email_tests_allowed(project_id, owner_id):
+        return
     if preference is None or not owner_is_verified(preference):
         return
     if not settings.RESEND_API_KEY or not (settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM):

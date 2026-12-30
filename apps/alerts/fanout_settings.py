@@ -4,20 +4,25 @@ import uuid
 from django.core.exceptions import ImproperlyConfigured
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.access import (
+    get_project_membership,
+    lock_project_control_actor,
+    require_role,
+)
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.ingress.secrets import decrypt_secret, encrypt_secret
-from apps.webhooks.models import Project
 from apps.webhooks.security import validate_public_webhook_url
 
 from .channels import aad, available_channels, seal_channel, validate_target
 from .entitlements import require_active_alert_rule
 from .models import (
+    AlertChannelDelivery,
     FailureAlertOutbox,
     FailureAlertPreference,
     ProjectAlertChannel,
@@ -66,24 +71,98 @@ def _upgrade(project, owner):
         ])
 
 
+RULES = {"failure": FailureAlertPreference, "recovery": RecoveryAlertPreference}
+
+
 def _snapshot(project, owner):
     eligible = eligible_channels(project)
+    defaults = {name: model.objects.filter(project=project, owner=owner, enabled=True).exists()
+                for name, model in RULES.items()}
     if multi_mode(project.pk):
-        rows = {
-            row.kind: (row.enabled, row.kind == "email" or bool(row.ciphertext))
-            for row in ProjectAlertChannel.objects.filter(project=project, owner=owner)
-            .only("kind", "enabled", "ciphertext")
-        }
+        rows = {row.kind: row for row in ProjectAlertChannel.objects.filter(
+            project=project, owner=owner,
+        )}
     else:
         legacy = ProjectNotificationChannel.objects.filter(project=project).first()
-        rows = {} if legacy else {"email": (True, True)}
-        if legacy and legacy.owner_id == owner.pk:
-            rows[legacy.kind] = (True, True)
-    return {"channels": [{
-        "kind": kind, "eligible": kind in eligible,
-        "configured": kind == "email" or rows.get(kind, (False, False))[1],
-        "enabled": rows.get(kind, (False, False))[0],
-    } for kind in CHANNELS]}
+        rows = {}
+        if not legacy or legacy.owner_id == owner.pk:
+            kind = legacy.kind if legacy else "email"
+            rows[kind] = ProjectAlertChannel(kind=kind, enabled=True,
+                                             ciphertext=legacy.ciphertext if legacy else "")
+    result = []
+    for kind in CHANNELS:
+        row = rows.get(kind)
+        configured = bool(row and (kind == "email" or row.ciphertext))
+        result.append({
+            "kind": kind, "eligible": kind in eligible, "configured": configured,
+            "enabled": configured and row.enabled,
+            **{name: configured and default and getattr(row, name + "_enabled") is not False
+               for name, default in defaults.items()},
+        })
+    return {"channels": result}
+
+
+def _rules(data):
+    if not RULES.keys() & data.keys():
+        return {}
+    if any(type(data.get(name)) is not bool for name in RULES):
+        raise ValidationError({"detail": "Choose failure and recovery separately."})
+    return {name: data[name] for name in RULES}
+
+
+def _set_rules(project, owner, kind, rules):
+    from .recovery_tasks import available
+    from .tasks import owner_is_verified
+
+    channels = ProjectAlertChannel.objects.filter(project=project, owner=owner)
+    changes = {}
+    for name, model in RULES.items():
+        field = name + "_enabled"
+        changes[field] = rules[name]
+        if not rules[name]:
+            # A rapid off/on must not resurrect a queued delivery of this type.
+            status = FailureAlertOutbox.Status
+            from .fanout_worker import _aggregate
+
+            parent = FailureAlertOutbox if name == "failure" else RecoveryAlertOutbox
+            pending = AlertChannelDelivery.objects.filter(
+                channel_kind=kind, status__in=(status.PENDING, status.SENDING),
+                **{name + "__project": project, name + "__owner": owner},
+            )
+            parents = parent.objects.select_for_update().filter(
+                pk__in=pending.values(name + "_id"),
+            ).order_by("pk")
+            for alert in parents:
+                if pending.filter(**{name: alert}).update(
+                    status=status.SUPPRESSED, lease_id=None, lease_until=None, next_attempt_at=None,
+                ) and alert.status != status.SUPPRESSED:
+                    _aggregate(alert)
+            parent.objects.filter(project=project, owner=owner, channel_kind=kind,
+                                  status__in=(status.PENDING, status.SENDING)).update(
+                status=status.SUPPRESSED, lease_id=None, lease_until=None, next_attempt_at=None,
+            )
+            continue
+        pref, _ = model.objects.select_for_update().get_or_create(
+            project=project, defaults={"owner": owner, "enabled": False},
+        )
+        if pref.owner_id != owner.pk or not owner_is_verified(pref):
+            raise ValidationError({"detail": "A verified rule owner is required."})
+        if not pref.enabled:
+            if name == "recovery":
+                if not available(project):
+                    raise ValidationError({"detail": "Recovery alerts are unavailable."})
+                pref.enabled_at = timezone.now()
+            # Activate the producer without opting other channels in.
+            channels.exclude(kind=kind).update(**{field: False})
+            pref.enabled = True
+            pref.save()
+    return changes
+
+
+def email_tests_allowed(project_id, owner_id):
+    return not multi_mode(project_id) or ProjectAlertChannel.objects.filter(
+        project_id=project_id, owner_id=owner_id, kind="email", enabled=True,
+    ).exclude(failure_enabled=False).exists()
 
 
 def _credentials(kind, data):
@@ -148,22 +227,32 @@ class ProjectAlertChannelKindView(ProjectAlertChannelsView):
             raise ValidationError({"detail": "Provide credentials for this notification channel."})
         if kind not in eligible_channels(project):
             raise ValidationError({"detail": "This notification channel is unavailable."})
-        require_active_alert_rule(project, request.user)
-        url, secret = _credentials(kind, request.data)
+        rules = _rules(request.data)
+        if not rules:
+            require_active_alert_rule(project, request.user)
+        url, secret = _credentials(kind, {k: v for k, v in request.data.items() if k not in RULES})
         revision = uuid.uuid4()
         try:
             encrypted = seal_channel(project.pk, revision, url, secret)
         except (ValueError, ImproperlyConfigured):
             raise ValidationError({"detail": "Notification encryption is unavailable."}) from None
         with transaction.atomic():
-            Project.objects.select_for_update(no_key=True).get(pk=project.pk)
+            project = lock_project_control_actor(
+                request, project, minimum_role=AccountMembership.Role.OWNER,
+            )
             if kind not in eligible_channels(project):
                 raise ValidationError({"detail": "This notification channel is unavailable."})
-            require_active_alert_rule(project, request.user)
+            if not rules:
+                require_active_alert_rule(project, request.user)
             _upgrade(project, request.user)
+            changes = _set_rules(project, request.user, kind, rules) if rules else {}
+            if rules and not ProjectAlertChannel.objects.filter(
+                project=project, owner=request.user, kind=kind,
+            ).exists():
+                changes["enabled"] = True
             ProjectAlertChannel.objects.update_or_create(
                 project=project, owner=request.user, kind=kind,
-                defaults={"revision": revision, "ciphertext": encrypted},
+                defaults={"revision": revision, "ciphertext": encrypted, **changes},
             )
         return _response(project, request.user)
 
@@ -171,12 +260,44 @@ class ProjectAlertChannelKindView(ProjectAlertChannelsView):
     def patch(self, request, project_id, kind):
         project = self._project(request, project_id)
         self._require_kind(kind)
+        data = request.data
+        if isinstance(data, dict) and (set(data) == RULES.keys() or (
+            set(data) == {"remove"} and data["remove"] is True
+        )):
+            with transaction.atomic():
+                project = lock_project_control_actor(
+                    request, project, minimum_role=AccountMembership.Role.OWNER,
+                )
+                _upgrade(project, request.user)
+                rows = ProjectAlertChannel.objects.filter(
+                    project=project, owner=request.user, kind=kind,
+                )
+                if "remove" in data:
+                    rows.delete()
+                    ProjectNotificationChannel.objects.filter(
+                        project=project, owner=request.user, kind=kind,
+                    ).delete()
+                    if kind == "email":
+                        _suppress_legacy_email(project.pk, request.user.pk)
+                else:
+                    if kind not in eligible_channels(project) or (
+                        kind != "email" and not rows.exists()
+                    ):
+                        raise ValidationError({"detail": "Channel unavailable."})
+                    changes = _set_rules(project, request.user, kind, _rules(data))
+                    if not rows.update(**changes):
+                        ProjectAlertChannel.objects.create(
+                            project=project, owner=request.user, kind=kind, enabled=True, **changes,
+                        )
+            return _response(project, request.user)
         if (not isinstance(request.data, dict) or set(request.data) != {"enabled"}
                 or type(request.data["enabled"]) is not bool):
             raise ValidationError({"detail": "Provide a true or false enabled value."})
         enabled = request.data["enabled"]
         with transaction.atomic():
-            Project.objects.select_for_update(no_key=True).get(pk=project.pk)
+            project = lock_project_control_actor(
+                request, project, minimum_role=AccountMembership.Role.OWNER,
+            )
             if enabled:
                 if kind not in eligible_channels(project):
                     raise ValidationError({"detail": "This notification channel is unavailable."})

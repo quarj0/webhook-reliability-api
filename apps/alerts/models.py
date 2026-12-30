@@ -284,6 +284,9 @@ class ProjectAlertChannel(models.Model):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     kind = models.CharField(max_length=16)
     enabled = models.BooleanField(default=False)
+    # Existing channels inherit the pre-migration project preferences.
+    failure_enabled = models.BooleanField(null=True)
+    recovery_enabled = models.BooleanField(null=True)
     revision = models.UUIDField(default=uuid.uuid4, editable=False)
     ciphertext = models.TextField(blank=True, default="")
 
