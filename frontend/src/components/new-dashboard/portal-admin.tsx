@@ -9,7 +9,7 @@ type DNSRecord={type:"TXT";name:string;value:string;ttl:number|null};
 type Brand={name:string;accent:string;logo:string;hostname:string;proof?:string;verified:boolean;
   dns_records?:DNSRecord[];verification_expires_at?:string|null;routing_status?:"merchant_proxy_required"};
 type Destination={id:string;name:string;expires:string|null;routes:{id:string;event:string;enabled:boolean;source:string}[]};
-type Settings={domain_access?:boolean;brand:Brand;plan:string;destinations:Destination[]};
+type Settings={self_service_capabilities?:string[];domain_access?:boolean;brand:Brand;plan:string;destinations:Destination[]};
 type Link={token:string;expires:string;hostname?:string};
 const card="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-4 text-xs";
 const field="block mt-1 w-full min-w-0 bg-[#09090b] border border-zinc-800 rounded-lg px-3 py-2 text-zinc-100";
@@ -24,6 +24,7 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
   const [draft,setDraft]=useState<Brand>();
   const [selected,select]=useState("");
   const [routes,setRoutes]=useState<string[]>([]);
+  const [capabilities,setCapabilities]=useState<string[]>([]);
   const [notice,say]=useState("");
   const [busy,setBusy]=useState(false);
   const [link,setLink]=useState<Link>();
@@ -72,7 +73,8 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
     try{
       const result=await liveRequest(url,{method:action==="save"?"PUT":"POST",
         body:JSON.stringify(action==="save"?{name,accent,logo,hostname}:
-          action==="verify"?{action:"verify"}:{action,destination:selected,routes})});
+          action==="verify"?{action:"verify"}:{action,destination:selected,routes,
+            ...(settings?.self_service_capabilities?{capabilities}:{})})});
       if(action==="verify"&&result.verified!==true)throw new Error("DNS ownership was not confirmed.");
       if(action==="save"||action==="verify"){
         const saved=action==="save"?result:{...brand,verified:true,verification_expires_at:result.verification_expires_at};
@@ -184,7 +186,7 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
     <section className={card}>
       <h2 className="font-semibold text-sm">Customer access</h2>
       {!destination?<p>Register an active HTTP receiver in Destinations first.</p>:<>
-        <label className="block max-w-lg">Merchant destination<select className={field} value={selected} onChange={e=>{select(e.target.value);setRoutes([]);setLink(undefined);say("");}}>
+        <label className="block max-w-lg">Merchant destination<select className={field} value={selected} onChange={e=>{select(e.target.value);setRoutes([]);setCapabilities([]);setLink(undefined);say("");}}>
           {settings.destinations.map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
         </select></label>
         <p className="text-zinc-400">Choose which event subscriptions this customer can change. Only exact event connections are eligible. Each link allows one signed test using your event allowance.</p>
@@ -196,6 +198,19 @@ export function PortalAdmin({project,onBilling}:{project:string;onBilling:()=>vo
             <span className="break-all">{row.source} · {row.event} ({row.enabled?"On":"Off"})</span>
           </label>)}
         </div>
+        {settings.self_service_capabilities&&<fieldset className="space-y-2">
+          <legend className="font-medium text-zinc-200">Customer permissions</legend>
+          {([["history","View delivery history"],["replay","Replay deliveries (uses event allowance)"],
+            ["manage_endpoints","Create and manage endpoints"]]).filter(([key])=>settings.self_service_capabilities?.includes(key)).map(([key,label])=>
+            <label key={key} className="flex items-center gap-2 text-zinc-300">
+              <input type="checkbox" checked={capabilities.includes(key)}
+                disabled={key==="replay"&&!capabilities.includes("history")}
+                onChange={e=>setCapabilities(old=>e.target.checked?[...old,key]:
+                  old.filter(v=>v!==key&&(key!=="history"||v!=="replay")))}/>
+              {label}
+            </label>)}
+          <p className="text-zinc-500">Permissions apply only to this customer’s endpoint and its portal-created endpoints.</p>
+        </fieldset>}
         <div className="flex flex-wrap gap-2 items-center">
           <button className={primary} onClick={()=>run("issue")}>{active?"Replace link":"Create customer link"}</button>
           {active&&<button className={secondary} onClick={()=>run("revoke")}>Revoke link</button>}

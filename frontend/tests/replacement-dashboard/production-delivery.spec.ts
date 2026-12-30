@@ -565,3 +565,50 @@ for(const transition of ["project","mode-account"] as const)test("Local Developm
     await expect(guide.getByText(/listen 8000/)).toHaveCount(0);
   }finally{release();}
 });
+
+test("customer portal scopes history, replay and endpoint creation to the granted link",async({page})=>{
+  const token="A".repeat(43), endpoint="33333333-3333-4333-8333-333333333333";
+  const routeId="44444444-4444-4444-8444-444444444444";
+  const eventId="55555555-5555-4555-8555-555555555555";
+  const child="66666666-6666-4666-8666-666666666666";
+  const calls:Array<Record<string,unknown>>=[];
+  const endpoints=[{id:endpoint,name:"Orders",url:"https://receiver.example.org/hook",
+    revision:"2026-12-30T10:00:00Z",subscriptions:[{id:routeId,event:"order.paid",enabled:true}]}];
+  await page.route("**/api/customer-portal",async route=>{
+    expect(route.request().headers()["x-portal-session"]).toBe(token);
+    const body=route.request().postDataJSON();calls.push(body);
+    if(body.action==="read")return route.fulfill({json:{
+      brand:{name:"Merchant",accent:"#6366f1",logo:""},receiver:"receiver.example.org",
+      destination:endpoint,expires:new Date(Date.now()+600000).toISOString(),
+      capabilities:["history","replay","manage_endpoints"],endpoints,
+      subscriptions:[{id:routeId,event:"order.paid",enabled:true}],
+    }});
+    if(body.action==="history")return route.fulfill({json:{results:[
+      {id:eventId,event_type:"order.paid",status:"failed"}],has_previous:false,has_next:false}});
+    if(body.action==="history_detail")return route.fulfill({json:{id:eventId,attempts:[
+      {attempt_number:1,status_code:503,duration_ms:42}]}});
+    if(body.action==="replay")return route.fulfill({json:{id:"replayed-id",source_id:eventId}});
+    if(body.action==="endpoint_create"){
+      endpoints.push({id:child,name:"Child",url:"https://child.example.org/hook",
+        revision:"2026-12-30T10:00:01Z",subscriptions:[]});
+      return route.fulfill({status:201,json:{destination:child,signing_secret:"fixture-new-secret"}});
+    }
+    return route.fulfill({status:400,json:{detail:"Unexpected action"}});
+  });
+  await page.goto("/portal#"+token);
+  await page.getByRole("button",{name:"Load deliveries"}).click();
+  await page.getByRole("button",{name:"View attempts"}).click();
+  await expect(page.getByText("Attempt 1 · HTTP 503 · 42 ms")).toBeVisible();
+  page.once("dialog",dialog=>dialog.accept());
+  await page.getByRole("button",{name:"Replay",exact:true}).click();
+  await expect(page.getByText("Replay accepted · replayed-id")).toBeVisible();
+  await page.getByPlaceholder("Endpoint name").fill("Child");
+  await page.getByPlaceholder("https://receiver.example.com").fill("https://child.example.org/hook");
+  await page.getByRole("checkbox",{name:"Include order.paid"}).check();
+  await page.getByRole("button",{name:"Create endpoint",exact:true}).click();
+  await expect(page.getByLabel("New signing secret")).toHaveValue("fixture-new-secret");
+  await expect(page.getByLabel("Customer endpoint")).toHaveValue(child);
+  expect(calls.find(c=>c.action==="history")).toMatchObject({destination:endpoint,page:1});
+  expect(calls.find(c=>c.action==="replay")).toMatchObject({destination:endpoint,event:eventId});
+  expect(calls.find(c=>c.action==="endpoint_create")).toMatchObject({routes:[routeId]});
+});
