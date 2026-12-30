@@ -543,16 +543,6 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 raise GoEscrowConflict("The target grant is sealed or expired.")
             plan = commercial_plan(workspace_id)
             tier = "team" if plan == "custom" else plan
-            # Shared across projects. Preserve virtual debt on renewals and plan changes.
-            rate = WORKSPACE_EVENT_RATES[plan]
-            cursor.execute(
-                """INSERT INTO hookstride_data.workspace_event_rates AS r
-                       (workspace_id, events_per_second) VALUES (%s, %s)
-                   ON CONFLICT (workspace_id) DO UPDATE
-                   SET events_per_second = EXCLUDED.events_per_second
-                   WHERE r.events_per_second <> EXCLUDED.events_per_second""",
-                (workspace_id, rate),
-            )
             from apps.billing.workspace_entitlements import history_days
             retention = history_days(workspace_id, allocation.source)
             for project_id in scope:
@@ -658,6 +648,20 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 ):
                     raise GoEscrowConflict("An inbound source belongs to another project.")
                 mark_scoped_event_key_projection(cursor, project_id)
+
+            # Even an unchanged ON CONFLICT ... WHERE locks the intake
+            # counter until commit. Take it last, after all project work,
+            # so refresh cannot consume the one-second rate-check budget.
+            # Shared across projects. Preserve virtual debt on renewals and plan changes.
+            rate = WORKSPACE_EVENT_RATES[plan]
+            cursor.execute(
+                """INSERT INTO hookstride_data.workspace_event_rates AS r
+                       (workspace_id, events_per_second) VALUES (%s, %s)
+                   ON CONFLICT (workspace_id) DO UPDATE
+                   SET events_per_second = EXCLUDED.events_per_second
+                   WHERE r.events_per_second <> EXCLUDED.events_per_second""",
+                (workspace_id, rate),
+            )
 
     # The privileged fleet commit is complete before the restricted publisher
     # connects. Its exact generation gate rejects superseded snapshots. The
