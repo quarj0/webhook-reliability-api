@@ -5,7 +5,7 @@ test("public provider directory preserves reference and supported setup distinct
  await expect(page.getByRole("heading", {level:1})).toHaveText("Connect the tools you already use.");
  await expect(page.getByText(/reference catalog, not a list/)).toBeVisible();
  for (const name of ["Stripe", "GitHub", "Paystack", "Shopify", "Braintree"]) {
-  await page.getByRole("textbox", {name:"Search integrations"}).fill(name);
+  await page.getByRole("searchbox", {name:"Search integrations"}).fill(name);
   const link=page.getByRole("link", {name:new RegExp(name+" setup guide","i")});
   await expect(link).toBeVisible(); await link.click();
   await expect(page.getByRole("heading", {level:1})).toContainText(name);
