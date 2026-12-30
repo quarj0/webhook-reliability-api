@@ -28,6 +28,7 @@ export type BillingRefund = {
   updated_at: string;
 };
 export type WorkspaceTeamChange = {
+  renewal_price_changed?: boolean;
   active: boolean;
   paid_until: string | null;
   renewal_configured: boolean;

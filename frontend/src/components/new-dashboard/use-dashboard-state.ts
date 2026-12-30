@@ -344,6 +344,7 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
   const [logStatusFilter, setLogStatusFilter] = useState("All");
   const [logHttpClassFilter, setLogHttpClassFilter] = useState("All");
   const [logSourceFilter, setLogSourceFilter] = useState("All");
+  const [logRange,setLogRange]=useState({from:"",to:"",preset:"all"});
   const [logDestinationFilter, setLogDestinationFilter] = useState("All");
 
   // Keep every query in the exact authenticated project/environment/actor.
@@ -375,6 +376,8 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
     if(logHttpClassFilter==="429")searchParams.set("http_status","429");
     else if(["2xx","5xx"].includes(logHttpClassFilter))searchParams.set("http_class",logHttpClassFilter);
   }
+  if(logRange.from) searchParams.set("from_date",logRange.from);
+  if(logRange.to) searchParams.set("to_date",logRange.to);
   const exportParams = new URLSearchParams(searchParams);
   exportParams.delete("section");
   exportParams.delete("project");
@@ -622,6 +625,7 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
     setSourcePage(1);
     setSourceProviderFilter("All");
     setLogDestinationFilter("All");
+    setLogRange({from:"",to:"",preset:"all"});
     setCopiedId(null);
     setLogQuery("");
     setLogStatusFilter("All");
@@ -835,6 +839,7 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
     setLogHttpClassFilter,
     logSourceFilter,
     setLogSourceFilter,
+    logRange, setLogRange,
     logDestinationFilter,
     setLogDestinationFilter,
     timeWindow,

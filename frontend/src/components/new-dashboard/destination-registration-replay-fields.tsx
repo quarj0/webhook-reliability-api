@@ -1,5 +1,6 @@
 "use client";
 
+import { ReplayTriggerHelp } from "./replay-trigger-help";
 import { useState } from "react";
 import type { DashboardRecoverySettings } from "@/lib/project-recovery";
 
@@ -63,6 +64,10 @@ export function DestinationRegistrationReplayFields({ policy }: {
                 <option key={value} value={value}>{value} {value === 1 ? "Replay" : "Replays"}</option>)}
             </select>
           </label>
+          <div className="col-span-2">
+            <ReplayTriggerHelp scheduled={trigger==="scheduled_sweeps"}/>
+            <p className="font-sans text-xs text-zinc-400">Eligible HTTP 5xx failures · {policy.window_hours}h recovery window</p>
+          </div>
         </div>
       )}
     </fieldset>

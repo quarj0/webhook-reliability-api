@@ -165,12 +165,12 @@ function BillingManagerContent({
   const renewalEnabled = subscription.auto_renew === true;
   const consentPending = subscription.renewal_consent_pending === true;
   const canOptIn = subscription.auto_renew_available === true && !renewalPending && !consentPending;
-  const workspaceRenewalPanel = workspaceTeam?.active || renewalConfigured ||
+  const workspaceRenewalPanel = workspaceTeam?.renewal_price_changed || workspaceTeam?.active || renewalConfigured ||
     downgrade?.state === "reconciliation_pending" ||
     (workspaceTeam && effectivePlan === "free" && canOptIn);
   const canEnableAtCheckout = usdCheckout.state === "legacy" && canOptIn && !activeTeam &&
     effectivePlan === "free" && Boolean(initial.plans.team) && quoteVerified && !quoteStale &&
-    !workspaceTeam?.payment_pending && !paidCheckoutUnknown && !busy;
+    !workspaceTeam?.payment_pending && !paidCheckoutUnknown;
   const prepaid = allowance?.allowance_window === "prepaid_period";
   const calendarAllowance = allowance?.allowance_type === "monthly" &&
     (allowance.allowance_window === "calendar_month" ||
@@ -587,30 +587,35 @@ function BillingManagerContent({
               {renewalConfigured ? (
                 <button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 bg-zinc-900 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50" disabled={busy}
                   onClick={() => void stopWorkspaceTeamRenewal()}>Disable</button>
-              ) : (
+              ) : canEnableAtCheckout ? (
                 <button type="button" className="px-3 py-2 rounded-lg border border-zinc-700 bg-zinc-900 text-xs text-zinc-200 hover:bg-zinc-800 disabled:opacity-50" disabled={busy}
                   aria-expanded={renewalEnableOpen} aria-controls="workspace-renewal-enable"
                   onClick={() => {setRenewalEnableOpen(open => !open);setRenewalConsent(false);}}>Enable</button>
-              )}
+              ) : null}
             </div>
-            {!renewalConfigured && renewalEnableOpen && (
+            {!renewalConfigured && !canEnableAtCheckout && !workspaceTeam.payment_pending && (
+              <p role="status" className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 text-xs text-zinc-300">
+                {workspaceTeam.renewal_price_changed
+                  ? "The Team price or GHS amount changed. No renewal charge was made. Select Team and confirm the new quote to continue."
+                  : usdCheckout.state === "sandbox"
+                  ? "Your current payment will not renew automatically. To buy another 30 days, select Team again and choose Renew Team. This starts a new checkout. Eligible checkouts offer optional automatic renewal before payment."
+                  : usdCheckout.state === "checking" ? "Checking automatic renewal availability…"
+                  : usdCheckout.state === "unavailable" ? "Checkout availability could not be verified. Reload billing to retry."
+                  : activeTeam ? "You can opt in at an eligible Team checkout after your current paid period ends."
+                  : "Automatic renewal requires an eligible Team checkout and a reusable card."}
+              </p>
+            )}
+            {!renewalConfigured && canEnableAtCheckout && renewalEnableOpen && (
               <div id="workspace-renewal-enable" className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 space-y-2 text-xs text-zinc-300" role="region" aria-label="Enable Team automatic renewal">
                 <p className="font-semibold text-zinc-100">Enable Team automatic renewal</p>
-                {usdCheckout.state === "sandbox" && sandbox.team ? <p>Team {formatMoney("USD", sandbox.team.list_amount_minor / 100)} per 30 days.</p>
-                  : usdCheckout.state === "legacy" && quoteVerified && initial.plans.team ? <p>Team {formatMoney(initial.plans.team.currency, initial.plans.team.amount_major)} per 30 days.</p>
-                  : <p>The current price must be verified at checkout.</p>}
+                {initial.plans.team && <p>Team {formatMoney(initial.plans.team.currency, initial.plans.team.amount_major)} per 30 days.</p>}
                 <p>Automatic renewal requires explicit consent and a verified reusable card payment at an eligible Team checkout. Opening this panel does not initiate a payment or enable renewal.</p>
-                {usdCheckout.state === "sandbox" ? <p role="status">Automatic renewal is not supported by the current USD checkout.</p>
-                  : activeTeam ? <p role="status">No reusable renewal authorization is retained while renewal is off. Opt in at a new eligible Team checkout after your current paid pass ends.</p>
-                  : !canEnableAtCheckout ? <p role="status">No eligible, verified Team checkout is available right now. Refresh billing when checkout becomes available.</p>
-                  : <>
-                    <label className="flex items-start gap-2">
-                      <input type="checkbox" checked={renewalConsent} onChange={e=>setRenewalConsent(e.target.checked)} disabled={busy} />
-                      <span>I authorize the displayed Team price every 30 days on an eligible reusable card after the initial purchase, until cancelled.</span>
-                    </label>
-                    <button type="button" className="px-3 py-2 rounded-lg bg-indigo-600 text-white disabled:opacity-50" disabled={!renewalConsent || busy}
-                      onClick={() => void checkout("team", true)}>Review Team checkout</button>
-                  </>}
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" checked={renewalConsent} onChange={e=>setRenewalConsent(e.target.checked)} disabled={busy} />
+                  <span>I authorize the displayed Team price every 30 days on an eligible reusable card after the initial purchase, until cancelled.</span>
+                </label>
+                <button type="button" className="px-3 py-2 rounded-lg bg-indigo-600 text-white disabled:opacity-50" disabled={!renewalConsent || busy}
+                  onClick={() => void checkout("team", true)}>Review Team checkout</button>
                 <button type="button" className="px-3 py-2 rounded-lg border border-zinc-700" onClick={() => {setRenewalEnableOpen(false);setRenewalConsent(false);}}>Close</button>
               </div>
             )}

@@ -3,6 +3,8 @@
 import { throughputWindows } from './delivery-throughput';
 
 export const analyticsWindows = throughputWindows;
+export const analyticsContractHeader = 'X-Hookstride-Analytics-Contract';
+export const analyticsHistogramContract = 'histogram-v1';
 export type AnalyticsWindow = keyof typeof analyticsWindows;
 export function isAnalyticsWindow(value: unknown): value is AnalyticsWindow {
   return typeof value === 'string' && Object.hasOwn(analyticsWindows, value);
@@ -174,4 +176,18 @@ export function parseAdvancedAnalytics(value: unknown, project: string, window: 
     coverage: { retention_days: coverage.retention_days, current_complete_by_retention: coverage.current_complete_by_retention,
       previous_complete_by_retention: coverage.previous_complete_by_retention, requested_start: coverage.requested_start,
       source_unattributed_events: coverage.source_unattributed_events, destination_groups: coverage.destination_groups, source_groups: coverage.source_groups, resource_limit: 100 } };
+}
+
+// A previously loaded dashboard may still have the strict percentile-only
+// parser. Project only an already validated receipt; omit additive bins from
+// legacy browser responses without changing or re-estimating measurements.
+export function legacyAnalyticsProjection(snapshot: AnalyticsSnapshot): AnalyticsSnapshot {
+  const stage = ({samples,p50,p95,p99}: Latency): Latency => ({samples,p50,p95,p99});
+  const metrics = <T extends Metrics>(m:T): T => ({...m,latency:{
+    end_to_end_ms:stage(m.latency.end_to_end_ms),
+    dispatch_ms:stage(m.latency.dispatch_ms),
+    receiver_ms:stage(m.latency.receiver_ms),
+  }});
+  return {...snapshot,current:metrics(snapshot.current),previous:snapshot.previous?metrics(snapshot.previous):null,
+    destinations:snapshot.destinations.map(metrics),sources:snapshot.sources.map(metrics)};
 }

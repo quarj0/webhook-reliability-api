@@ -47,11 +47,11 @@ const MATRIX: ComparisonRow[] = [
     capability: "Free monthly allowance",
     hookstride: {
       kind: "plan",
-      note: "50,000 credits / mo (1 credit per 64 KiB uncompressed, max 256 KiB)",
+      note: "50,000 credits / mo",
     },
     svix: {
       kind: "supported",
-      note: "Up to 50,000 messages / mo; 64 KiB chunks",
+      note: "Up to 50,000 messages / mo; provider counting rules apply",
     },
     hookdeck: {
       kind: "supported",
@@ -202,7 +202,8 @@ export function PublicComparisonMatrix() {
             HookStride vs. Svix vs. Hookdeck
           </h1>
           <p className="text-sm leading-relaxed text-zinc-400">
-            Compare webhook infrastructure, pricing models and developer workflows. Billing units and service boundaries differ by provider.
+            Compare webhook infrastructure, pricing models and developer workflows. Billing units and service boundaries differ by provider. See our{" "}
+            <Link href="/billing-policy" className="text-orange-400 hover:text-orange-300">billing policy</Link>.
           </p>
         </section>
 

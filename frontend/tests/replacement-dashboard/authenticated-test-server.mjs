@@ -11,6 +11,7 @@ import { analyticsFixture } from "./advanced-analytics-fixture.mjs";
 import { workspaceInvitationFixture } from "./workspace-invitation-fixture.mjs";
 import { workspaceAllowanceFixture } from "./workspace-allowance-fixture.mjs";
 import { destinationRegistrationReplayFixture } from "./destination-registration-replay-fixture.mjs";
+import { overviewSecretCopyFixture } from "./overview-secret-copy-fixture.mjs";
 import { deadLetterQueueFixture } from "./dead-letter-queue-fixture.mjs";
 import { studioDraftFixture } from "./studio-draft-fixture.mjs";
 import { testingStudioDraftFixture } from "./testing-studio-draft-fixture.mjs";
@@ -79,6 +80,7 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
   if (await billingFixture(request, response)) return;
   if (await destinationRegistrationReplayFixture(request, response)) return;
   if (await deadLetterQueueFixture(request, response)) return;
+  if (await overviewSecretCopyFixture(request, response)) return;
   if (request.method === "POST" && request.url === "/control/v2/support/contact/") {
     // Isolated contact endpoint used to verify actual relay admission.
     let raw = "";

@@ -7,13 +7,13 @@ import { allowedEventScopes, issuedKeyMatches, requestedEventScopes, scopeCatalo
 import { sourceMetric } from "@/lib/source-inventory-metrics";
 import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source-setup";
 import { NextRequest, NextResponse } from "next/server";
-import { checkLocalPreview } from "@/lib/local-preview";
+import { checkLocalPreview, retryDelay } from "@/lib/local-preview";
 import { djangoFetch } from "@/lib/backend";
 import { parseDashboardRecoverySettings } from "@/lib/project-recovery";
 import { parseDestinationMTLS } from "@/lib/destination-mtls";
 import { parseReplayCapabilities, parseReplayReceipt, parseReplayBatch } from "@/lib/dashboard-manual-replay";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
-import { parseAdvancedAnalytics, isAnalyticsWindow } from "@/lib/advanced-analytics";
+import { parseAdvancedAnalytics, isAnalyticsWindow, legacyAnalyticsProjection, analyticsContractHeader, analyticsHistogramContract } from "@/lib/advanced-analytics";
 import { validateThroughput, isThroughputWindow } from "@/lib/delivery-throughput";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 import { validateDestinationObservations } from "@/lib/destination-observability";
@@ -29,7 +29,7 @@ async function read(token: string, path: string, signal?: AbortSignal, headers?:
   try {
     const timeout = AbortSignal.timeout(5000);
     const response = await djangoFetch(path, { headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, token);
-    return { status: response.status, data: await response.json().catch(() => null) as unknown, environmentReceipt: response.headers.get("X-Hookstride-Project-Environment"), keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", studioTest: response.headers.get("X-Hookstride-Test-Studio") === "v1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
+    return { status: response.status, data: await response.json().catch(() => null) as unknown, environmentReceipt: response.headers.get("X-Hookstride-Project-Environment"), retryAfter: response.headers.get("Retry-After"), keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", studioTest: response.headers.get("X-Hookstride-Test-Studio") === "v1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
       pollingGroupLimit: [1,3,10].includes(Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")))
         ? Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")) : 0 };
   } catch { return { status: 503, data: null }; }
@@ -107,6 +107,8 @@ export async function GET(request: NextRequest) {
   const projectId = query.get("project");
   if (section === "advanced-analytics") {
     const window = query.get("window");
+    const contract = request.headers.get(analyticsContractHeader);
+    if (contract !== null && contract !== analyticsHistogramContract) return invalid();
     if (!projectId || !uuid.test(projectId) || !isAnalyticsWindow(window) || query.size !== 3 ||
       ["section", "project", "window"].some(k => query.getAll(k).length !== 1)) return invalid();
     const [gate, inventory] = await preflight();
@@ -124,7 +126,10 @@ export async function GET(request: NextRequest) {
       return reply({ detail: "Choose a shorter analytics time range.", code: "ANALYTICS_WINDOW_TOO_LARGE" }, 503);
     if (result.status !== 200) return failure(result.status);
     const snapshot = parseAdvancedAnalytics(result.data, projectId, window);
-    return snapshot ? reply(snapshot) : failure(502);
+    if (!snapshot) return failure(502);
+    const response = reply(contract === analyticsHistogramContract ? snapshot : legacyAnalyticsProjection(snapshot));
+    response.headers.append("Vary", analyticsContractHeader);
+    return response;
   }
   if (section === "throughput") {
     const window = query.get("window");
@@ -209,7 +214,11 @@ export async function GET(request: NextRequest) {
     return invalid();
   // Reject arbitrary or cross-environment IDs before accessing the selected resource.
   const [gate, inventory] = await preflight();
-  if (gate) return gate;
+  if (gate) {
+    if (section === "local-preview" && inventory.status === 429 && inventory.retryAfter &&
+        retryDelay(inventory.retryAfter) !== null) gate.headers.set("Retry-After", inventory.retryAfter);
+    return gate;
+  }
   if (inventory.status !== 200) return failure(inventory.status);
   const projects = productionProjects(inventory.data);
   if (!projects) return failure(502);
@@ -217,10 +226,13 @@ export async function GET(request: NextRequest) {
   const root = "/control/v2/projects/" + projectId + "/";
   if (section === "local-preview") {
     const allowed = projects.some(p => p.id === projectId && ["owner","admin","developer"].includes(String(p.role)));
-    const available = allowed && process.env.HOOKSTRIDE_BACKEND_ORIGIN === "https://api-dev.hookstride.com" &&
-      await checkLocalPreview(process.env.HOOKSTRIDE_PUBLIC_API_ORIGIN ?? "", signal =>
-        djangoFetch(root+"local-sessions/", {signal:AbortSignal.any([signal,request.signal])}, token));
-    return reply({available});
+    if (!allowed || process.env.HOOKSTRIDE_BACKEND_ORIGIN !== "https://api-dev.hookstride.com")
+      return reply({available:false, reason:"restricted"},403);
+    const check = await checkLocalPreview(process.env.HOOKSTRIDE_PUBLIC_API_ORIGIN ?? "", signal =>
+      djangoFetch(root+"local-sessions/", {signal:AbortSignal.any([signal,request.signal])}, token));
+    const response = reply(check.result, check.status);
+    if (check.retryAfter) response.headers.set("Retry-After", check.retryAfter);
+    return response;
   }
   if (section === "destination-health") {
     const id = query.get("destination")!.toLowerCase();

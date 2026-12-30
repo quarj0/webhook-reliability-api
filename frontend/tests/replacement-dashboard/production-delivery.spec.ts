@@ -482,3 +482,86 @@ test("Portal DNS records are separately copyable and verify exact saved ownershi
   await page.getByLabel(/Custom Domain · One per workspace/).fill("new.example.com");
   await expect(section).toHaveCount(0);
 });
+
+test("Local Development retries temporary verification failures and distinguishes denied or expired sessions",async({page,context})=>{
+  await context.addCookies([{name:"hookstride_web_session",value:fixtureCookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
+  const attempts:number[]=[];
+  let scenario:"recover"|"rate"|"timeout"|"invalid"|"invalid-rate"|"invalid-body"|"denied"|"expired"="recover";
+  await page.route("**/api/dashboard/live**",route=>{
+    const section=new URL(route.request().url()).searchParams.get("section");
+    if(section==="local-preview"){
+      attempts.push(Date.now());
+      if(scenario==="recover"&&attempts.length===1)return route.fulfill({status:503,json:{available:false,reason:"unavailable"}});
+      if(scenario==="rate"&&attempts.length===1)return route.fulfill({status:429,headers:{"Retry-After":"1"},json:{available:false}});
+      if(scenario==="timeout"&&attempts.length===1)return route.abort("timedout");
+      if(scenario==="invalid")return route.fulfill({status:502,json:{available:false,reason:"invalid"}});
+      if(scenario==="invalid-rate")return route.fulfill({status:429,headers:{"Retry-After":"1.5"},json:{available:false}});
+      if(scenario==="invalid-body")return route.fulfill({json:[{available:true}]});
+      if(scenario==="denied")return route.fulfill({status:403,json:{available:false,reason:"restricted"}});
+      if(scenario==="expired")return route.fulfill({status:401,json:{available:false,reason:"session"}});
+      return route.fulfill({json:{available:true}});
+    }
+    if(section==="sources")return route.fulfill({json:{sources:[{id:projectId,name:"Preview source",provider:"github",runtime:"go",is_active:true}],sourcePagination:{count:1,page:1,limit:12,providerCounts:{github:1}},routes:[],capabilities:{localPreview:true}}});
+    if(section)return route.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
+    return route.fulfill({json:{user:{public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:"fixture@example.invalid"},memberships:[{account_id:workspaceId,account_name:"Fixture",role:"owner"}],projects:[{id:projectId,account_id:workspaceId,account_name:"Fixture",name:"Backend Project",slug:"backend-project",environment:"production",role:"owner",is_active:true}]}});
+  });
+  await page.route("**/api/dashboard/routing?**",route=>route.fulfill({json:{sources:[],routes:[],destinations:[],capabilities:{preview:true}}}));
+  const guide=page.getByRole("region",{name:"Local Development"});
+  for(const state of ["recover","rate","timeout"] as const){
+    scenario=state;attempts.length=0;
+    await page.goto("/dashboard?mode=production&section=sources");
+    await expect(guide.getByLabel("Development source")).toBeVisible();
+    expect(attempts).toHaveLength(2);
+    if(state==="rate")expect(attempts[1]-attempts[0]).toBeGreaterThanOrEqual(950);
+    await guide.getByLabel("Development source").selectOption(projectId);
+    await expect(guide.getByText(/listen 8000/)).toBeVisible();
+  }
+  for(const [state,message] of [["invalid",/Couldn’t verify local forwarding/],["invalid-rate",/Couldn’t verify local forwarding/],["invalid-body",/Couldn’t verify local forwarding/],["denied",/requires the development API/],["expired",/session is no longer valid/]] as const){
+    scenario=state;attempts.length=0;
+    await page.goto("/dashboard?mode=production&section=sources");
+    await expect(guide.getByText(message)).toBeVisible();
+    await expect(guide.getByLabel("Development source")).toHaveCount(0);
+    await expect(guide.getByText(/listen 8000/)).toHaveCount(0);
+    expect(attempts).toHaveLength(1);
+  }
+});
+
+for(const transition of ["project","mode-account"] as const)test("Local Development discards an obsolete "+transition+" verification",async({page,context})=>{
+  await context.addCookies([{name:"hookstride_web_session",value:fixtureCookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
+  const second="99999999-9999-4999-8999-999999999999";
+  let nextActor=false;
+  let release!:()=>void,start!:()=>void;
+  const firstStarted=new Promise<void>(resolve=>start=resolve);
+  const pending=new Promise<void>(resolve=>release=resolve);
+  await page.route("**/api/dashboard/live**",async route=>{
+    const params=new URL(route.request().url()).searchParams;
+    const section=params.get("section"),id=params.get("project");
+    if(section==="local-preview"){
+      if(id===projectId&&!nextActor){start();await pending;return route.fulfill({json:{available:true}}).catch(()=>undefined);}
+      return route.fulfill({status:403,json:{available:false,reason:"restricted"}});
+    }
+    if(section==="sources")return route.fulfill({json:{sources:[{id:id,name:"Source "+id,provider:"github",runtime:"go",is_active:true}],sourcePagination:{count:1,page:1,limit:12,providerCounts:{github:1}},routes:[],capabilities:{localPreview:true}}});
+    if(section)return route.fulfill({json:{results:[],count:0,hasNext:false,capabilities:{}}});
+    return route.fulfill({json:{user:{public_id:nextActor?"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb":"70ab5928-40d4-4d30-8f20-9f75851fc912",email:"fixture@example.invalid"},memberships:[{account_id:workspaceId,account_name:"Fixture",role:"owner"}],projects:[projectId,second].map(id=>({id,account_id:workspaceId,account_name:"Fixture",name:id===projectId?"First project":"Second project",slug:id,environment:"production",role:"owner",is_active:true}))}});
+  });
+  await page.route("**/api/dashboard/routing?**",route=>route.fulfill({json:{sources:[],routes:[],destinations:[],capabilities:{preview:true}}}));
+  const guide=page.getByRole("region",{name:"Local Development"});
+  try {
+    await page.goto("/dashboard?mode=production&section=sources");
+    await firstStarted;
+    await expect(guide.getByRole("status",{name:"Checking local forwarding"})).toBeVisible();
+    if(transition==="project")await page.locator("aside select").selectOption(second);
+    else {
+      await page.locator("aside").getByRole("button",{name:"Testing",exact:true}).click();
+      await expect(guide).toHaveCount(0);
+      nextActor=true;
+      await context.addCookies([{name:"hookstride_web_session",value:fixtureCookie("whrctl_fixture_not_real"),url:"http://127.0.0.1:3213",httpOnly:true}]);
+      await page.locator("aside").getByRole("button",{name:"Production",exact:true}).click();
+      await expect(page).toHaveURL(/mode=production/);
+    }
+    await expect(guide.getByText(/requires the development API/)).toBeVisible();
+    release();
+    await expect(guide.getByLabel("Development source")).toHaveCount(0);
+    await expect(guide.getByText(/listen 8000/)).toHaveCount(0);
+  }finally{release();}
+});

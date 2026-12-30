@@ -4,17 +4,18 @@ import { useEffect, useRef } from "react";
 
 type Pending = { method:"email"|"totp"; action:"copy"|"reveal"|"rotate"; challenge?:string };
 
-export function DestinationSecretStepupDialog({pending,code,setCode,error,start,submit,close,busy}:{
+export function DestinationSecretStepupDialog({pending,code,setCode,error,start,submit,close,busy,returnFocus}:{
   pending:Pending;code:string;setCode:(value:string)=>void;error:string;
-  start:()=>void;submit:()=>void;close:()=>void;busy:boolean;
+  start:()=>void;submit:()=>void;close:()=>void;busy:boolean;returnFocus?:HTMLElement|null;
 }) {
   const dialog=useRef<HTMLDialogElement>(null);
   const initial=useRef<HTMLButtonElement>(null);
   const input=useRef<HTMLInputElement>(null);
+  const restore=useRef(returnFocus);
   useEffect(()=>{
     const node=dialog.current;
     if(!node)return;
-    const previous=document.activeElement;
+    const previous=restore.current??document.activeElement;
     node.showModal();
     initial.current?.focus();
     return ()=>{

@@ -782,9 +782,11 @@ export default async function DocsPage() {
                 can also send the same event to every destination with
                 <code> endpoints</code>, <code>event_type</code> and
                 <code> payload</code>. Supply an <code>Idempotency-Key</code>.
-                Each recipient gets an independently retried event and consumes
-                one event from the existing allowance under existing event-based terms.
-                Invalid destinations reject the request. When the allowance is
+                Each recipient gets an independently retried event. Usage follows
+                your applicable purchase terms in the{" "}
+                <Link className="guide-link" href="/billing-policy">billing policy</Link>.
+                Each v2 JSON payload may be at most 256 KiB per destination.
+                Invalid destinations or oversized payloads reject the request. When the allowance is
                 exhausted, the credit-hold contract allows the
                 whole eligible batch as a durable hold; otherwise the request
                 is rejected. See <a className="guide-link" href="#credit-metering">credit metering and continuity</a>.
@@ -986,37 +988,15 @@ export default async function DocsPage() {
 
         <section id="credit-metering" className="space-y-4 scroll-mt-24">
           <SectionHead kicker="BILLING &amp; DELIVERY" title="Credit metering &amp; delivery continuity">
-            Keep accepted delivery work separate from billing exhaustion. Payload-based credit terms apply to the relevant plans; existing purchases retain their agreed metering terms.
+            Keep accepted delivery work separate from billing exhaustion. Your plan includes credits; existing purchases retain their agreed metering terms.
           </SectionHead>
           <div className="info-card">
-            <h3>Payload-credit calculation</h3>
-            <p>Under payload-based credit terms, each accepted uncompressed payload is
-              charged at one credit per started 64 KiB, minimum one, up to 256 KiB
-              (four credits). Lossless storage compression does not reduce the
-              billed byte length. Larger payloads are not accepted.</p>
-            <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {[
-                ["0–64 KiB", "1 credit"], ["Over 64–128 KiB", "2 credits"],
-                ["Over 128–192 KiB", "3 credits"], ["Over 192–256 KiB", "4 credits"],
-              ].map(([band, charge]) => (
-                <div key={band} className="min-w-0 rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2">
-                  <dt className="font-mono text-xs text-zinc-400">{band}</dt>
-                  <dd className="text-sm font-semibold text-zinc-100">{charge}</dd>
-                </div>
-              ))}
-            </dl>
-            <ul>
-              <li>Outbound fan-out: charge per accepted destination. A 100 KiB
-                payload delivered to three destinations uses six credits under
-                payload-based credit terms.</li>
-              <li>Inbound: charge once per distinct accepted notification,
-                regardless of matching destinations.</li>
-              <li>Manual replay is a new admission. Automatic retries, same-ID
-                automatic recovery and valid idempotent duplicates consume no
-                additional credits. Testing usage is separate from Production.</li>
-            </ul>
-            <p>Confirm the current purchase terms in workspace billing. There
-              are no surprise postpaid overages.</p>
+            <h3>Credits and purchase terms</h3>
+            <p>Check your workspace billing for the credits included in your plan
+              or pack and its agreed terms. Manual replay is a new admission;
+              automatic retries, same-ID automatic recovery and valid idempotent
+              duplicates consume no additional credits. Testing usage is separate
+              from Production. There are no surprise postpaid overages.</p>
             <Link href="/billing-policy" className="guide-link">Read the billing policy →</Link>
           </div>
           <div className="info-card">

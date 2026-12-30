@@ -1505,12 +1505,12 @@ test("Team Free card uses explicit scoped nonrenewal and never changes paid acce
       method:"POST",path:"/api/control/projects/11111111-1111-1111-1111-111111111111/billing/workspace-downgrade",
       body:{target_plan:"free",expected_paid_until:"2027-01-27T18:56:23Z",confirm:true},
     }]);
-    await expect(renewal.getByRole("button",{name:"Enable",exact:true})).toBeVisible();
+    await expect(renewal.getByRole("button",{name:"Enable",exact:true})).toHaveCount(0);
     await expect(button).toHaveCount(0);
   }finally{await context.close();}
 });
 
-test("Compact Team Disable confirms existing authority; already-off sandbox Enable explains ineligibility",async({browser})=>{
+test("Compact Team Disable confirms existing authority; one-time USD checkout explains manual renewal",async({browser})=>{
   const enabled=await teamBillingBrowser(browser,"disable");
   try{
     await expect(enabled.renewal.getByRole("button",{name:"Disable",exact:true})).toBeVisible();
@@ -1520,7 +1520,8 @@ test("Compact Team Disable confirms existing authority; already-off sandbox Enab
       await dialog.accept();
     });
     await enabled.renewal.getByRole("button",{name:"Disable",exact:true}).click();
-    await expect(enabled.renewal.getByRole("button",{name:"Enable",exact:true})).toBeVisible();
+    await expect(enabled.renewal.getByRole("button",{name:"Disable",exact:true})).toHaveCount(0);
+    await expect(enabled.renewal.getByRole("button",{name:"Enable",exact:true})).toHaveCount(0);
     expect(enabled.mutations).toEqual([{
       method:"DELETE",path:"/api/control/projects/11111111-1111-1111-1111-111111111111/billing/workspace-team-renewal",body:null,
     }]);
@@ -1536,9 +1537,9 @@ test("Compact Team Disable confirms existing authority; already-off sandbox Enab
     await expect(off.renewal.getByText(/Free event capacity may not restore until/)).toHaveCount(1);
     await expect(off.renewal).toContainText("up to 24 hours when credit holding is available");
     await expect(off.free.getByRole("button",{name:"Downgrade to Free"})).toHaveCount(0);
-    await off.renewal.getByRole("button",{name:"Enable",exact:true}).click();
-    await expect(off.renewal).toContainText("Automatic renewal is not supported by the current USD checkout");
-    await expect(off.renewal).toContainText(/USD\s*35\.00 per 30 days/);
+    await expect(off.renewal.getByRole("button",{name:"Enable",exact:true})).toHaveCount(0);
+    await expect(off.renewal).toContainText("Your current payment will not renew automatically");
+    await expect(off.renewal).toContainText("select Team again");
     await expect(off.renewal.getByRole("button",{name:"Review Team checkout"})).toHaveCount(0);
     expect(off.mutations).toEqual([]);
   }finally{await off.context.close();}
@@ -1665,4 +1666,24 @@ test('independent notification rules survive email removal', async ({page}) => {
   await page.getByRole('button',{name:'Save Channel'}).click();
   await expect(card('Slack')).toContainText('Failure');
   expect(slack.recovery).toBe(true);
+});
+test("USD Team optional renewal is bound to one reviewed quote", async ({browser}) => {
+  const {context,page,mutations}=await teamBillingBrowser(browser,"nonrenewing");
+  try {
+    const renew=page.getByRole("button",{name:"Renew Team",exact:true});
+    await renew.click();
+    const section=page.getByRole("region",{name:"Review checkout quote"});
+    const opt=section.getByRole("checkbox",{name:/Automatically renew Team/});
+    await expect(opt).not.toBeChecked();
+    await opt.check();
+    await section.getByRole("button",{name:"Cancel"}).click();
+    await renew.click();
+    await expect(opt).not.toBeChecked();
+    await expect(section).toContainText("I must confirm a new checkout");
+    await opt.check();
+    const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/usd-checkout"));
+    await section.getByRole("button",{name:"Confirm and continue to Paystack"}).click();
+    expect((await response).status()).toBe(409);
+    expect(mutations.at(-1)?.body).toEqual({quote_id:"11111111-1111-1111-1111-111111111111",renew_team:true});
+  } finally { await context.close(); }
 });
