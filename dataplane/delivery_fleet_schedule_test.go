@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+)
 
 func TestFleetModeSelection(t *testing.T) {
 	const target = "11111111-1111-1111-1111-111111111111"
@@ -51,4 +57,42 @@ func TestFleetPageRotationAndStaleResult(t *testing.T) {
 	if _, i, _ := s.next(); i != -1 {
 		t.Fatal("failed discovery retained stale tenant")
 	}
+}
+
+func TestFleetPageWake(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		s := &fleetPageSchedule{wake: newDeliveryWakeups()}
+		calls := 0
+		go (deliveryWorker{}).runClaimsWithWakeups(ctx, 1, func(context.Context) (bool, error) {
+			calls++
+			if calls == 2 {
+				return false, errors.New("claim failed")
+			}
+			return false, nil
+		}, s.wake)
+		synctest.Wait()
+		s.replace(nil)
+		synctest.Wait()
+		if calls != 1 {
+			t.Fatalf("empty page triggered claims: %d", calls)
+		}
+		s.replace([]deliveryWorker{{}})
+		synctest.Wait()
+		if calls != 2 {
+			t.Fatalf("expected immediate claim on discovery, got %d calls", calls)
+		}
+		s.replace([]deliveryWorker{{}})
+		time.Sleep(time.Second - time.Millisecond)
+		synctest.Wait()
+		if calls != 2 {
+			t.Fatal("page refresh bypassed error backoff")
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		if calls != 3 {
+			t.Fatal("timer fallback failed")
+		}
+	})
 }

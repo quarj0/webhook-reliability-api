@@ -519,16 +519,17 @@ jobs:
           assert not any(r.get("Action") in ("skip", "fail") and str(r.get("Test", "")).startswith("TestTimingExport") for r in rows)
           PY
 
-      - name: Verify bounded receiver body drain and keepalive
+      - name: Verify bounded receiver body drain, keepalive and fleet wake
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          (cd dataplane && go test -race -count=1 -run '^TestReceiverBodyBudget$' -json .) | tee "$RUNNER_TEMP/receiver-body.jsonl"
+          (cd dataplane && go test -race -count=1 -run '^(TestReceiverBodyBudget|TestFleetPageWake)$' -json .) | tee "$RUNNER_TEMP/receiver-body.jsonl"
           python3 - "$RUNNER_TEMP/receiver-body.jsonl" <<'PY'
           import json, sys
           rows = [json.loads(line) for line in open(sys.argv[1])]
-          exact = [row.get("Action") for row in rows if row.get("Test") == "TestReceiverBodyBudget"]
-          assert "pass" in exact and not any(x in ("skip", "fail") for x in exact)
+          expected = {"TestReceiverBodyBudget", "TestFleetPageWake"}
+          assert expected <= {row.get("Test") for row in rows if row.get("Action") == "pass"}
+          assert not any(row.get("Action") in ("skip", "fail") and row.get("Test") in expected for row in rows)
           PY
 
       - name: Verify dormant dashboard v3 restricted reads with exact real Go adapter
