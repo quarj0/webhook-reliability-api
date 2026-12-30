@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "e2e:integration": "playwright test --config=playwright.integration.config.ts",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",

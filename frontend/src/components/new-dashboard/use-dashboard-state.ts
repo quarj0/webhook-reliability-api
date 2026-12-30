@@ -642,6 +642,27 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
       "Ask any question about delivery retries, auto-replay policies, HMAC verification, or paste an Event ID for troubleshooting.",
     );
   }, [scope]);
+  useEffect(() => {
+    if (!live || !activeProjectId || liveInventory.status !== "ready") return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("alert_project") !== activeProjectId) return;
+    const event = url.searchParams.get("alert_event");
+    const target = url.searchParams.get("alert_destination");
+    const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+    if (activeNav === "logs" && event && uuid.test(event)) {
+      if (!detailScope) return;
+      setLogQuery(event);
+      setSelectedDelivery({scope:detailScope,id:event});
+    }
+    if (activeNav === "destinations" && target && uuid.test(target)) {
+      const card = document.getElementById("destination-"+target);
+      if (!card) return;
+      card.scrollIntoView({block:"center"});
+      card.focus({preventScroll:true});
+    }
+    for (const key of ["alert_project","alert_destination","alert_event"]) url.searchParams.delete(key);
+    window.history.replaceState(window.history.state,"",url);
+  }, [live, liveInventory.status, activeProjectId, detailScope, activeNav, endpoints]);
   /* eslint-enable react-hooks/set-state-in-effect */
   const [newDestName, setNewDestName] = useState("");
   const [newDestUrl, setNewDestUrl] = useState("");

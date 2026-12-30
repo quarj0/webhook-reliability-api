@@ -134,7 +134,8 @@ export function DestinationsSection({
                       return (
                         <div
                           key={ep.id}
-                          className="p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3"
+                          id={"destination-"+ep.id} tabIndex={-1}
+                          className="focus:ring-2 focus:ring-indigo-500 p-4 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3"
                         >
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div className="min-w-0 max-w-full">

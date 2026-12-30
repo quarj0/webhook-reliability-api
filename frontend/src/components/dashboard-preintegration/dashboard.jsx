@@ -1717,7 +1717,8 @@ const getClientHydrationSnapshot = () => true;
 const getServerHydrationSnapshot = () => false;
 export default function App({ initialEnvironment = 'Testing', initialProfile, previewStudio = false }) {
   const ready = useSyncExternalStore(subscribeToHydration, getClientHydrationSnapshot, getServerHydrationSnapshot);
-  const [productionProject, setProductionProject] = useState('');
+  const [productionProject, setProductionProject] = useState(() =>
+    typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('alert_project') || '');
   const [entry] = useState(() => {
     const query = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
     const section = query.get('section') || 'overview';
@@ -1790,6 +1791,12 @@ export default function App({ initialEnvironment = 'Testing', initialProfile, pr
   if (activeEnvironment === 'Testing' && activeNav === 'test-studio' && !previewStudio) {
     return <TestingStudioDelivery supportSession={supportSession} activeNav={activeNav} setActiveNav={setActiveNav}
       setActiveEnvironment={setActiveEnvironment} billingReturn={billingReturn} clearBillingReturn={clearBillingReturn} />;
+  }
+  if (isDelivery && productionProject && typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('alert_project') === productionProject &&
+      !inventory.projects.some(project => project.id === productionProject)) {
+    return <main className="p-6">{inventory.status === 'loading' ? 'Loading project…' :
+      <p role="alert">This project is unavailable. <a href="/dashboard">Return to dashboard</a></p>}</main>;
   }
   if (isDelivery) {
     return <ProductionDelivery supportSession={supportSession} inventory={inventory} resourceCache={resourceCache} activeNav={activeNav} setActiveNav={setActiveNav}

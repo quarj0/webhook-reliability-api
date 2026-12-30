@@ -1,3 +1,4 @@
+import { alertLink } from "./alert-link";
 import "server-only";
 
 import { redirect } from "next/navigation";
@@ -8,7 +9,7 @@ import { sessionToken } from "@/lib/session";
 
 /** Enter the real dashboard only with a current backend-validated identity. */
 export async function requireDashboardSession(destination?: string) {
-  const returnPath = billingSignInDestination(destination);
+  const returnPath = alertLink(destination) ? destination : billingSignInDestination(destination);
   const login = returnPath ? "/login?next=" + encodeURIComponent(returnPath) : "/login";
   const token = await sessionToken();
   if (!token) redirect(login);
