@@ -199,6 +199,7 @@ class DashboardResourceContractTests(TestCase):
                 self.assertEqual(response.data["free_monthly_event_quota"], offer)
                 self.assertNotEqual(response.data["free_monthly_event_quota"], quota)
 
+    @override_settings(HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=7)
     def test_billing_catalog_reports_only_configured_resource_limits(self):
         from apps.billing.control_api import _resource_limits_catalog
 
