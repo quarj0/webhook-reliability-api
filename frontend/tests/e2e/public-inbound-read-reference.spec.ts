@@ -8,11 +8,16 @@ test("public reference shows read-only incoming webhook operations", async ({ pa
     return route.abort();
   });
   await page.goto("/docs/reference");
-  for (const [id, title] of [
-    ["endpoint-get-api-v1-routes-id", "Read an event routing rule"],
-    ["endpoint-get-api-v1-reference-bindings-id", "Read a trusted reference binding"],
-    ["endpoint-get-api-v1-inbound-events-id", "Read an incoming event"],
+  for (const [id, title, availability] of [
+    ["incoming-route-lifecycle", "List routing rules with revisions", "no standalone GET detail route"],
+    ["incoming-bindings", "List reference bindings", "does not expose a v2 binding detail/delete route"],
   ]) {
-    await expect(page.locator(`details[id="${id}"] summary`).filter({ hasText: title })).toBeVisible();
+    const card = page.locator(`details#endpoint-get-control-v2-projects-project-id-${id}`);
+    const summary = card.locator("summary").filter({ hasText: title });
+    await expect(summary).toBeVisible();
+    await summary.click();
+    await expect(card.locator(".auth-badge")).toHaveText("Control token");
+    await expect(card.locator(".endpoint-overview p")).toContainText(availability);
   }
+  await expect(page.locator("details#endpoint-get-api-v1-inbound-events-id")).toHaveCount(0);
 });

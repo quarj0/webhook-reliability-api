@@ -16,3 +16,13 @@ test("retry calculator uses capped delays",async({page})=>{
  await page.getByRole("button",{name:"Calculate delays"}).click();
  await expect(page.locator(".acq-code pre")).toContainText("Retry 3: wait 10s · elapsed 25s");
 });
+
+test("redesigned tools workbench uses the existing validator and preserves standalone tools", async ({ page }) => {
+  await page.goto("/tools");
+  const workbench = page.getByRole("region", { name: "Local webhook tool workbench" });
+  await workbench.getByRole("button", { name: /JSON webhook payload validator/ }).click();
+  await workbench.getByLabel("JSON payload").fill('{"id":9007199254740993}');
+  await workbench.getByRole("button", { name: "Validate JSON" }).click();
+  await expect(workbench.locator("pre")).toContainText("9007199254740993");
+  await expect(page.locator('a[href="/tools/webhook-signature-verifier"]')).toBeVisible();
+});

@@ -1,0 +1,1369 @@
+{
+  "version": "v1",
+  "groups": [
+    {
+      "id": "webhook",
+      "title": "Webhook API",
+      "subtitle": "Send events and inspect deliveries"
+    },
+    {
+      "id": "ingress",
+      "title": "Inbound gateway",
+      "subtitle": "Receive once and route to one or many apps"
+    },
+    {
+      "id": "control",
+      "title": "Account API (advanced)",
+      "subtitle": "Automate workspace setup if needed"
+    }
+  ],
+  "endpoints": [
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/auth/email/start/",
+      "title": "Request an email sign-in code",
+      "description": "Send a single-use, 10-minute code. Optionally set a workspace name when registering; passwords are not supported.",
+      "auth": "none",
+      "body": {
+        "email": "dev@example.com",
+        "workspace_name": "Acme"
+      },
+      "response": {
+        "challenge": "EMAIL_CHALLENGE_UUID",
+        "expires_in": 600
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/auth/email/verify/",
+      "title": "Verify a one-time email code",
+      "description": "Complete email verification. Privileged members must additionally complete MFA; the Next.js flow receives a 202 challenge, never a privileged token from email verification alone.",
+      "auth": "none",
+      "body": {
+        "challenge": "EMAIL_CHALLENGE_UUID",
+        "code": "ABCD2345"
+      },
+      "response": {
+        "requires_mfa": true,
+        "enrollment_required": true,
+        "challenge": "MFA_CHALLENGE",
+        "expires_in": 600
+      },
+      "status": 202
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/auth/google/verify/",
+      "title": "Verify a Google sign-in identity token",
+      "description": "Verify a Google OIDC ID token using Google's JWKS and the configured client audience and one-time nonce. Privileged users receive an MFA challenge instead of a bearer token.",
+      "auth": "none",
+      "body": {
+        "id_token": "GOOGLE_OIDC_ID_TOKEN",
+        "nonce": "OAUTH_ONE_TIME_NONCE"
+      },
+      "response": {
+        "requires_mfa": true,
+        "enrollment_required": false,
+        "challenge": "MFA_CHALLENGE",
+        "expires_in": 600
+      },
+      "status": 202
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/auth/logout/",
+      "title": "Sign out",
+      "description": "Revoke the current control token. Returns no response body.",
+      "auth": "control",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/me/",
+      "title": "Your profile",
+      "description": "Retrieve the authenticated user and their account memberships.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "user": {
+          "id": 1,
+          "email": "dev@example.com"
+        },
+        "memberships": [
+          {
+            "account_name": "Acme",
+            "role": "owner"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/",
+      "title": "List projects",
+      "description": "List projects accessible to your account.",
+      "auth": "control",
+      "body": null,
+      "response": [
+        {
+          "id": "PROJECT_UUID",
+          "name": "Production",
+          "role": "owner",
+          "monthly_event_quota": 1000
+        }
+      ],
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/projects/",
+      "title": "Create project",
+      "description": "Create an additional project within an account where you have admin access.",
+      "auth": "control",
+      "body": {
+        "account_id": "ACCOUNT_UUID",
+        "name": "Staging",
+        "slug": "staging"
+      },
+      "response": {
+        "id": "PROJECT_UUID",
+        "name": "Staging",
+        "slug": "staging",
+        "role": "owner"
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/",
+      "title": "Project details",
+      "description": "Read the project configuration and subscription summary.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "id": "PROJECT_UUID",
+        "name": "Production",
+        "monthly_event_quota": 1000,
+        "subscription": {
+          "plan_code": "free",
+          "status": "active"
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/usage/",
+      "title": "Project usage history",
+      "description": "Return calendar-month project activity and subscription details. On the Django control plane, allowance reports the effective workspace entitlement and current remaining units or Flex credits; Team prepaid periods are reported separately when applicable. Historical rows contain historical activity counters; allowance fields always describe the current live entitlement, not a reconstructed historical balance.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "current": {
+          "events_ingested": 125,
+          "event_quota": 1000
+        },
+        "history": [],
+        "subscription": {
+          "plan_code": "free",
+          "status": "active"
+        },
+        "allowance": {
+          "period_start": "2026-10-01",
+          "events_accepted": 125,
+          "workspace_monthly_events": 125,
+          "allowance_type": "monthly",
+          "event_quota": 1000,
+          "events_remaining": 875,
+          "allowance_window": "calendar_month",
+          "team_periods": [],
+          "flex_credits_remaining": null,
+          "effective_plan": "free",
+          "plan_status": "active"
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/subscription/",
+      "title": "Subscription details",
+      "description": "Read the project's current subscription status.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "provider": "direct",
+        "plan_code": "free",
+        "status": "active"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/billing/",
+      "title": "Project billing overview",
+      "description": "Owner-only. Read purchase plan, payment and refund records, pricing catalog, access expiry and renewal status. Automatic renewal availability depends on the backend configuration.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "subscription": {
+          "plan_code": "team",
+          "provider": "direct",
+          "status": "active",
+          "current_period_end": "2026-12-20T12:00:00Z",
+          "flex_credits": 0,
+          "auto_renew_available": true,
+          "auto_renew": false,
+          "renewal_pending": false,
+          "renewal_consent_pending": false
+        },
+        "plans": {
+          "team": {
+            "amount_minor": 9900,
+            "amount_major": 99,
+            "currency": "GHS",
+            "billing_kind": "period",
+            "monthly_event_quota": 100000,
+            "description": "100,000 event units per 30-day prepaid period."
+          }
+        },
+        "records": [],
+        "refunds": []
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/billing/checkout/",
+      "title": "Start prepaid checkout",
+      "description": "Owner-only. Use team or flex; auto_renew defaults to false and is accepted only for Team when available. Explicitly obtain consent for the exact settlement amount every 30 days before requesting enrollment. Complete hosted Paystack checkout; no entitlement is granted until verification.",
+      "auth": "control",
+      "body": {
+        "plan_code": "team",
+        "auto_renew": false
+      },
+      "response": {
+        "authorization_url": "https://checkout.paystack.com/EXAMPLE",
+        "reference": "whr_EXAMPLE_REFERENCE"
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/billing/verify/",
+      "title": "Verify project payment",
+      "description": "Owner-only. Verify the original project payment reference. Success is applied idempotently; pending, abandoned or failed payments do not activate access.",
+      "auth": "control",
+      "body": {
+        "reference": "whr_EXAMPLE_REFERENCE"
+      },
+      "response": {
+        "status": "succeeded"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "DELETE",
+      "path": "/control/v2/projects/{project_id}/billing/renewal/",
+      "title": "Cancel automatic renewal",
+      "description": "Owner-only. Disable future automatic charges and pending enrollment. Existing prepaid access remains; a payment already reserved may still complete.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "auto_renew": false,
+        "renewal_pending": false
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/api-keys/",
+      "title": "List API keys",
+      "description": "List masked keys for a project. The raw secret is never returned again.",
+      "auth": "control",
+      "body": null,
+      "response": [
+        {
+          "id": "KEY_UUID",
+          "name": "Production server",
+          "masked_key": "whrk_••••",
+          "is_active": true
+        }
+      ],
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/api-keys/",
+      "title": "Issue API key",
+      "description": "Create a project-scoped key. Store the raw key securely: it is shown only at issuance.",
+      "auth": "control",
+      "body": {
+        "name": "Production server",
+        "expires_days": 90
+      },
+      "response": {
+        "api_key": {
+          "id": "KEY_UUID",
+          "name": "Production server"
+        },
+        "key": "whrk_••••"
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "DELETE",
+      "path": "/control/v2/projects/{project_id}/api-keys/{key_id}/",
+      "title": "Revoke API key",
+      "description": "Immediately revoke a key. Revoked credentials cannot access the data API.",
+      "auth": "control",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/project/",
+      "title": "Project",
+      "description": "Get the project associated with your project API key.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "PROJECT_UUID",
+        "name": "Production",
+        "slug": "production",
+        "monthly_event_quota": 1000
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/usage/",
+      "title": "Usage",
+      "description": "Return calendar-month project delivery counters and the current combined spendable workspace balance (including eligible Flex credits). allowance_window identifies calendar_month, prepaid_period or credits; plan_events_remaining and flex_credits_remaining expose the separate balances.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "period_start": "2026-10-01",
+        "events_ingested": 125,
+        "delivery_attempts": 142,
+        "events_delivered": 120,
+        "events_failed": 3,
+        "event_quota": 1000,
+        "events_remaining": 875,
+        "workspace_plan": "free",
+        "workspace_monthly_events": 125,
+        "allowance_window": "calendar_month",
+        "flex_credits_remaining": null,
+        "plan_events_remaining": 875
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/endpoints/",
+      "title": "List endpoints",
+      "description": "List paginated delivery destinations for the current project. Control-token alternative: GET /control/v2/projects/{project_id}/destinations/ (workspace member; 50 rows per page).",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "count": 1,
+        "next": null,
+        "previous": null,
+        "results": [
+          {
+            "id": "ENDPOINT_UUID",
+            "name": "Production receiver",
+            "url": "https://example.com/webhooks",
+            "is_active": true
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/endpoints/",
+      "title": "Create endpoint",
+      "description": "Register a public HTTPS webhook destination. The signing secret appears only in this response. Control-token alternative: POST /control/v2/projects/{project_id}/destinations/ (developer or higher); returns {destination, signing_secret} with status 201. Reachability checks may apply.",
+      "auth": "project",
+      "body": {
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks"
+      },
+      "response": {
+        "id": "ENDPOINT_UUID",
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true,
+        "signing_secret": "SECRET_SAVE_ONCE"
+      },
+      "status": 201
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/endpoints/{id}/",
+      "title": "Endpoint details",
+      "description": "Inspect one destination belonging to the authenticated project. Control-token alternative: GET /control/v2/projects/{project_id}/destinations/{destination_id}/ (workspace member).",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "ENDPOINT_UUID",
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "PATCH",
+      "path": "/api/v1/endpoints/{id}/",
+      "title": "Update endpoint",
+      "description": "Change a destination's name, URL, or active status. Control-token alternative: PATCH /control/v2/projects/{project_id}/destinations/{destination_id}/ (developer or higher). Pause with is_active=false; retained history remains.",
+      "auth": "project",
+      "body": {
+        "name": "Updated receiver",
+        "is_active": true
+      },
+      "response": {
+        "id": "ENDPOINT_UUID",
+        "name": "Updated receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/endpoints/{id}/rotate-secret/",
+      "title": "Rotate signing secret",
+      "description": "Issue a new endpoint signing secret. Rotation takes effect immediately. Control-token alternative: POST /control/v2/projects/{project_id}/destinations/{destination_id}/rotate-secret/ (developer or higher); the replacement secret is shown once.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "endpoint": "ENDPOINT_UUID",
+        "signing_secret": "NEW_SECRET_SAVE_ONCE"
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/events/",
+      "title": "List events",
+      "description": "List paginated events. Filter by status, event_type, or endpoint UUID.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "count": 1,
+        "next": null,
+        "previous": null,
+        "results": [
+          {
+            "id": "EVENT_UUID",
+            "event_type": "payment.completed",
+            "status": "delivered",
+            "attempt_count": 1
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/events/fanout/",
+      "title": "Send events to multiple destinations",
+      "description": "Atomic, project-scoped fan-out. Use endpoints/event_type/payload for the same event everywhere, or deliveries for different event types and payloads per destination. Two or more distinct destination IDs, even if they share a URL. Requires Idempotency-Key; one existing event unit per recipient. Invalid destinations, quota shortages, and conflicting retries reject the entire request.",
+      "auth": "project",
+      "body": {
+        "deliveries": [
+          {
+            "endpoint": "DESTINATION_UUID_1",
+            "event_type": "booking.confirmed",
+            "payload": {
+              "booking_id": "BK-1042"
+            }
+          },
+          {
+            "endpoint": "DESTINATION_UUID_2",
+            "event_type": "device.alert",
+            "payload": {
+              "device_id": "AL-100"
+            }
+          }
+        ]
+      },
+      "response": {
+        "duplicate": false,
+        "routed": 2,
+        "events": [
+          {
+            "id": "EVENT_UUID_1",
+            "endpoint": "DESTINATION_UUID_1",
+            "status": "pending",
+            "event_type": "booking.confirmed"
+          },
+          {
+            "id": "EVENT_UUID_2",
+            "endpoint": "DESTINATION_UUID_2",
+            "status": "pending",
+            "event_type": "device.alert"
+          }
+        ]
+      },
+      "status": 201
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/events/",
+      "title": "Send an event",
+      "description": "Persist and enqueue a signed webhook. Send an optional Idempotency-Key header to prevent duplicates.",
+      "auth": "project",
+      "body": {
+        "endpoint": "ENDPOINT_UUID",
+        "event_type": "payment.completed",
+        "payload": {
+          "payment_id": "pay_123",
+          "amount": 250,
+          "currency": "GHS"
+        }
+      },
+      "response": {
+        "id": "EVENT_UUID",
+        "endpoint": "ENDPOINT_UUID",
+        "event_type": "payment.completed",
+        "status": "pending",
+        "attempt_count": 0,
+        "attempts": []
+      },
+      "status": 201
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/events/{id}/",
+      "title": "Event details",
+      "description": "Retrieve an event with delivery attempts, errors, and timing information.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "EVENT_UUID",
+        "event_type": "payment.completed",
+        "status": "delivered",
+        "attempt_count": 1,
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "status_code": 200,
+            "duration_ms": 110
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/events/{id}/replay/",
+      "title": "Replay event",
+      "description": "Requeue a delivered or permanently failed event as a new event linked to its original.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "NEW_EVENT_UUID",
+        "replayed_from": "EVENT_UUID",
+        "status": "pending",
+        "attempts": []
+      },
+      "status": 201
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/stats/",
+      "title": "Delivery statistics",
+      "description": "Retrieve totals, successful deliveries, failures, pending events, and success rate. Control-token alternative: GET /control/v2/projects/{project_id}/delivery-stats/ (workspace member).",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "project": "PROJECT_UUID",
+        "events": {
+          "total": 100,
+          "delivered": 92,
+          "failed": 3,
+          "pending": 5,
+          "success_rate": 92
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/delivery-metrics/",
+      "title": "Delivery metrics by time window",
+      "description": "Project-scoped rolling 1-, 7- or 30-day accepted-event outcomes, retry recovery and delivery-attempt latency. Requires a project API key. These counts are not billing allowance.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "project": "PROJECT_UUID",
+        "window": {
+          "days": 7,
+          "start": "2026-11-01T00:00:00Z",
+          "end": "2026-11-08T00:00:00Z",
+          "timezone": "UTC"
+        },
+        "events": {
+          "total": 10,
+          "delivered": 7,
+          "failed": 1,
+          "pending": 2,
+          "recovered_after_retry": 2,
+          "terminal_success_rate": 87.5
+        },
+        "attempts": {
+          "total": 14,
+          "succeeded": 7,
+          "not_succeeded": 7,
+          "with_duration": 14,
+          "mean_duration_ms": 195.4
+        },
+        "notes": {
+          "event_cohort": "Events accepted during the rolling UTC window.",
+          "attempt_scope": "Attempts for the selected event cohort, including retries.",
+          "terminal_success_rate": "Delivered / (delivered + terminally failed); pending events are excluded.",
+          "billing": "Read-only measurements; not a billing allowance counter."
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/sources/",
+      "title": "List connected sources",
+      "description": "Retrieve your project's external and custom webhook sources.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": [
+          {
+            "id": "SOURCE_UUID",
+            "name": "Shared provider",
+            "provider": "custom",
+            "routing": "rules"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/sources/",
+      "title": "Connect a webhook source",
+      "description": "Register a signed sender. Copy the returned ingress URL into its webhook settings.",
+      "auth": "project",
+      "body": {
+        "name": "Shared sender",
+        "provider": "custom",
+        "routing": "rules"
+      },
+      "response": {
+        "id": "SOURCE_UUID",
+        "name": "Shared sender",
+        "ingest_url": "https://example.com/ingest/v1/SOURCE_UUID/",
+        "signing_secret": "ONE_TIME_SECRET"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "PATCH",
+      "path": "/api/v1/sources/{id}/",
+      "title": "Update source",
+      "description": "Pause or rename an existing incoming source.",
+      "auth": "project",
+      "body": {
+        "is_active": false
+      },
+      "response": {
+        "id": "SOURCE_UUID",
+        "name": "Shared sender",
+        "is_active": false
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/sources/{id}/rotate-secret/",
+      "title": "Rotate source secret",
+      "description": "Replace the stored source signing secret; sender updates must be coordinated.",
+      "auth": "project",
+      "body": {},
+      "response": {
+        "id": "SOURCE_UUID",
+        "rotated": true,
+        "signing_secret": "ONE_TIME_SECRET_FOR_CUSTOM"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/routes/",
+      "title": "Create event routing rule",
+      "description": "Forward verified incoming events to a project-owned destination matching an event type and optional legacy field selector. For capability-enabled advanced conditions, use the Account Control API after checking the source's advertised capability; do not send conditions to older project API deployments.",
+      "auth": "project",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "event_pattern": "order.*"
+      },
+      "response": {
+        "id": "RULE_UUID",
+        "source": "SOURCE_UUID",
+        "endpoint": "ENDPOINT_UUID"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/routes/",
+      "title": "List event routing rules",
+      "description": "Review subscriptions controlling inbound fan-out.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": []
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/reference-bindings/",
+      "title": "Register trusted reference",
+      "description": "Bind an external reference to one destination before the external event is created.",
+      "auth": "project",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "ENDPOINT_UUID",
+        "reference": "ORDER-123"
+      },
+      "response": {
+        "id": "BINDING_UUID",
+        "reference": "ORDER-123"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/reference-bindings/",
+      "title": "List trusted references",
+      "description": "View pre-registered event ownership bindings.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": []
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/inbound-events/",
+      "title": "Incoming event history",
+      "description": "Inspect accepted upstream events without exposing their payload by default.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": [
+          {
+            "id": "MESSAGE_UUID",
+            "event_type": "order.created",
+            "route_count": 1
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/inbound-events/{id}/redispatch/",
+      "title": "Redispatch an incoming event",
+      "description": "Send a stored upstream event to newly matching destinations without duplicating prior deliveries.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "MESSAGE_UUID",
+        "routed": 1,
+        "duplicate": false
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/ingress-stats/",
+      "title": "Incoming event statistics",
+      "description": "Monitor received, unmatched and delivered events in your project.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "sources": 1,
+        "received": 120,
+        "unrouted": 2,
+        "outbound_deliveries": 118
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/reference-registration-keys/",
+      "title": "Create a limited registration key",
+      "description": "Issue a one-time key for exactly one external source and one destination. Store it only on that app's backend.",
+      "auth": "project",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "name": "Voting app"
+      },
+      "response": {
+        "id": "KEY_UUID",
+        "masked_key": "whrr_...abcd",
+        "token": "ONE_TIME_RESTRICTED_KEY",
+        "expires_at": "2027-01-28T00:00:00Z"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/reference-registration-keys/",
+      "title": "List limited registration keys",
+      "description": "View masked, expiring credentials for each app without exposing token values.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": [
+          {
+            "id": "KEY_UUID",
+            "name": "Voting app",
+            "masked_key": "whrr_...abcd"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/reference-registration-keys/{id}/revoke/",
+      "title": "Revoke a limited registration key",
+      "description": "Immediately disable one app's registration access without affecting other destinations.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "KEY_UUID",
+        "is_active": false
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/ingest/v1/register-reference/",
+      "title": "Register an application reference",
+      "description": "Use the app's limited token to claim its own order, transaction or subscription reference before the provider emits an event. No source or destination ID needed.",
+      "auth": "registration",
+      "body": {
+        "reference": "ORDER-APP-123"
+      },
+      "response": {
+        "id": "BINDING_UUID",
+        "reference": "ORDER-APP-123"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/destinations/{id}/delivery/",
+      "title": "Inspect destination delivery format",
+      "description": "See how a destination receives JSON and which authentication mode is configured. Secrets are never returned. Control-token alternative: GET /control/v2/projects/{project_id}/destinations/{destination_id}/delivery/ (workspace member; ingress feature must be enabled).",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "endpoint": "DESTINATION_UUID",
+        "payload_format": "envelope",
+        "field_map": {},
+        "auth_mode": "signed",
+        "credential_configured": false
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "PUT",
+      "path": "/api/v1/destinations/{id}/delivery/",
+      "title": "Configure destination delivery",
+      "description": "Choose standard envelope, original JSON or bounded field mapping; optionally add an encrypted Bearer token or X-Api-Key. Every delivery still carries the destination's HMAC signature. Control-token alternative: POST /control/v2/projects/{project_id}/destinations/{destination_id}/delivery/ (developer or higher; ingress feature must be enabled). Mapped JSON supports 1–24 nonoverlapping destination paths; missing source fields become null. No executable code. Availability depends on the destination and project.",
+      "auth": "project",
+      "body": {
+        "payload_format": "mapped",
+        "field_map": {
+          "transaction.reference": "payload.data.reference",
+          "transaction.event": "event.type",
+          "app": {
+            "const": "my-application"
+          }
+        },
+        "auth_mode": "bearer",
+        "credential": "DESTINATION_TOKEN"
+      },
+      "response": {
+        "endpoint": "DESTINATION_UUID",
+        "payload_format": "mapped",
+        "field_map": {
+          "transaction.reference": "payload.data.reference",
+          "transaction.event": "event.type",
+          "app": {
+            "const": "my-application"
+          }
+        },
+        "auth_mode": "bearer",
+        "credential_configured": true
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "DELETE",
+      "path": "/control/v2/projects/{project_id}/destinations/{destination_id}/",
+      "title": "Delete an unused destination",
+      "description": "Developer access or higher. Returns 409 if delivery history or routing references prevent deletion; pause instead to preserve history.",
+      "auth": "control",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/destinations/{destination_id}/health/",
+      "title": "Read destination recovery health",
+      "description": "Available only to eligible development projects with recovery measurements enabled. Read-only, no receiver probe; current pause takes precedence. Queue count is capped at 10,000 with an explicit capped flag. A cooldown is not a delivery guarantee. Returns 404 when unsupported or 503 when measurements are unavailable.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "project": "PROJECT_UUID",
+        "destination": "DESTINATION_UUID",
+        "active": true,
+        "circuit_state": "open",
+        "queued_count": 12,
+        "queued_count_capped": false,
+        "observed_at": "2026-11-29T10:00:00Z",
+        "circuit_open_until": "2026-11-29T10:01:00Z",
+        "probe_until": null,
+        "dispatch_blocked_until": null,
+        "earliest_queue_availability_at": "2026-11-29T10:00:00Z",
+        "consecutive_failures": 5,
+        "dispatch_concurrency": 1
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/alerts/",
+      "title": "Read failure alert preferences",
+      "description": "Workspace owner only. Inspect terminal failure email preference and recent pending or suppressed notices. The configured alerts_per_hour is distinct from the universal included ceiling max_alerts_per_hour (5). It shares a UTC-hour admission budget with eligible recovery notices and test email. Availability depends on deployment version.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "enabled": true,
+        "recipient_email": "owner@example.com",
+        "recipient_policy": "verified_workspace_owner_only",
+        "max_alerts_per_hour": 5,
+        "suppressed_last_24h": 0,
+        "pending_last_24h": 0,
+        "alerts_per_hour": 1
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "PUT",
+      "path": "/control/v2/projects/{project_id}/alerts/",
+      "title": "Set failure alert preferences",
+      "description": "Workspace owner only. Enabling requires a verified owner email. Only the enabled boolean is accepted. This is the terminal-failure alert preference, not recovery alerts. Changing opt-in does not reset the current hourly budget or change the configured limit.",
+      "auth": "control",
+      "body": {
+        "enabled": true
+      },
+      "response": {
+        "enabled": true,
+        "recipient_email": "owner@example.com",
+        "recipient_policy": "verified_workspace_owner_only",
+        "max_alerts_per_hour": 5,
+        "suppressed_last_24h": 0,
+        "pending_last_24h": 0,
+        "alerts_per_hour": 1
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/alerts/test/",
+      "title": "Queue a test failure alert",
+      "description": "Workspace owner only. Enable alerts for a verified email first. A 202 response confirms queueing, not email delivery. Test requests are rate limited. On deployments supporting configurable alert limits, it consumes one available reservation and is permitted at most once per UTC hour. A 429 response means no test was admitted.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "queued": true
+      },
+      "status": 202
+    },
+    {
+      "group": "control",
+      "method": "PUT",
+      "path": "/control/v2/projects/{project_id}/recovery-alerts/",
+      "title": "Set recovery alert preferences",
+      "description": "Workspace owner only. Separate opt-in for eligible Go recovery notices; requires verified owner email to enable. Only enabled is accepted. A recovery email does not prove the backlog is fully delivered. Unsupported projects return 404.",
+      "auth": "control",
+      "body": {
+        "enabled": true
+      },
+      "response": {
+        "enabled": true,
+        "recipient_email": "owner@example.com",
+        "history_gap": false
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/recovery-alerts/",
+      "title": "Read recovery alert preferences",
+      "description": "Workspace owner only. Available only for eligible projects with Go recovery alerts enabled; otherwise 404. history_gap indicates earlier observations are no longer available. Recovery notices share the included notification budget with failure alerts and tests.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "enabled": false,
+        "recipient_email": "owner@example.com",
+        "history_gap": false
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "PATCH",
+      "path": "/control/v2/projects/{project_id}/alerts/",
+      "title": "Set included hourly notification limit",
+      "description": "Workspace owner only. Set alerts_per_hour to an integer from 1 to 5, independent of email opt-in. The shared current UTC-hour reservation count does not reset. Already admitted notifications and retries may arrive later. Available on deployments supporting the configurable limit.",
+      "auth": "control",
+      "body": {
+        "alerts_per_hour": 2
+      },
+      "response": {
+        "enabled": true,
+        "recipient_email": "owner@example.com",
+        "recipient_policy": "verified_workspace_owner_only",
+        "max_alerts_per_hour": 5,
+        "suppressed_last_24h": 0,
+        "pending_last_24h": 0,
+        "alerts_per_hour": 2
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/api-keys/{key_id}/rotate/",
+      "title": "Rotate a project API key",
+      "description": "Developer access or higher. Issue a replacement key and revoke the old key atomically. Save the new raw value once. Expired or revoked keys cannot be rotated.",
+      "auth": "control",
+      "body": {
+        "expires_days": 90
+      },
+      "response": {
+        "api_key": {
+          "id": "NEW_KEY_UUID",
+          "name": "Production server"
+        },
+        "key": "NEW_KEY_SAVE_ONCE"
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/api-keys/{key_id}/delete/",
+      "title": "Delete a project API key",
+      "description": "Developer access or higher. Permanently delete the selected project key. No response body.",
+      "auth": "control",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/routes/{id}/",
+      "title": "Read an event routing rule",
+      "description": "Inspect an existing supported project rule. Runtime-managed sources can require dashboard configuration; ingress availability depends on the environment.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "RULE_UUID",
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "event_pattern": "order.*",
+        "match_path": "",
+        "match_value": "",
+        "is_active": true,
+        "created_at": "2026-11-29T10:00:00Z"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "PATCH",
+      "path": "/api/v1/routes/{id}/",
+      "title": "Update an event routing rule",
+      "description": "Update an existing supported project rule, including active status. This example does not configure advanced conditions. Runtime-managed sources require dashboard configuration.",
+      "auth": "project",
+      "body": {
+        "is_active": false
+      },
+      "response": {
+        "id": "RULE_UUID",
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "event_pattern": "order.*",
+        "match_path": "",
+        "match_value": "",
+        "is_active": false,
+        "created_at": "2026-11-29T10:00:00Z"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "DELETE",
+      "path": "/api/v1/routes/{id}/",
+      "title": "Delete an event routing rule",
+      "description": "Remove a supported project rule. Existing accepted deliveries are not recalled. Runtime-managed sources require dashboard configuration.",
+      "auth": "project",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/reference-bindings/{id}/",
+      "title": "Read a trusted reference binding",
+      "description": "Inspect a project-owned registered reference and destination.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "BINDING_UUID",
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "reference": "ORDER-123",
+        "created_at": "2026-11-29T10:00:00Z"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "DELETE",
+      "path": "/api/v1/reference-bindings/{id}/",
+      "title": "Remove a trusted reference binding",
+      "description": "Remove an existing project-owned reference binding; this does not recall deliveries already accepted.",
+      "auth": "project",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/inbound-events/{id}/",
+      "title": "Read an incoming event",
+      "description": "Inspect retained incoming event metadata and related delivery statuses. The original provider payload is not returned by this endpoint.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "MESSAGE_UUID",
+        "source": "SOURCE_UUID",
+        "external_id": "provider-event-123",
+        "event_type": "order.created",
+        "reference": "ORDER-123",
+        "route_count": 1,
+        "created_at": "2026-11-29T10:00:00Z",
+        "deliveries": [
+          {
+            "event_id": "EVENT_UUID",
+            "endpoint_id": "DESTINATION_UUID",
+            "status": "delivered",
+            "attempt_count": 1,
+            "next_attempt_at": null
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/incoming/routes/",
+      "title": "Create an incoming routing rule",
+      "description": "Developer or higher. Before submitting this example, GET /control/v2/projects/{project_id}/incoming/sources/ and verify the selected source explicitly returns advanced_conditions: true. If missing or false, do not submit conditions: older servers may ignore them. Confirm the response contains the exact saved condition set before sending events. Source and active destination must belong to the project. Supports all/any, 1–5 rules, eq typed scalar or exists. Invalid, unsupported or duplicate rules return 400.",
+      "auth": "control",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "event_pattern": "order.*",
+        "conditions": {
+          "mode": "all",
+          "rules": [
+            {
+              "path": "data.status",
+              "op": "eq",
+              "value": "paid"
+            },
+            {
+              "path": "data.id",
+              "op": "exists"
+            }
+          ]
+        }
+      },
+      "response": {
+        "id": "RULE_UUID",
+        "conditions": {
+          "mode": "all",
+          "rules": [
+            {
+              "path": "data.status",
+              "op": "eq",
+              "value": "paid"
+            },
+            {
+              "path": "data.id",
+              "op": "exists"
+            }
+          ]
+        }
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/delivery-preview/",
+      "title": "Check payload preview availability",
+      "description": "Developer or higher. Returns available: true for supported projects. A 404 means the feature or project is unavailable; do not attempt preview for unsupported projects.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "available": true
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v2/projects/{project_id}/delivery-preview/",
+      "title": "Preview a destination payload",
+      "description": "First call GET /control/v2/projects/{project_id}/delivery-preview/ and require available: true. If unavailable or missing, do not submit a preview. Developer or higher. Dry run only: no delivery, configuration save, event creation or quota debit. Use synthetic JSON; request limit 24 KiB, sample payload limit 16 KiB (or lower project/system limit), output limit 64 KiB. Choose envelope, raw or mapped; nonmapped formats require an empty field_map. Invalid data returns 400, oversized request 413, unavailable project or runtime 404.",
+      "auth": "control",
+      "body": {
+        "payload_format": "mapped",
+        "field_map": {
+          "order_id": "payload.data.id",
+          "event": "event.type"
+        },
+        "event_type": "order.completed",
+        "payload": {
+          "data": {
+            "id": "example-123",
+            "status": "paid"
+          }
+        }
+      },
+      "response": {
+        "body": "{\"event\":\"order.completed\",\"order_id\":\"example-123\"}",
+        "bytes": 52,
+        "payload_format": "mapped",
+        "sample_event_id": "00000000-0000-4000-8000-000000000001",
+        "sample_created_at": "2026-01-01T00:00:00+00:00"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v2/projects/{project_id}/incoming/sources/",
+      "title": "Check incoming source capabilities",
+      "description": "List project-owned incoming sources and routing capabilities. Advanced conditions may be used only when the selected source explicitly advertises advanced_conditions: true. Absence or false means unsupported. Do not infer availability from provider name or an older deployment.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "sources": [
+          {
+            "id": "SOURCE_UUID",
+            "name": "Example source",
+            "provider": "custom",
+            "routing": "rules",
+            "reference_path": "",
+            "is_active": true,
+            "advanced_conditions": false
+          }
+        ],
+        "ingest_path": "/ingest/v1/<source_id>/"
+      },
+      "status": 200
+    }
+  ]
+}

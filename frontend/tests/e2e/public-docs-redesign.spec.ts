@@ -1,0 +1,69 @@
+import { createHmac } from "node:crypto";
+import { expect, test } from "@playwright/test";
+
+if (process.env.HOOKSTRIDE_TEST_CHROMIUM_EXECUTABLE) {
+  test.use({ launchOptions: { executablePath: process.env.HOOKSTRIDE_TEST_CHROMIUM_EXECUTABLE } });
+}
+
+test("docs workbench is local, safe, and does not replace canonical guides", async ({ page }) => {
+  const externalRequests: string[] = [];
+  await page.route("**/*", (route) => {
+    const request = route.request();
+    if (new URL(request.url()).hostname !== "127.0.0.1") {
+      externalRequests.push(request.url());
+      return route.abort();
+    }
+    if (request.method() === "POST") throw new Error("Docs must not submit requests");
+    return route.continue();
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/docs", { waitUntil: "domcontentloaded" });
+  const workbench = page.locator("#interactive-workbench");
+  await expect(workbench).toBeVisible();
+  await expect(workbench.locator("pre code")).toContainText("DESTINATION_UUID");
+  await expect(workbench.locator("pre code")).toContainText("/api/v2/events/");
+  await workbench.getByLabel("event_type").fill("bad' $(echo nope)");
+  await expect(workbench.getByRole("button", { name: "Copy", exact: true })).toBeDisabled();
+  await expect(workbench.locator("pre code")).not.toContainText("echo nope");
+  await workbench.getByLabel("event_type").fill("invoice.paid");
+  await workbench.getByRole("button", { name: "Python" }).click();
+  await expect(workbench.locator("pre code")).toContainText('"endpoint": "DESTINATION_UUID"');
+  await expect(workbench.getByRole("button", { name: "Copy", exact: true })).toBeEnabled();
+
+  await workbench.getByRole("button", { name: "HMAC Calculator" }).click();
+  const secret = "local-example";
+  const timestamp = "1766304000";
+  const raw = '{"test":true}';
+  await expect(workbench.getByLabel("Signing secret")).toHaveAttribute("type", "password");
+  await workbench.getByLabel("Signing secret").fill(secret);
+  await workbench.getByLabel("Timestamp header").fill(timestamp);
+  await workbench.getByLabel("Raw JSON body").fill(raw);
+  await expect(workbench.getByText("v1=" + createHmac("sha256", secret).update(`${timestamp}.${raw}`).digest("hex"))).toBeVisible();
+
+  await workbench.getByRole("button", { name: "Retry & DLQ Sim" }).click();
+  const replay = workbench.getByRole("button", { name: "Replay event" });
+  await expect(replay).toBeDisabled();
+  for (let step = 0; step < 5; step += 1) await workbench.getByRole("button", { name: "Next attempt" }).click();
+  await expect(replay).toBeEnabled();
+  await replay.click();
+  await expect(workbench.getByText(/Manual replay creates a new event linked to the original/)).toBeVisible();
+  for (const anchor of ["quickstart", "send-events", "receive-webhooks", "api-key-scopes", "payload-transformation", "delivery-recovery"]) {
+    await expect(page.locator(`#${anchor}`)).toHaveCount(1);
+  }
+  await expect(page.locator("#legacy")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  expect(externalRequests.filter((url) => /api\.(hookstride\.com|hookstride-dev\.com)/.test(url))).toEqual([]);
+});
+
+test("historical benchmark chart changes percentile without changing evidence", async ({ page }) => {
+  await page.route("**/*", (route) => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.goto("/docs/performance", { waitUntil: "domcontentloaded" });
+  const chart = page.getByRole("region", { name: "Per-project latency distribution" });
+  await expect(chart.getByText("171.20 ms", { exact: true }).first()).toBeVisible();
+  await chart.getByRole("button", { name: "p50" }).click();
+  await expect(chart.getByRole("button", { name: /Project 1 .*13.49 ms/ })).toBeVisible();
+  await chart.getByRole("button", { name: /Project 7 .*11.97 ms/ }).click();
+  await expect(chart.getByText("Project 7 p99", { exact: true })).toBeVisible();
+  await expect(page.getByText("Historical loopback candidate", { exact: false })).toBeVisible();
+  await expect(page.getByRole("table")).toContainText("234.53");
+});

@@ -13,6 +13,8 @@ CATALOG_PATH = (
     Path(__file__).resolve().parent.parent / "apps" / "webhooks" / "docs_catalog.json"
 )
 
+LEGACY_CATALOG_PATH = CATALOG_PATH.with_name("docs_catalog_legacy_v1.json")
+
 AUTH_VARIABLES = {
     "control": "CONTROL_TOKEN",
     "project": "API_KEY",
@@ -23,6 +25,13 @@ AUTH_VARIABLES = {
 @lru_cache(maxsize=1)
 def get_catalog():
     with CATALOG_PATH.open(encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+@lru_cache(maxsize=1)
+def get_legacy_catalog():
+    """Retain the deployed legacy contract separately from the v2 public mirror."""
+    with LEGACY_CATALOG_PATH.open(encoding="utf-8") as handle:
         return json.load(handle)
 
 
@@ -130,7 +139,8 @@ def _examples(endpoint, base_url):
 @require_safe
 def documentation(request):
     """Render a public, responsive reference without invoking the database."""
-    catalog = get_catalog()
+    legacy_api_enabled = settings.LEGACY_WEBHOOK_API_ENABLED
+    catalog = get_legacy_catalog() if legacy_api_enabled else get_catalog()
     base_url = request.build_absolute_uri("/").rstrip("/")
     endpoints = []
     for item in catalog["endpoints"]:
@@ -163,5 +173,7 @@ def documentation(request):
             "ingress_enabled": settings.WEBHOOK_INGRESS_ENABLED,
             "base_url": base_url,
             "api_version": catalog["version"],
+            "legacy_api_enabled": legacy_api_enabled,
+            "event_path": f"/api/{catalog['version']}/events/",
         },
     )

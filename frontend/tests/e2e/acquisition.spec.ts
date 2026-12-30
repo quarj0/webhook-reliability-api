@@ -14,8 +14,8 @@ for(const path of paths){
 test("homepage provides the actual send request and resource links",async({page})=>{
  await page.route("https://status.hookstride.com/**",route=>route.abort());
  await page.goto("/",{waitUntil:"domcontentloaded"});
- await expect(page.getByRole("button",{name:"Copy code"})).toBeVisible();
- await expect(page.locator(".acq-code pre")).toContainText("/api/v1/events/");
- await expect(page.getByRole("img",{name:/example delivery flow/i}).locator(".preview-event")).toHaveCount(3);
+ await expect(page.getByRole("button",{name:"Copy",exact:true})).toBeVisible();
+ await expect(page.getByRole("main").locator("pre").first()).toContainText("/api/v2/events/");
+ await expect(page.getByRole("region",{name:/illustrative delivery flow/i}).getByRole("button")).toHaveCount(4);
  await expect(page.locator("footer").getByRole("link",{name:"Security model"})).toHaveAttribute("href","/security");
 });

@@ -8,17 +8,21 @@ test("payload format anchors lead to the existing delivery settings APIs", async
     return route.abort();
   });
   await page.goto("/docs#payload-transformation");
-  const formats = page.locator("#destination-payload-format #payload-transformation");
+  const formats = page.locator("#payload-transformation");
   await expect(formats).toContainText("Original JSON");
   await expect(formats).toContainText("Field map");
-  const links = [
-    ["read delivery settings", "endpoint-get-api-v1-destinations-id-delivery"],
-    ["update the payload format", "endpoint-put-api-v1-destinations-id-delivery"],
-  ] as const;
-  for (const [name, target] of links) {
-    await expect(formats.getByRole("link", { name })).toHaveAttribute("href", "/docs/reference#" + target);
+  await expect(page.locator("#destination-payload-format")).toHaveCount(1);
+  const preview = "endpoint-post-control-v2-projects-project-id-delivery-preview";
+  await expect(formats.getByRole("link", { name: "Preview API example" })).toHaveAttribute("href", "#" + preview);
+  await formats.getByRole("link", { name: "Preview API example" }).click();
+  await expect(page.locator("details#" + preview)).toHaveJSProperty("open", true);
+
+  const contract = "control-v2-projects-project-id-destinations-destination-id-delivery";
+  await page.locator("#inbound-routing").getByRole("link", { name: "Delivery contract API" }).click();
+  await expect(page.locator("details#endpoint-post-" + contract)).toHaveJSProperty("open", true);
+  for (const method of ["get", "post"]) {
+    const card = page.locator("details#endpoint-" + method + "-" + contract);
+    await expect(card.locator("summary")).toBeVisible();
+    await expect(card).toContainText("Control token");
   }
-  await formats.getByRole("link", { name: "update the payload format" }).click();
-  await expect(page.locator("details#" + links[0][1])).toBeVisible();
-  await expect(page.locator("details#" + links[1][1])).toBeVisible();
 });

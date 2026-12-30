@@ -33,7 +33,7 @@ export async function djangoFetch(
 }
 
 export function fetchPublicBillingCatalog(): Promise<Response> {
-  return fetch(new URL("/api/v1/billing/catalog/", origin()), {
+  return fetch(new URL("/control/v2/billing/catalog/", origin()), {
     method: "GET",
     headers: { Accept: "application/json" },
     cache: "no-store",
@@ -48,4 +48,13 @@ export async function readResponse(response: Response): Promise<unknown> {
   const type = response.headers.get("content-type") ?? "";
   if (type.includes("application/json")) return response.json();
   return { detail: response.ok ? "" : "Request failed." };
+}
+
+export function fetchPublicSourceCatalog(): Promise<Response> {
+  return fetch(new URL("/api/v2/sources/catalog/", origin()), {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+    redirect: "manual",
+    signal: AbortSignal.timeout(4_000),
+  });
 }

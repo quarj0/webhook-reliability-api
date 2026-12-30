@@ -10,12 +10,37 @@
   const KEY = "webhook-docs-theme";
   const THEME_EVENT = "hookstride-theme-change";
 
+  // Only public pages inherit the OS setting. Leave the authenticated
+  // dashboard's theme storage/default behavior unchanged on route exit.
+  const publicSystemPreference = window.matchMedia("(prefers-color-scheme: dark)");
+  let previousPublicTheme = null;
+  let manualPublicTheme = null;
+  let restoredNonPublicTheme = null;
+  const isPublicPage = () => !!document.querySelector(".public-shell, .docs-app");
+
   function getSavedTheme() {
     try {
       const saved = window.localStorage.getItem(KEY);
-      if (saved === "dark" || saved === "light") return saved;
+      if (saved === "dark" || saved === "light") {
+        previousPublicTheme = null;
+        restoredNonPublicTheme = null;
+        manualPublicTheme = null;
+        return saved;
+      }
     } catch (_) { /* Browsers may disable storage. */ }
-    return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    if (isPublicPage()) {
+      restoredNonPublicTheme = null;
+      if (manualPublicTheme) return manualPublicTheme;
+      if (previousPublicTheme === null) previousPublicTheme = current;
+      return publicSystemPreference.matches ? "dark" : "light";
+    }
+    manualPublicTheme = null;
+    if (previousPublicTheme !== null) {
+      restoredNonPublicTheme = previousPublicTheme;
+      previousPublicTheme = null;
+    }
+    return restoredNonPublicTheme ?? current;
   }
   function updateThemeControls(theme) {
     for (const button of document.querySelectorAll("[data-hs-theme-toggle]")) {
@@ -34,9 +59,20 @@
     });
     updateThemeControls(value);
     if (persist) {
+      previousPublicTheme = null;
+      restoredNonPublicTheme = null;
+      if (isPublicPage()) manualPublicTheme = value;
       try { window.localStorage.setItem(KEY, value); } catch (_) { /* not essential */ }
       window.dispatchEvent(new Event(THEME_EVENT));
     }
+  }
+  function syncTheme() {
+    const publicOwned = previousPublicTheme !== null || restoredNonPublicTheme !== null || isPublicPage();
+    const before = document.documentElement.dataset.theme;
+    const theme = getSavedTheme();
+    setTheme(theme, false);
+    // Hydrated documentation/toggle controls also consume this event.
+    if (publicOwned && before !== theme) window.dispatchEvent(new Event(THEME_EVENT));
   }
   function closeDocsMenu() {
     const app = document.querySelector(".docs-app");
@@ -286,16 +322,26 @@
     closeDocsMenu();
   });
   window.addEventListener("storage", event => {
-    if (event.key === KEY) setTheme(getSavedTheme(), false);
+    if (event.key === KEY) syncTheme();
+  });
+  publicSystemPreference.addEventListener("change", () => {
+    if (isPublicPage()) syncTheme();
   });
   // Restore Django's preference and keep new pages in sync on client navigation.
   function initialize() {
-    setTheme(getSavedTheme(), false);
+    syncTheme();
     openDetailsFromHash();
     if (document.body) {
       new MutationObserver(() => {
-        setTheme(getSavedTheme(), false);
+        syncTheme();
       }).observe(document.body, { childList: true, subtree: true });
+      // React may hydrate the destination route with a snapshot taken before
+      // the public shell was removed. Restore only our temporary OS override,
+      // and relinquish ownership on any explicit saved theme or new public route.
+      new MutationObserver(() => {
+        if (restoredNonPublicTheme !== null && !isPublicPage() &&
+            document.documentElement.dataset.theme !== restoredNonPublicTheme) syncTheme();
+      }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     }
   }
   if (document.readyState === "loading") {

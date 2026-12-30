@@ -1,65 +1,36 @@
 import { expect, test } from "@playwright/test";
 
-test("public integration guide accurately presents available providers and limits", async ({
-  page,
-}) => {
+test("public catalog uses validated metadata and does not claim universal activation", async ({ page }) => {
+  await page.route("**/api/public-source-catalog", route => route.fulfill({ json: { sources: [
+    { slug: "stripe", display_name: "Stripe", category: "payments", scheme: "hmac_sha256", signature_header: "Stripe-Signature", verified: true },
+    { slug: "braintree", display_name: "Braintree", category: "payments", scheme: "provider", signature_header: "", verified: false },
+  ] } }));
   await page.goto("/integrations");
-  await expect(
-    page.getByRole("heading", { name: "Webhook integrations and event routing" }),
-  ).toBeVisible();
-
-  const providerTable = page.getByRole("table");
-  await expect(providerTable.getByRole("row", { name: /Shopify/ })).toContainText("HMAC-SHA256 (Base64)");
-  for (const name of ["Stripe", "GitHub", "Paystack", "Shopify", "Custom HMAC"]) {
-    await expect(providerTable.getByRole("rowheader", { name })).toBeVisible();
-  }
-  await expect(
-    providerTable.getByRole("row", { name: /Paystack/ }),
-  ).toContainText("whsec_");
-  await expect(
-    providerTable.getByRole("row", { name: /Paystack/ }),
-  ).toContainText("Legacy");
-  await expect(
-    page.getByRole("heading", { name: "Route a provider's webhooks" }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: /Configure incoming routing/ }),
-  ).toHaveAttribute("href", "/docs#inbound-routing");
-  await expect(
-    page.getByText(
-      /verified events to one or more destinations using the routing options supported by that source/i,
-    ),
-  ).toBeVisible();
-  await expect(
-    providerTable.getByRole("row", { name: /Custom HMAC/ }),
-  ).toContainText("Timestamped HMAC-SHA256");
-  await expect(
-    page.getByText(/Connect your own applications and services using Custom HMAC/i),
-  ).toBeVisible();
-  await expect(
-    page.getByText(/unsupported signature format, verify their events in your application/i),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: /Incoming signature verification/ }),
-  ).toBeVisible();
-  const routing = page.getByRole("region", { name: "Routing and delivery formats" });
-  await expect(routing.getByText(/Field maps use JSON fields and fixed values rather than scripts/i)).toBeVisible();
-  await expect(routing.getByText(/outgoing signature is separate from the upstream provider['’]s signature/i)).toBeVisible();
-  await expect(page.getByText(/Multiple matching rules/)).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: /Request an integration/ }),
-  ).toHaveAttribute("href", "/support");
-
+  await expect(page.getByRole("heading", { name: "Connect the systems you use." })).toBeVisible();
+  await expect(page.getByText(/2 catalog entries.*availability varies/)).toBeVisible();
+  const table = page.getByRole("table");
+  await expect(table.getByRole("row", { name: /Stripe/ })).toContainText("Stripe-Signature");
+  await expect(table.getByRole("row", { name: /Braintree/ })).toContainText("Native verification unavailable");
+  await page.getByRole("textbox", { name: /Search provider/ }).fill("Stripe");
+  await expect(table.getByRole("row", { name: /Braintree/ })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /Provider credential guidance/ })).toHaveAttribute("href", "/docs#provider-credentials");
+  await expect(page.getByText(/Connections page to see which providers are enabled/)).toBeVisible();
   for (const width of [375, 768, 1024, 1360]) {
     await page.setViewportSize({ width, height: 840 });
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - window.innerWidth,
-    );
-    expect(
-      overflow,
-      "integrations guide overflow at " + width,
-    ).toBeLessThanOrEqual(3);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
   }
+});
+
+test("catalog outage leaves accurate examples, not fabricated provider rows", async ({ page }) => {
+  await page.route("**/api/public-source-catalog", route => route.fulfill({ status: 503, json: {} }));
+  await page.goto("/integrations");
+  const table = page.getByRole("table");
+  for (const name of [/Stripe/, /GitHub/, /Paystack/, /Shopify/, /Custom HMAC/]) {
+    await expect(table.getByRole("row", { name })).toBeVisible();
+  }
+  await expect(table.getByText(/Legacy X-Paystack-Signature/)).toBeVisible();
+  await expect(page.getByText(/Shopify setup is enabled/)).toBeVisible();
+  await expect(page.getByText(/sources live in production|connect 2/i)).toHaveCount(0);
 });
 
 test("routing and status have discoverable URLs", async ({ request }) => {
@@ -82,7 +53,7 @@ test("multi-destination API is documented with truthful event metering", async (
     page.getByText("Send to multiple destinations (optional)"),
   ).toBeVisible();
   await expect(page.locator("#guide-send-fanout")).toContainText(
-    "/api/v1/events/fanout/",
+    "/api/v2/events/fanout/",
   );
   await expect(page.locator("#guide-send-fanout")).toContainText(
     "Idempotency-Key",
@@ -116,18 +87,13 @@ test("multi-destination API is documented with truthful event metering", async (
   await expect(page.locator("#guide-send-fanout")).toContainText(
     '"booking.confirmed"',
   );
-  await page.goto("/integrations");
-  await expect(
-    page.getByText(/optional outbound fan-out endpoint/),
-  ).toBeVisible();
 });
 
 test("public Shopify setup points to project availability and its generated URL", async ({ page }) => {
   const guidance = [
-    ["/", "Check Connections in your project for Shopify availability."],
-    ["/integrations", "register the webhook URL Hookstride gives you in Shopify."],
+    ["/integrations", "where Shopify setup is enabled."],
     ["/docs", "Hookstride provides the webhook URL to register with Shopify."],
-    ["/how-it-works", "Connections in your project to see whether Shopify is available."],
+    ["/how-it-works", "Shopify (where enabled in Connections)"],
   ];
   for (const [url, copy] of guidance) {
     await page.goto(url);
@@ -140,15 +106,10 @@ test("public Shopify setup points to project availability and its generated URL"
 
 test("production integration cards point to the documented API operations", async ({ page }) => {
   await page.goto("/integrations");
+  await expect(page.getByRole("link", { name: /Provider credential guidance/ })).toHaveAttribute("href", "/docs#provider-credentials");
   const routing = page.getByRole("region", { name: "Routing and delivery formats" });
-  for (const [heading, link, operation] of [
-    ["Atomic outbound fan-out", /Fan-out API/, "endpoint-post-api-v1-events-fanout"],
-    ["Destination authentication", /Inspect delivery settings/, "endpoint-get-api-v1-destinations-id-delivery"],
-  ] as const) {
-    await expect(routing.getByRole("heading", { name: heading })).toBeVisible();
-    await expect(routing.getByRole("link", { name: link })).toHaveAttribute("href", "/docs/reference#" + operation);
-  }
+  await expect(routing.locator('a[href="/docs#payload-transformation"]')).toBeVisible();
   await page.goto("/docs/reference");
-  await expect(page.locator("#endpoint-post-api-v1-events-fanout")).toHaveCount(1);
-  await expect(page.locator("#endpoint-get-api-v1-destinations-id-delivery")).toHaveCount(1);
+  await expect(page.locator("#endpoint-post-api-v2-events-fanout")).toHaveCount(1);
+  await expect(page.locator("#endpoint-get-control-v2-projects-project-id-destinations-destination-id-delivery")).toHaveCount(1);
 });

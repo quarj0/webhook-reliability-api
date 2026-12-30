@@ -7,7 +7,7 @@ import "./acquisition.css";
 export function AcquisitionPage({ title, description, eyebrow, children }: {title:string;description:string;eyebrow:string;children:ReactNode}) {
   return <PublicShell><main id="main" className="acq-page">
     <section className="page-hero section"><div className="container"><div className="section-intro"><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div></div></section>
-    <div className="container acq-body">{children}
+    <div className="container acq-body"><p className="text-xs text-zinc-500">API examples use the documented v2 contract. Confirm your environment supports v2 before migrating existing production integrations.</p>{children}
       <section className="acq-section"><h2>Start building with Hookstride</h2><p>Create a project, connect a destination and send your first event.</p><div className="hero-buttons"><Link href="/login" className="button button-dark">Start free →</Link><Link href="/docs#quickstart" className="button button-outline">Read the quickstart</Link><Link href="/#pricing" className="text-link">View current plans →</Link></div></section>
     </div>
   </main></PublicShell>;

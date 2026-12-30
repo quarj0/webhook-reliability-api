@@ -13,12 +13,14 @@ const guides: DocsSection[] = [
   ["/docs#concepts", "What & why"],
   ["/docs#event-use-cases", "Use cases"],
   ["/docs#quickstart", "Quickstart"],
+  ["/docs#interactive-workbench", "Interactive examples"],
   ["/docs#cli-console", "CLI & console"],
   ["/docs#language-sdks", "Language SDKs"],
   ["/docs#send-events", "Send events"],
   ["/docs#receive-webhooks", "Receive webhooks"],
   ["/docs#provider-credentials", "Optional provider connections"],
   ["/docs#authentication", "Authentication"],
+  ["/docs#api-key-scopes", "API key scopes"],
   ["/docs#webhook-security", "Signing & retries"],
   ["/docs#delivery-recovery", "Recovery & diagnostics"],
   ["/docs#inbound-routing", "Inbound routing"],
@@ -204,7 +206,6 @@ export function DocsShell({
             className="brand"
             href="/docs"
             onClick={() => setNavOpen(false)}
-            aria-label="Hookstride documentation"
           >
             <span className="brand-mark" aria-hidden="true">
               W<span>.</span>
@@ -270,6 +271,12 @@ export function DocsShell({
                 : []),
             ])}
             <div className="nav-caption space-above">Resources</div>
+            <Link className="nav-link" href="/docs/performance" onClick={() => setNavOpen(false)}>
+              Intake performance ↗
+            </Link>
+            <Link className="nav-link" href="/tools" onClick={() => setNavOpen(false)}>
+              Developer tools ↗
+            </Link>
             <Link
               className="nav-link"
               href="/how-it-works"
