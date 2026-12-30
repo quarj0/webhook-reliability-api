@@ -49,3 +49,26 @@ export async function readResponse(response: Response): Promise<unknown> {
   if (type.includes("application/json")) return response.json();
   return { detail: response.ok ? "" : "Request failed." };
 }
+
+/** Narrow canonical production dashboard read; never broadens the v1 relay. */
+export function fetchProjectAdvancedAnalytics(project: string, window: string, token: string, signal: AbortSignal): Promise<Response> {
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(project) ||
+      !["1h", "24h", "7d", "30d", "90d"].includes(window) || !token) throw new Error("Unsupported analytics read");
+  const path = "/control/v2/projects/" + project + "/advanced-analytics/?window=" + window;
+  return fetch(new URL(path, origin()), {
+    method: "GET", headers: {Accept: "application/json", Authorization: "Bearer " + token},
+    cache: "no-store", redirect: "manual", signal,
+  });
+}
+
+/** Read only the canonical actionable queue, never generic v1 failed history. */
+export function fetchProjectDeadLetterQueue(project: string, page: number, token: string, signal: AbortSignal): Promise<Response> {
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(project) ||
+      !Number.isSafeInteger(page) || page < 1 || page > 40001 || !token) throw new Error("Unsupported queue read");
+  const query = new URLSearchParams({queue:"dead-letter",page:String(page),page_size:"25"});
+  const path = "/control/v2/projects/" + project + "/events/?" + query;
+  return fetch(new URL(path, origin()), {
+    method:"GET",headers:{Accept:"application/json",Authorization:"Bearer "+token},
+    cache:"no-store",redirect:"manual",signal,
+  });
+}

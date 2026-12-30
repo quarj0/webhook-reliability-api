@@ -285,6 +285,25 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
 
+  // The actual mounted main dashboard uses a dedicated authenticated analytics read.
+  const advancedPath="/api/projects/"+projectId+"/advanced-analytics";
+  const denied=await page.request.get(advancedPath+"?window=7d");
+  expect([403,503]).toContain(denied.status());
+  const {analyticsSnapshot}=await import("../replacement-dashboard/advanced-analytics-fixture.mjs");
+  await page.route("**"+advancedPath+"?window=7d",route=>route.fulfill({json:analyticsSnapshot(projectId,"7d")}));
+  await page.goto("/dashboard/projects/"+projectId+"/analytics");
+  const advanced=page.getByRole("region",{name:"Advanced delivery analytics"});
+  await expect(advanced.getByText("Latency distribution",{exact:true})).toBeVisible();
+  await expect(advanced.getByText("Retry trends",{exact:true})).toBeVisible();
+  await page.unroute("**"+advancedPath+"?window=7d");
+  await page.goto("/dashboard/projects/"+projectId);
+  // Actual signed canonical queue read before any synthetic events are created.
+  await page.goto("/dashboard/projects/"+projectId+"/dead-letter");
+  const queue=page.getByRole("region",{name:"Actionable dead-letter queue"});
+  await expect(queue.getByText("No unresolved failed HTTP deliveries.")).toBeVisible();
+  await expect(queue.getByText("0",{exact:true})).toBeVisible();
+  await expect(queue.getByRole("button",{name:/replay/i})).toHaveCount(0);
+  await page.goto("/dashboard/projects/"+projectId);
   const deliveryLogs = "/dashboard/projects/" + projectId + "/events";
   await projectNavigation.getByRole("link", { name: "Analytics", exact: true }).click();
   await expect(projectNavigation.getByRole("link", { name: "Analytics", exact: true }))
@@ -655,7 +674,30 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     "Receiver accepted the signed test.",
   );
   await page.unroute(testStatusRoute);
+  const acceptedDetail = await testDestination.getByRole("link", {
+    name: "View the delivery result",
+  }).getAttribute("href");
+  expect(acceptedDetail).toMatch(/\/events\/[a-f0-9-]{36}$/);
   await testDestination.getByRole("button", { name: "Done" }).click();
+  await page.goto(acceptedDetail!);
+  const payloadPanel = page.locator(".activity-log-panel").filter({
+    has: page.getByRole("heading", { name: "Event payload (redacted)", exact: true }),
+  });
+  await expect(payloadPanel).toBeVisible();
+  const payloadDisplay = await payloadPanel.locator("pre").textContent();
+  expect(payloadDisplay).toBeTruthy();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true, value: {
+        writeText: async (text: string) => { document.body.dataset.payloadCopied = text; },
+      },
+    });
+  });
+  await payloadPanel.getByRole("button", {name: "Copy Event payload (redacted)", exact: true}).click();
+  await expect.poll(() => page.evaluate(() => document.body.dataset.payloadCopied)).toBeTruthy();
+  const original = await page.evaluate(() => document.body.dataset.payloadCopied);
+  expect(JSON.parse(original!)).toEqual(JSON.parse(payloadDisplay!));
+
   // Verify durable backend persistence after a full page reload.
   await projectNavigation.getByRole("link", { name: "Destinations", exact: true }).click();
   await expect(
@@ -669,6 +711,23 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const destinationsList = page.getByRole("region", {
     name: "Your destinations",
   });
+  const destinationIdCell = destinationsList.getByRole("cell").filter({
+    hasText: fixtureURL,
+  });
+  await expect(destinationIdCell).toContainText(createdDestination.destination!.id!);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true, value: {
+        writeText: async (text: string) => { document.body.dataset.endpointCopied = text; },
+      },
+    });
+  });
+  await destinationIdCell.getByRole("button", {
+    name: "Copy destination endpoint ID: CI Receiver", exact: true,
+  }).click();
+  await expect.poll(() => page.evaluate(() => document.body.dataset.endpointCopied))
+    .toBe(createdDestination.destination!.id!);
+
   await expect(
     destinationsList.getByRole("link", { name: /Signature verification/ }),
   ).toHaveCount(0);
@@ -1167,6 +1226,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await supportQuestion.fill("what is my project id");
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(supportPanel).toContainText("Project ID:", { timeout: 15_000 });
+  await expect(supportPanel.locator(".hs-dashboard-support-answer").last()).toBeVisible();
   await expect(supportPanel).toContainText(projectId);
   await supportQuestion.fill("what is my source id");
   await page.getByRole("button", { name: "Send question" }).click();

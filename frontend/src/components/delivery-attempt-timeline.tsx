@@ -1,15 +1,17 @@
+import { CopyIconButton } from "@/components/copy-icon-button";
+import { formatInspectorJson } from "@/lib/inspector-json-display";
 import type { DeliveryAttempt } from "@/lib/types";
 import "@/styles/delivery-inspector.css";
 
 export function JsonPanel({ label, value }: { label: string; value: unknown }) {
+  const raw = typeof value === "string" ? value : (JSON.stringify(value ?? {}, null, 2) ?? "{}");
   return (
     <section className="activity-log-panel">
-      <h3>{label}</h3>
-      <pre className="event-json">
-        {typeof value === "string"
-          ? value
-          : JSON.stringify(value ?? {}, null, 2)}
-      </pre>
+      <div className="activity-log-panel-heading">
+        <h3>{label}</h3>
+        <CopyIconButton value={raw} label={"Copy " + label} />
+      </div>
+      <pre className="event-json">{formatInspectorJson(raw)}</pre>
     </section>
   );
 }
@@ -73,13 +75,13 @@ export function DeliveryAttemptTimeline({
               <dl className="activity-attempt-timings">
                 {attempt.due_wait_ms != null && (
                   <div>
-                    <dt title="Time eligible for processing before a worker claimed the delivery.">Queue wait</dt>
+                    <dt title="Time eligible for processing before delivery processing began.">Queue wait</dt>
                     <dd>{attempt.due_wait_ms} ms</dd>
                   </div>
                 )}
                 {attempt.internal_pre_dispatch_ms != null && (
                   <div>
-                    <dt title="Worker processing before dispatch, including preparing the request.">Pre-dispatch processing</dt>
+                    <dt title="Processing before dispatch, including preparing the request.">Pre-dispatch processing</dt>
                     <dd>{attempt.internal_pre_dispatch_ms} ms</dd>
                   </div>
                 )}
