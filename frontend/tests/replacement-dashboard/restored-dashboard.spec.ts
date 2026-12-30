@@ -1585,6 +1585,8 @@ for(const [scenario,message] of [
     await expect(free).toContainText(message);
     if(scenario==="custom"){
       const page=free.page();
+      await expect(free).toContainText("API intake · 10 events/s");
+      await expect(page.getByTestId("billing-plan-grid")).not.toContainText("Unlimited API keys");
       await expect(page.getByTestId("billing-plan-grid").getByRole("button")).toHaveCount(0);
       await expect(page.getByText("Flex Credit Builder",{exact:true})).toHaveCount(0);
       await expect(page.getByRole("region",{name:"Custom plan"})).toContainText("Current plan");

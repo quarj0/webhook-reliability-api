@@ -106,3 +106,10 @@ export function estimateCustomMonthlyUsd(input: CustomQuoteInput): {
     requiresSales: false,
   };
 }
+
+// Mirrors apps/billing/plan_policy.py WORKSPACE_EVENT_RATES. Shared by all projects.
+export const WORKSPACE_EVENT_RATES = { free: 10, flex: 50, team: 100, custom: 200 } as const;
+
+export function apiIntakeLabel(plan: keyof typeof WORKSPACE_EVENT_RATES) {
+  return `API intake · ${WORKSPACE_EVENT_RATES[plan]} events/s`;
+}
