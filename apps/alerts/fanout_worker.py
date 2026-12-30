@@ -38,7 +38,10 @@ def reserve_alert(counter, outbox, *, suppressed):
             valid.discard("pagerduty")
         rows = list(ProjectAlertChannel.objects.filter(
             project_id=outbox.project_id, owner_id=outbox.owner_id, enabled=True, kind__in=valid,
-        ).filter(Q(kind="email") | ~Q(ciphertext="")).values_list("kind", "revision"))
+        ).exclude(**{
+            "recovery_enabled"
+            if isinstance(outbox, RecoveryAlertOutbox) else "failure_enabled": False,
+        }).filter(Q(kind="email") | ~Q(ciphertext="")).values_list("kind", "revision"))
         available = bool(rows)
     else:
         available = bool(active_channel(outbox))
@@ -101,7 +104,9 @@ def _authorize(delivery, parent, *, django_recovery=False):
     return ProjectAlertChannel.objects.filter(
         project_id=parent.project_id, owner_id=parent.owner_id, kind=delivery.channel_kind,
         revision=delivery.channel_revision, enabled=True,
-    ).filter(Q(kind="email") | ~Q(ciphertext="")).first()
+    ).exclude(**{"recovery_enabled" if recovery else "failure_enabled": False}).filter(
+        Q(kind="email") | ~Q(ciphertext=""),
+    ).first()
 
 
 def _aggregate(parent):
