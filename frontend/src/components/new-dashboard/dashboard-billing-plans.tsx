@@ -2,7 +2,7 @@
 
 import { Check, CreditCard } from "lucide-react";
 import type { ReactNode } from "react";
-import { apiIntakeLabel } from "@/lib/billing-catalog";
+import { apiIntakeLabel, intakeScope } from "@/lib/billing-catalog";
 import { DisplayPrice } from "@/components/display-currency";
 import { formatMoney } from "@/lib/display-currency";
 import type { BillingResponse } from "@/lib/console-entities";
@@ -137,6 +137,7 @@ export function DashboardBillingPlans({
             </button>}
         </article>;
       })}
+      <p className="md:col-span-3 text-xs leading-relaxed text-zinc-400">{intakeScope}</p>
     </section>
 
     {!managed && <section className="p-5 rounded-xl bg-[#111113] border border-indigo-500/30 space-y-4 text-xs" aria-labelledby="flex-builder-title">

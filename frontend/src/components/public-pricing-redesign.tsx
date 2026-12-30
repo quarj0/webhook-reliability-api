@@ -14,6 +14,7 @@ import {
 import { PublicShell } from "@/components/public-shell";
 import {
   apiIntakeLabel,
+  intakeScope,
   FLEX_PACKS,
   estimateCustomMonthlyUsd,
   estimateTeamMonthlyUsd,
@@ -275,7 +276,7 @@ export default function HookstridePricingPage() {
         </section>
 
         <p className="text-xs leading-relaxed text-zinc-400">
-          API intake is shared across all projects in a workspace. Each destination in a fan-out counts toward the rate.
+          {intakeScope}
           Delivery speed depends on your delivery settings and how quickly receivers respond.
         </p>
 
