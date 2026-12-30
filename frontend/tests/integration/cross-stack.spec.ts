@@ -285,6 +285,13 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
 
+  // Actual signed canonical queue read before any synthetic events are created.
+  await page.goto("/dashboard/projects/"+projectId+"/dead-letter");
+  const queue=page.getByRole("region",{name:"Actionable dead-letter queue"});
+  await expect(queue.getByText("No unresolved failed HTTP deliveries.")).toBeVisible();
+  await expect(queue.getByText("0",{exact:true})).toBeVisible();
+  await expect(queue.getByRole("button",{name:/replay/i})).toHaveCount(0);
+  await page.goto("/dashboard/projects/"+projectId);
   const deliveryLogs = "/dashboard/projects/" + projectId + "/events";
   await projectNavigation.getByRole("link", { name: "Analytics", exact: true }).click();
   await expect(projectNavigation.getByRole("link", { name: "Analytics", exact: true }))
