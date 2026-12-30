@@ -195,6 +195,11 @@ def retain_financial_records(accounts):
                 },
             )
     from apps.alerts.models import NotificationCreditPack, NotificationCreditReservation
+    from apps.billing.models import CustomOffer
+
+    # Offers protect both projects and settled quotes. Remove them only after
+    # retaining the minimum financial evidence for this erasure scope.
+    CustomOffer.objects.filter(project__account_id__in=accounts).delete()
     packs = NotificationCreditPack.objects.filter(record__in=payments)
     NotificationCreditReservation.objects.filter(pack__in=packs).delete()
     packs.delete()

@@ -10,7 +10,7 @@ from django.core.management.base import CommandError
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.billing.models import WorkspaceGoAllocation
+from apps.billing.models import CustomOffer, UsdCheckoutQuote, WorkspaceGoAllocation
 from apps.controlplane.base import User
 from apps.controlplane.models import (
     AccountErasure,
@@ -74,6 +74,20 @@ def test_typed_account_deletion_and_purge_isolate_account_and_retain_minimum(jou
     shared = Account.objects.create(name="Shared", slug="shared")
     AccountMembership.objects.create(user=other, account=shared, role="owner")
     AccountMembership.objects.create(user=user, account=shared, role="developer")
+    expiry = timezone.now() + timedelta(minutes=10)
+    quote = UsdCheckoutQuote.objects.create(
+        project=project, owner=user, plan_code="custom", bundles=1, list_amount_minor=10000,
+        fx_source="test", fx_observed_at=timezone.now(), fx_ghs_per_usd=1,
+        plan={}, expires_at=expiry, record=payment,
+    )
+    shared_project = Project.objects.create(account=shared, name="Other", slug="other")
+    for target, ref, reserved in (
+        (project, "paid", quote), (project, "draft", None), (shared_project, "other", None),
+    ):
+        CustomOffer.objects.create(
+            project=target, reference=ref, reserved_quote=reserved, usd_cents=10000,
+            event_units=1000000, project_limit=10, retention_days=7, expires_at=expiry,
+        )
     client, _ = session(user)
     assert client.get(START).data["workspaces"] == ["Personal"]
     another, _ = session(user)
@@ -103,6 +117,9 @@ def test_typed_account_deletion_and_purge_isolate_account_and_retain_minimum(jou
     assert not Project.objects.filter(pk=project.pk).exists()
     assert not Event.objects.filter(pk=event.pk).exists()
     assert Account.objects.filter(pk=shared.pk, is_active=True).exists()
+    assert not CustomOffer.objects.filter(project_id=project.pk).exists()
+    assert CustomOffer.objects.filter(project=shared_project).exists()
+    assert not UsdCheckoutQuote.objects.filter(pk=quote.pk).exists()
     assert not BillingRecord.objects.filter(pk=payment.pk).exists()
     retained = RetainedFinancialRecord.objects.get(payment_id=payment.pk)
     assert retained.details["amount_minor"] == 2500

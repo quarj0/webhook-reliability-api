@@ -222,6 +222,11 @@ def reserve_checkout(
             raise ValidationError(
                 "The new Team allowance is available after your current pass ends."
             )
+        if _unresolved_event_payment_records().filter(
+            subscription__project__account_id=project.account_id,
+            usdcheckoutquote__plan_code="custom",
+        ).exists():
+            raise ValidationError("Resolve the pending Custom checkout first.")
         if pending_renewal(sub):
             raise ValidationError("An automatic renewal payment is awaiting verification.")
         if plan_code == "team":

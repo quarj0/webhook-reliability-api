@@ -36,7 +36,12 @@ def _list_price(plan_code: str, bundles: int) -> int:
 
 def quote_settlement(plan_code: str, *, ghs_per_usd: Decimal, bundles: int = 1) -> SettlementQuote:
     """Round one aggregate USD order to pesewas using a trusted server rate."""
-    list_amount_minor = _list_price(plan_code, bundles)
+    return convert_usd(_list_price(plan_code, bundles), ghs_per_usd)
+
+
+def convert_usd(list_amount_minor, ghs_per_usd):
+    if type(list_amount_minor) is not int or list_amount_minor <= 0:
+        raise ValueError("Invalid list amount.")
     if (
         not isinstance(ghs_per_usd, Decimal) or not ghs_per_usd.is_finite()
         or not Decimal("0.01") <= ghs_per_usd <= Decimal("1000")
@@ -99,6 +104,8 @@ def quote_offer(offer: UsdOffer, observation: RateObservation, *, now: datetime)
     age = now - observation.observed_at
     if age < timedelta(0) or age > timedelta(hours=36):
         raise ValueError("FX observation is stale or in the future.")
+    if offer.plan_code == "custom":
+        return convert_usd(offer.list_amount_minor, observation.ghs_per_usd)
     result = quote_settlement(
         offer.plan_code, ghs_per_usd=observation.ghs_per_usd, bundles=offer.bundles,
     )

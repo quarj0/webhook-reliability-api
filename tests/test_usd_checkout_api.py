@@ -316,3 +316,106 @@ class UsdCheckoutTests(TestCase):
             new = BillingRecord.objects.exclude(pk=old.pk).get()
             note_absent_checkout(old.external_id, identity)
             self.assertEqual(new.subscription.metadata["renewal_reference"], new.external_id)
+
+    def test_custom_single_activation(self):
+        from django.core.management import call_command
+
+        from apps.billing.models import WorkspaceEnterpriseContract
+        from apps.billing.views import _reconcile_verified_payment
+        from apps.billing.workspace_entitlements import commercial_plan, workspace_project_allowance
+
+        call_command(
+            "approve_custom_offer", str(self.project.pk), "--reference", "fixture-only",
+            "--usd-cents", "25000", "--event-units", "1200000",
+            "--project-limit", "14", "--retention-days", "120",
+        )
+        offers = self.client.get(f"{self.url}/usd-quote/", secure=True).json()["custom_offers"]
+        data = {"plan_code": "custom", "offer_id": offers[0]["id"]}
+        quote = self.quote(**data).json()
+        other = self.quote(**data).json()
+        self.assertEqual(quote["amount_minor"], 297525)
+        with patch(f"{API}._paystack", return_value={
+            "authorization_url": "https://checkout.paystack.com/example",
+        }) as provider:
+            result = self.confirm(quote["quote_id"])
+            self.assertEqual(result.status_code, 201, result.data)
+            self.assertEqual(self.confirm(other["quote_id"]).status_code, 409)
+            provider.assert_called_once()
+        self.assertFalse(WorkspaceEnterpriseContract.objects.exists())
+        record = BillingRecord.objects.get()
+        payment = dict(status="success", reference=record.external_id,
+                       amount=record.amount_minor, currency="GHS")
+        with patch("apps.billing.views._paystack", return_value={**payment, "amount": 1}):
+            self.assertEqual(_reconcile_verified_payment(record.external_id), "mismatch")
+        self.assertFalse(WorkspaceEnterpriseContract.objects.exists())
+        with patch("apps.billing.views._paystack", return_value=payment):
+            self.assertEqual(_reconcile_verified_payment(record.external_id), "succeeded")
+            self.assertEqual(_reconcile_verified_payment(record.external_id), "already")
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.monthly_event_quota, 1200000)
+        self.assertEqual(WorkspaceEnterpriseContract.objects.get().retention_days, 120)
+        self.assertEqual(commercial_plan(self.project.account_id), "custom")
+        self.assertEqual(workspace_project_allowance(self.project.account_id).limit, 14)
+        from apps.billing.refunds import reconcile_paystack_refund
+
+        refund = dict(id=42, transaction=41, amount=record.amount_minor,
+                      reference="refund-test", currency="GHS", status="processed")
+        with patch("apps.billing.views._paystack", side_effect=[{**payment, "id": 41}, [refund]]):
+            self.assertEqual(reconcile_paystack_refund(
+                reference=record.external_id, refund_reference="refund-test",
+                amount_minor=record.amount_minor, currency="GHS",
+            ), "processed")
+        self.assertEqual(commercial_plan(self.project.account_id), "free")
+        self.assertEqual(_reconcile_verified_payment(record.external_id), "conflict")
+
+    def test_custom_quote_is_project_bound_and_stale_terms_fail_closed(self):
+        from apps.billing.models import CustomOffer
+
+        offer = CustomOffer.objects.create(
+            project=self.project, reference="dev-only", event_units=1000000,
+            project_limit=11, retention_days=120, usd_cents=20000,
+            expires_at=timezone.now() + timedelta(days=1),
+        )
+        foreign = verified_user(email="custom@example.com", workspace_name="Other")
+        other = create_test_project(foreign)
+        self.client.force_authenticate(foreign)
+        response = self.client.post(
+            f"/control/v1/projects/{other.pk}/billing/usd-quote/",
+            {"plan_code": "custom", "offer_id": str(offer.pk)}, format="json", secure=True,
+        )
+        self.assertEqual(response.status_code, 404)
+        self.client.force_authenticate(self.owner)
+        quote = self.quote(plan_code="custom", offer_id=str(offer.pk)).json()
+        CustomOffer.objects.filter(pk=offer.pk).update(project_limit=12)
+        with patch(f"{API}._paystack") as provider:
+            self.assertEqual(self.confirm(quote["quote_id"]).status_code, 409)
+            provider.assert_not_called()
+
+    def test_custom_short_history_preserves_price_and_paid_retention(self):
+        from apps.billing.views import _reconcile_verified_payment
+        from apps.billing.workspace_entitlements import history_days
+
+        def price(days):
+            return self.quote(plan_code="custom", configuration={
+                "event_units": 1000000, "workspace_projects": 10, "retention_days": days,
+                "delivery_capacity_per_second": 50,
+            })
+
+        for days in (6, 91, 361):
+            self.assertEqual(price(days).status_code, 400)
+        for days in (90, 45, 8, 7):
+            quote = price(days).json()
+            self.assertEqual(quote["list_amount_minor"], 10000)
+            self.assertEqual(quote["custom_terms"]["retention_days"], days)
+        self.assertGreater(price(120).json()["list_amount_minor"], 10000)
+        with patch(f"{API}._paystack", return_value={
+            "authorization_url": "https://checkout.paystack.com/example",
+        }):
+            self.assertEqual(self.confirm(quote["quote_id"]).status_code, 201)
+        record = BillingRecord.objects.get()
+        with patch("apps.billing.views._paystack", return_value={
+            "reference": record.external_id, "amount": 119010, "currency": "GHS",
+            "status": "success",
+        }):
+            self.assertEqual(_reconcile_verified_payment(record.external_id), "succeeded")
+        self.assertEqual(history_days(self.project.account_id), 7)
