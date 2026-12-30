@@ -1,4 +1,5 @@
 import {expect,test} from "@playwright/test";
+import {boundedDashboardJSON} from "../../src/lib/bounded-dashboard-json";
 import {parseActionableQueue} from "../../src/lib/actionable-dead-letter-queue";
 const row=(n:number)=>({id:"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),event_type:"failed.fixture",
   destination_name:"receiver",created_at:"2026-12-29T12:00:00Z",delivered_at:null,status:"failed",transport:"http",attempt_count:3,last_http_status:401});
@@ -14,4 +15,16 @@ test("canonical actionable queue is complete, bounded and never inferred from hi
       {...receipt,results:[{...rows[0],transport:"polling"},...rows.slice(1)]}])expect(parseActionableQueue(bad,1)).toBeNull();
   expect(parseActionableQueue(second,3)).toBeNull();
   expect(parseActionableQueue({queue:"dead-letter",count:0,next:null,previous:null,results:[]},1)?.count).toBe(0);
+});
+
+test("dashboard JSON rejects declared and streamed oversized receipts before parse @device-independent",async()=>{
+  const cap=1024;
+  let cancelled=false;
+  const tooLarge=new ReadableStream<Uint8Array>({start(controller){controller.enqueue(new Uint8Array(cap+1));},cancel(){cancelled=true;}});
+  expect(await boundedDashboardJSON(new Response(tooLarge),cap)).toBeNull();
+  expect(cancelled).toBe(true);
+  expect(await boundedDashboardJSON(new Response('{"ok":true}',{headers:{"Content-Length":String(cap+1)}}),cap)).toBeNull();
+  expect(await boundedDashboardJSON(new Response('{"ok":true}',{headers:{"Content-Length":"bad"}}),cap)).toBeNull();
+  expect(await boundedDashboardJSON(new Response(new Uint8Array([0xff])),cap)).toBeNull();
+  expect(await boundedDashboardJSON(new Response('{"ok":true}'),cap)).toEqual({ok:true});
 });

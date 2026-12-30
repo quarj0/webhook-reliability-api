@@ -3,6 +3,7 @@ import {notFound,redirect} from "next/navigation";
 import {sessionToken} from "@/lib/session";
 import {boundedBackendRead} from "@/lib/bounded-backend-read";
 import {fetchProjectDeadLetterQueue} from "@/lib/backend";
+import {boundedDashboardJSON} from "@/lib/bounded-dashboard-json";
 import {parseActionableQueue} from "@/lib/actionable-dead-letter-queue";
 
 export const metadata={title:"Dead-letter queue"};
@@ -21,7 +22,7 @@ export default async function DeadLetterQueuePage({params,searchParams}:{
   const base="/dashboard/projects/"+projectId;
   const path=base+"/dead-letter";
   const result=await boundedBackendRead(signal=>fetchProjectDeadLetterQueue(projectId,page,token,signal),
-    async response=>parseActionableQueue(await response.json(),page),5000);
+    async response=>parseActionableQueue(await boundedDashboardJSON(response,1024*1024),page),5000);
   if(result?.status===401)redirect("/login");
   const data=result?.ok?result.data:null;
   const href=(number:number)=>path+(number===1?"":"?page="+number);
