@@ -109,9 +109,9 @@ export function estimateCustomMonthlyUsd(input: CustomQuoteInput): {
 
 // backend-dev apps/billing/plan_policy.py WORKSPACE_EVENT_RATES applies only
 // to the Go fleet admission path, not the Django project request throttle.
-export const intakeScope = "These intake limits apply to workspaces using Go API rate enforcement. Projects share the limit, and each destination counts separately. Individual projects and other API routes may have lower request limits.";
+export const intakeScope = "These intake limits apply to workspaces with workspace-level API intake rate enforcement. Projects share the limit, and each destination counts separately. Individual projects and other API routes may have lower request limits.";
 export const WORKSPACE_EVENT_RATES = { free: 10, flex: 50, team: 100, custom: 200 } as const;
 
 export function apiIntakeLabel(plan: keyof typeof WORKSPACE_EVENT_RATES) {
-  return `Go API · up to ${WORKSPACE_EVENT_RATES[plan]} events/s`;
+  return `API · up to ${WORKSPACE_EVENT_RATES[plan]} events/s`;
 }
