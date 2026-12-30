@@ -19,7 +19,7 @@ export async function POST(
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   try {
     const response = await djangoFetch(
-      "/control/v1/projects/" + projectId + "/alerts/test/",
+      "/control/v2/projects/" + projectId + "/alerts/test/",
       { method: "POST", body: "{}" },
       token,
     );

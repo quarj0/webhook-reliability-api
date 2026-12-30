@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { attestLoginMetadata } from "@/lib/login-metadata";
+import { browserLoginHeaders } from "@/lib/login-metadata-values";
 import {
   cookieOptions,
   MFA_COOKIE,
@@ -46,10 +48,11 @@ export async function POST(request: NextRequest) {
   try {
     const response = await djangoFetch(
       skipping
-        ? "/control/v1/auth/mfa/defer/"
-        : "/control/v1/auth/mfa/complete/",
+        ? "/control/v2/auth/mfa/defer/"
+        : "/control/v2/auth/mfa/complete/",
       {
         method: "POST",
+        headers: browserLoginHeaders(request),
         body: JSON.stringify(
           skipping
             ? { challenge: pending.challenge }
@@ -78,6 +81,7 @@ export async function POST(request: NextRequest) {
       cookieOptions(data.expires_at),
     );
     result.cookies.set(MFA_COOKIE, "", { path: "/", maxAge: 0 });
+    await attestLoginMetadata(request, data.token);
     return result;
   } catch {
     return NextResponse.json(

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { SupportNewProject } from "@/components/support-new-project";
 
 type Project = {
   id: string;
@@ -13,13 +12,10 @@ type Project = {
 export function SupportProjectPicker({
   onSelect,
   onBack,
-  onGuardChange,
 }: {
   onSelect: (projectId: string) => void;
   onBack: () => void;
-  onGuardChange?: (locked: boolean) => void;
 }) {
-  const [creating, setCreating] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -57,17 +53,6 @@ export function SupportProjectPicker({
     return () => controller.abort();
   }, []);
 
-  if (creating)
-    return (
-      <SupportNewProject
-        onGuardChange={onGuardChange}
-        onCreated={(id) => {
-          onSelect(id);
-          window.location.assign("/dashboard/projects/" + id);
-        }}
-        onBack={() => setCreating(false)}
-      />
-    );
 
   return (
     <div className="hs-support-project-view">
@@ -90,15 +75,6 @@ export function SupportProjectPicker({
         <p>
           No accessible projects yet. <a href="/dashboard">Go to dashboard →</a>
         </p>
-      )}
-      {!loading && !error && (
-        <button
-          type="button"
-          className="hs-support-primary"
-          onClick={() => setCreating(true)}
-        >
-          Create a project
-        </button>
       )}
       {!loading &&
         !error &&

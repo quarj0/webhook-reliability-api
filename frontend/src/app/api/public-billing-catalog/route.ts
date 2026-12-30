@@ -3,7 +3,7 @@ import { DEV_PRICING_HOST, parsePublicBillingCatalog } from "@/lib/public-billin
 
 const headers = { "Cache-Control": "no-store", "Content-Type": "application/json" };
 
-export async function GET(request?: Request) {
+export async function GET(request: Request) {
   try {
     const upstream = await fetchPublicBillingCatalog();
     // Only the catalog itself is acceptable. A manual redirect is neither
@@ -13,7 +13,7 @@ export async function GET(request?: Request) {
     if (contentType !== "application/json") return unavailable("upstream_content_type");
     const catalog = parsePublicBillingCatalog(await upstream.json());
     if (!catalog) return unavailable("upstream_schema");
-    const devOffer = request && new URL(request.url).origin === "https://" + DEV_PRICING_HOST;
+    const devOffer = new URL(request.url).origin === "https://" + DEV_PRICING_HOST;
     return Response.json(devOffer ? { ...catalog, display_basis: "dev-usd-sandbox" } : catalog, { headers });
   } catch {
     return unavailable("upstream_fetch_or_decode");

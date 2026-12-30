@@ -64,7 +64,7 @@ export function sealSessionToken(
   const backendExpiry = Date.parse(backendExpiresAt);
   const now = Date.now();
   if (
-    !token.startsWith("whrctl_") ||
+    !(token.startsWith("whrctl_") || token.startsWith("whrsam_")) ||
     !Number.isFinite(backendExpiry) ||
     backendExpiry <= now
   ) {
@@ -91,7 +91,7 @@ export function unsealSessionToken(value: string): string | null {
     const expiresAt = state.expiresAt;
     return state.version === 1 &&
       typeof state.token === "string" &&
-      state.token.startsWith("whrctl_") &&
+      (state.token.startsWith("whrctl_") || state.token.startsWith("whrsam_")) &&
       typeof expiresAt === "number" &&
       Number.isSafeInteger(expiresAt) &&
       expiresAt > Date.now() &&

@@ -27,7 +27,7 @@ export async function PUT(
   const { enabled } = data as { enabled: boolean };
   try {
     const response = await djangoFetch(
-      "/control/v1/projects/" + projectId + "/recovery-alerts/",
+      "/control/v2/projects/" + projectId + "/recovery-alerts/",
       { method: "PUT", body: JSON.stringify({ enabled }), signal: AbortSignal.timeout(5000) }, token,
     );
     if (!response.ok) {
@@ -40,4 +40,20 @@ export async function PUT(
   } catch {
     return reply({ detail: "Recovery alerts are temporarily unavailable." }, 503);
   }
+}
+
+export async function GET(_request:NextRequest,{params}:{params:Promise<{projectId:string}>}) {
+  const {projectId}=await params;
+  if (!uuid.test(projectId)) return reply({detail:"Invalid project."},404);
+  const token=await sessionToken();
+  if (!token) return reply({detail:"Not authenticated."},401);
+  try {
+    const upstream=await djangoFetch("/control/v2/projects/"+projectId+"/recovery-alerts/",{
+      signal:AbortSignal.timeout(5000),
+    },token);
+    if (!upstream.ok) return reply({detail:"Recovery alerts unavailable."},
+      [401,403,404,429].includes(upstream.status)?upstream.status:503);
+    const data=parseRecoveryAlerts(await upstream.json());
+    return data ? reply(data,200) : reply({detail:"Recovery alerts unavailable."},503);
+  } catch { return reply({detail:"Recovery alerts unavailable."},503); }
 }

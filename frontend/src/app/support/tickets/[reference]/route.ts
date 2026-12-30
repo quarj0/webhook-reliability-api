@@ -29,7 +29,7 @@ export async function GET(
   const token = await sessionToken();
   if (token) {
     try {
-      const session = await djangoFetch("/control/v1/me/", {}, token);
+      const session = await djangoFetch("/control/v2/me/", {}, token);
       if (session.ok) {
         return redirectTo("/dashboard/support", { reference });
       }

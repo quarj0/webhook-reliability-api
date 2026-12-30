@@ -1,0 +1,40 @@
+[
+  {
+    "id": "2026-12-25-provider-directory",
+    "date": "2026-12-25",
+    "category": "Improvement",
+    "title": "A provider-first integrations directory",
+    "summary": "Discover integrations through a searchable catalog, with category filters and separate technical setup guides.",
+    "highlights": [
+      "Browse over 100 catalog entries using provider names and local brand marks.",
+      "Open each provider’s guide for signature and credential guidance. Catalog inclusion does not confirm runtime availability."
+    ],
+    "links": [
+      {
+        "label": "Explore integrations",
+        "href": "/integrations"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-25-developer-navigation",
+    "date": "2026-12-25",
+    "category": "Documentation",
+    "title": "More focused developer resources",
+    "summary": "Dedicated CLI and SDK documentation pages make it easier to find installation guidance and API examples.",
+    "highlights": [
+      "A unified footer links product information, documentation, status and support.",
+      "The guides explain API version and package-release compatibility; they do not announce a package release."
+    ],
+    "links": [
+      {
+        "label": "CLI guide",
+        "href": "/docs/cli"
+      },
+      {
+        "label": "SDK guide",
+        "href": "/docs/sdks"
+      }
+    ]
+  }
+]

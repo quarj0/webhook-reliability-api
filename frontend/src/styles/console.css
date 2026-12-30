@@ -91,16 +91,19 @@ code {
 .auth-mark {
   width: 39px;
   height: 39px;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  flex-shrink: 0;
   border-radius: 10px;
   background: #eff3ef;
   color: var(--ink);
   font:
-    bold 26px "Space Grotesk",
+    bold 26px/1 "Space Grotesk",
     sans-serif;
-  letter-spacing: -3px;
-  padding-right: 4px;
+  letter-spacing: -2px;
+  padding-right: 2px;
 }
 .auth-mark span {
   color: var(--coral);

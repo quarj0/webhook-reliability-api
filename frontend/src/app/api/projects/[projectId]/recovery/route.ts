@@ -14,7 +14,7 @@ export async function PATCH(request: NextRequest, context: {params: Promise<{pro
     return NextResponse.json({detail:"Invalid recovery preference."},{status:400});
   }
   try {
-    const response = await djangoFetch("/control/v1/projects/"+projectId+"/recovery-settings/",{
+    const response = await djangoFetch("/control/v2/projects/"+projectId+"/recovery-settings/",{
       method:"PATCH",body:JSON.stringify({enabled:body.enabled,...(body.destination_id?{destination_id:body.destination_id}:{})}),
     },token);
     return NextResponse.json(await readResponse(response),{status:response.status,headers:{"Cache-Control":"private, no-store"}});

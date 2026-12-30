@@ -16,7 +16,7 @@ export async function POST(request: NextRequest) {
   if (token) {
     try {
       const backend = await djangoFetch(
-        "/control/v1/auth/logout/",
+        "/control/v2/auth/logout/",
         { method: "POST" },
         token,
       );

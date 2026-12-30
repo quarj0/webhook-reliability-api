@@ -19,7 +19,8 @@ export default function robots(): MetadataRoute.Robots {
       allow: "/",
       disallow: [
         "/api/",
-        "/app/invitations/accept",
+        "/account/",
+        "/app/",
         "/dashboard",
         "/login",
         "/mfa",

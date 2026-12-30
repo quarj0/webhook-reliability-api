@@ -16,8 +16,9 @@ export type Subscription = {
 };
 
 export type WorkspacePlanFeatures = {
+  retention_days?: number;
   version: number;
-  plan: "free" | "flex" | "team";
+  plan: "free" | "flex" | "team" | "custom";
   included: Record<string, boolean>;
   available?: Record<string, boolean>;
 };
@@ -60,6 +61,12 @@ export type Usage = {
     workspace_events_accepted?: number;
     workspace_go_events_reconciled?: number;
     workspace_go_events_reserved?: number;
+    workspace_go_usage_observed_at?: string | null;
+    workspace_allowance_observation_version?: 1;
+    workspace_allowance_live?: boolean | null;
+    workspace_allowance_observation_basis?: string | null;
+    workspace_allowance_calendar_used?: number;
+    workspace_flex_credits_remaining?: number | null;
     event_quota: number | null;
     events_remaining: number | null;
     flex_credits_remaining: number | null;
@@ -92,6 +99,7 @@ export type Destination = {
   id: string;
   name: string;
   url: string;
+  auto_replay_enabled?: boolean;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -107,7 +115,16 @@ export type DeliveryEvent = {
   api_key_name: string;
   api_key_identifier: string;
   client_user_agent: string;
-  status: "pending" | "delivering" | "delivered" | "failed";
+  status: "pending" | "delivering" | "delivered" | "failed" | "held_for_credits" | "expired_for_credits";
+  credit_hold_expires_at?: string;
+  transport?: "http" | "polling" | null;
+  polling?: {
+    position:string;
+    consumer_groups:number;
+    polled_groups:number;
+    acknowledged_groups:number;
+    state:"queued"|"polled"|"acknowledged"|"no_consumers";
+  } | null;
   attempt_count: number;
   last_error: string;
   next_attempt_at: string | null;

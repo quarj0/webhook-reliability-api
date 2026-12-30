@@ -14,6 +14,7 @@ export default function SecurityPolicyPage() {
   return (
     <LegalShell
       title="Security and Vulnerability Reporting"
+      lastUpdated="3 December 2026"
       intro="How Hookstride protects its event service and how to report a suspected security concern."
     >
       <p>
@@ -43,7 +44,8 @@ export default function SecurityPolicyPage() {
           </li>
           <li>
             Destination URL validation, rate limits and controls to restrict
-            potentially unsafe outgoing requests.
+            potentially unsafe outgoing requests, including supported custom
+            notification destinations.
           </li>
           <li>
             Event-level audit history, retry tracking and operational monitoring
@@ -59,7 +61,7 @@ export default function SecurityPolicyPage() {
       </LegalSection>
       <LegalSection title="2. What customers must secure">
         <p>
-          Keep project API keys, receiving signing secrets, provider
+          Keep project API keys, notification channel credentials, receiving signing secrets, provider
           verification keys and MFA recovery codes out of public repositories,
           client-side applications and untrusted logs. Revoke or rotate exposed
           credentials promptly. Use HTTPS with certificate validation, validate

@@ -38,8 +38,6 @@ export function alertSettingsAccess(
   )) return "off";
   return "unconfirmed";
 }
-
-/** The old Django contract supports only verified-owner failure email controls. */
 export function legacyFailureEmailSnapshot(value: unknown): boolean {
   if (!object(value) || Object.hasOwn(value, "alert_entitlements")) return false;
   return typeof value.enabled === "boolean" &&

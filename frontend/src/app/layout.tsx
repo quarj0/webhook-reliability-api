@@ -25,14 +25,14 @@ export function generateMetadata(): Metadata {
     openGraph: {
       type: "website",
       siteName: "Hookstride",
-      title: "Hookstride — Webhook Delivery Platform",
+      title: "Hookstride — Reliable Webhook Infrastructure",
       description: siteDescription,
       url: "https://hookstride.com",
       images: [socialImage],
     },
     twitter: {
       card: "summary_large_image",
-      title: "Hookstride — Webhook Delivery Platform",
+      title: "Hookstride — Reliable Webhook Infrastructure",
       description: siteDescription,
       images: [socialImage],
     },
@@ -46,7 +46,7 @@ export function generateMetadata(): Metadata {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" data-theme="light" suppressHydrationWarning>
+    <html lang="en" data-theme="dark" suppressHydrationWarning>
       <head>
         <meta name="viewport" content="width=device-width,initial-scale=1" />
         <link rel="icon" type="image/svg+xml" href="/mark.svg" sizes="any" />

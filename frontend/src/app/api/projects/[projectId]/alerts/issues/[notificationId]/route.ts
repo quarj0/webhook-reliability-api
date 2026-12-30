@@ -25,7 +25,7 @@ async function forward(request: NextRequest, context: Context, write: boolean) {
     if (!action) return reply({ detail: "Choose a valid alert action." }, 400);
   }
   const result = await boundedBackendRead(
-    signal => djangoFetch("/control/v1/projects/" + project + "/alerts/issues/" + issue + "/", {
+    signal => djangoFetch("/control/v2/projects/" + project + "/alerts/issues/" + issue + "/", {
       method: write ? "PATCH" : "GET", signal, ...(action ? { body: JSON.stringify({ action }) } : {}),
     }, token), response => response.json(), 5000,
   );
