@@ -481,6 +481,22 @@ def _reconcile_verified_payment(reference):
             logger.error("Verified plan switch conflicts with reserved Flex credits.")
             return "conflict"
         now = timezone.now()
+        from . import custom_offers
+        from .models import UsdCheckoutQuote
+
+        custom = None
+        accepted = UsdCheckoutQuote.objects.filter(record=record, plan_code="custom").first()
+        if accepted:
+            custom = custom_offers.CustomOffer.objects.select_for_update().filter(
+                reserved_quote=accepted, project=subscription.project, contract__isnull=True,
+            ).first()
+            if (
+                not custom or not usd_checkout_scope() or not identity
+                or accepted.integration_identity != identity or accepted.plan != plan
+                or accepted.custom_terms != custom_offers.terms(custom)
+                or not custom_offers.can_start(subscription.project, settling=record)
+            ):
+                return "conflict"
         previous_team = subscription.plan_code == "team"
         previous_end = subscription.current_period_end
         if (
@@ -543,6 +559,8 @@ def _reconcile_verified_payment(reference):
                 update_fields=["provider", "plan_code", "status", "current_period_end", "metadata"]
             )
 
+        if custom:
+            custom_offers.activate(custom, subscription, now)
         apply_verified_consent(subscription, record, payment, plan)
         subscription.save(update_fields=["metadata", "updated_at"])
 

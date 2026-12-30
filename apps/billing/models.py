@@ -85,6 +85,7 @@ class UsdCheckoutQuote(models.Model):
     )
     integration_identity = models.CharField(max_length=64, blank=True)
     authorization_url = models.URLField(max_length=2048, blank=True)
+    custom_terms = models.JSONField(null=True, blank=True)
 
 
 class WorkspaceEnterpriseContract(models.Model):
@@ -182,3 +183,24 @@ class PortalDomainTerm(models.Model):
     valid_from = models.DateTimeField()
     valid_until = models.DateTimeField()
     revoked_at = models.DateTimeField(null=True)
+
+
+class CustomOffer(models.Model):
+    """One approved prepaid offer, with terms frozen before checkout."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey("webhooks.Project", on_delete=models.PROTECT)
+    reference = models.CharField(max_length=120, unique=True)
+    version = models.PositiveSmallIntegerField(default=1)
+    usd_cents = models.PositiveIntegerField()
+    event_units = models.PositiveIntegerField()
+    project_limit = models.PositiveSmallIntegerField()
+    retention_days = models.PositiveSmallIntegerField()
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    reserved_quote = models.OneToOneField(
+        UsdCheckoutQuote, null=True, on_delete=models.PROTECT, related_name="reserved_custom",
+    )
+    contract = models.OneToOneField(
+        WorkspaceEnterpriseContract, null=True, on_delete=models.PROTECT,
+    )

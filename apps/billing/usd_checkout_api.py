@@ -16,6 +16,7 @@ from rest_framework.response import Response
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import BillingRecord, ProjectSubscription
 
+from . import custom_offers
 from .continuity_pricing import TEAM_INCLUDED_UNITS
 from .control_api import _owner
 from .models import UsdCheckoutQuote
@@ -28,7 +29,7 @@ from .renewal import (
     reserve_checkout,
 )
 from .usd_fx import FX_ATTRIBUTION_URL, FX_NAME, observed_rate
-from .usd_pricing import FLEX_UNIT, MAX_USD_BUNDLES, quote_offer, usd_offers
+from .usd_pricing import FLEX_UNIT, MAX_USD_BUNDLES, UsdOffer, quote_offer, usd_offers
 from .views import _paystack, _plan_catalog, usd_checkout_scope
 from .workspace_entitlements import lock_workspace
 
@@ -36,7 +37,9 @@ QUOTE_VALIDITY = timedelta(minutes=10)
 
 
 class QuoteSerializer(serializers.Serializer):
-    plan_code = serializers.ChoiceField(choices=("flex", "team"))
+    plan_code = serializers.ChoiceField(choices=("flex", "team", "custom"))
+    offer_id = serializers.UUIDField(required=False)
+    configuration = serializers.DictField(required=False)
     flex_bundles = serializers.IntegerField(
         min_value=1, max_value=MAX_USD_BUNDLES, default=1,
     )
@@ -62,7 +65,8 @@ def _catalog():
 
 def _terms(plans, offer, amount_minor):
     return snapshot_plan({
-        **plans[offer.plan_code],
+        **plans["team" if offer.plan_code == "custom" else offer.plan_code],
+        "monthly_event_quota": offer.monthly_event_quota,
         "amount_minor": amount_minor,
         "currency": "GHS",
         **({"credits_per_purchase": offer.credits_per_purchase}
@@ -106,9 +110,13 @@ class UsdQuoteView(SandboxBillingView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         _guard()
-        _owner(request.user, project_id)
+        project = _owner(request.user, project_id)
         _, offers = _catalog()
         return Response({
+            "custom_offers": [
+                custom_offers.terms(row) for row in custom_offers.available(project)
+                .exclude(reference__startswith="catalog:").order_by("-created_at")[:10]
+            ],
             "offers": [_shape(offer) for offer in offers],
             "settlement_currency": "GHS",
             "rates_attribution_url": FX_ATTRIBUTION_URL,
@@ -127,6 +135,17 @@ class UsdQuoteView(SandboxBillingView):
             item for item in offers
             if (item.plan_code, item.bundles) == (data["plan_code"], data["flex_bundles"])
         ), None)
+        custom = None
+        if data["plan_code"] == "custom":
+            if ("configuration" in data) == ("offer_id" in data):
+                raise ValidationError("Specify a configuration or an approved offer.")
+            if "configuration" in data:
+                custom = custom_offers.configured_offer(project, data["configuration"])
+            else:
+                custom = get_object_or_404(custom_offers.available(project), pk=data["offer_id"])
+            if data["flex_bundles"] != 1 or not custom_offers.can_start(project):
+                return _changed()
+            offer = UsdOffer("custom", 1, custom.usd_cents, 0, custom.event_units)
         if offer is None:
             raise ValidationError({"detail": "Unsupported plan or quantity."})
         try:
@@ -139,16 +158,24 @@ class UsdQuoteView(SandboxBillingView):
         expiry = min(now + QUOTE_VALIDITY, observation.observed_at + timedelta(hours=36))
         if expiry <= now or settlement.amount_minor < 100:
             return Response({"detail": "A fresh exchange rate is unavailable."}, status=503)
-        quote = UsdCheckoutQuote.objects.create(
-            project=project, owner=request.user, plan_code=offer.plan_code,
-            bundles=offer.bundles, expires_at=expiry,
-            list_amount_minor=settlement.list_amount_minor,
-            plan=_terms(plans, offer, settlement.amount_minor),
-            fx_source=FX_NAME, fx_ghs_per_usd=observation.ghs_per_usd,
-            fx_observed_at=observation.observed_at,
-        )
+        if custom:
+            expiry = min(expiry, custom.expires_at)
+            if expiry <= now:
+                return _changed()
+        with transaction.atomic():
+            if custom and "configuration" in data:
+                custom.save(force_insert=True)
+            quote = UsdCheckoutQuote.objects.create(
+                project=project, owner=request.user, plan_code=offer.plan_code,
+                custom_terms=custom_offers.terms(custom) if custom else None,
+                bundles=offer.bundles, expires_at=expiry,
+                list_amount_minor=settlement.list_amount_minor,
+                plan=_terms(plans, offer, settlement.amount_minor),
+                fx_source=FX_NAME, fx_ghs_per_usd=observation.ghs_per_usd,
+                fx_observed_at=observation.observed_at,
+            )
         return Response({
-            **_shape(offer),
+            **_shape(offer), "custom_terms": quote.custom_terms,
             "quote_id": str(quote.pk),
             "team_renewal_available": offer.plan_code == "team" and renewal_available(),
             "amount_minor": settlement.amount_minor,
@@ -177,6 +204,11 @@ class UsdCheckoutView(SandboxBillingView):
                 UsdCheckoutQuote.objects.select_for_update(), pk=quote_id,
                 project=project, owner=request.user,
             )
+            if quote.plan_code != "custom" and custom_offers.CustomOffer.objects.filter(
+                project__account_id=project.account_id, contract__status="approved",
+                contract__valid_until__gt=timezone.now(),
+            ).exists():
+                return _changed()
             if renew and (quote.plan_code != "team" or not renewal_available()):
                 raise ValidationError("Team renewal is unavailable.")
             if quote.record_id:
@@ -207,6 +239,15 @@ class UsdCheckoutView(SandboxBillingView):
                 item for item in offers
                 if (item.plan_code, item.bundles) == (quote.plan_code, quote.bundles)
             ), None)
+            custom = None
+            if quote.plan_code == "custom":
+                custom = custom_offers.available(project).select_for_update(of=("self",)).filter(
+                    pk=quote.custom_terms["id"],
+                ).first()
+                if (not custom or quote.custom_terms != custom_offers.terms(custom)
+                        or not custom_offers.can_start(project)):
+                    return _changed()
+                offer = UsdOffer("custom", 1, custom.usd_cents, 0, custom.event_units)
             if (
                 offer is None or offer.list_amount_minor != quote.list_amount_minor
                 or _terms(plans, offer, quote.plan["amount_minor"]) != quote.plan
@@ -229,9 +270,12 @@ class UsdCheckoutView(SandboxBillingView):
                 return _changed()
             record = reserve_checkout(
                 project, request.user, reference="whr_" + secrets.token_hex(16),
-                plan_code=quote.plan_code, plan=quote.plan, auto_renew=renew,
+                plan_code="team" if custom else quote.plan_code, plan=quote.plan, auto_renew=renew,
                 usd_consent=(quote.list_amount_minor, identity) if renew else None,
             )
+            if custom:
+                custom.reserved_quote = quote
+                custom.save(update_fields=["reserved_quote"])
             quote.record = record
             quote.integration_identity = identity
             quote.save(update_fields=["record", "integration_identity"])

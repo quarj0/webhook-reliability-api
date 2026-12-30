@@ -251,7 +251,8 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                 "records": [
                     {
                         "reference": record.external_id,
-                        "plan_code": record.plan_code,
+                        "plan_code": (record.usdcheckoutquote.plan_code
+                                      if hasattr(record, "usdcheckoutquote") else record.plan_code),
                         "amount_minor": record.amount_minor,
                         "currency": record.currency,
                         "status": record.customer_status,

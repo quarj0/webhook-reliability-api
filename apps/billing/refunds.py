@@ -315,6 +315,11 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                     subscription.save(
                         update_fields=["plan_code", "current_period_end", "updated_at"]
                     )
+                    from .models import WorkspaceEnterpriseContract
+
+                    WorkspaceEnterpriseContract.objects.filter(
+                        customoffer__reserved_quote__record=record, status="approved",
+                    ).update(status="revoked", status_changed_at=timezone.now())
                     refund.entitlement_adjusted = True
             else:
                 refund.requires_review = True
