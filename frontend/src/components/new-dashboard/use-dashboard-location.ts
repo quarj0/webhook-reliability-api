@@ -42,18 +42,21 @@ function clearBillingReturn() {
   window.dispatchEvent(new Event(locationChange));
 }
 
-export function useDashboardLocation(_initialEnvironment: Environment) {
+export function useDashboardLocation(initialEnvironment: Environment) {
   const search = useSyncExternalStore(subscribe, getSearch, getServerSearch);
   const params = new URLSearchParams(search ?? '');
+  const mode = params.get('mode');
   const section = params.get('section');
   return {
     ready: search !== null,
     billingReturn: readBillingReturn(params),
     clearBillingReturn,
-    activeEnvironment: 'Testing',
+    activeEnvironment: mode === 'production' ? 'Production' : mode === 'testing' ? 'Testing' : initialEnvironment,
     activeNav: isSection(section) ? section : 'overview',
     setActiveEnvironment: (environment: Environment) => {
-      if (environment === 'Testing') setLocation('mode', 'testing');
+      if (environment === 'Production' || environment === 'Testing') {
+        setLocation('mode', environment.toLowerCase());
+      }
     },
     setActiveNav: (section: Section) => {
       if (isSection(section)) setLocation('section', section);

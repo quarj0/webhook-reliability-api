@@ -626,6 +626,8 @@ export function DashboardSidebar({
   activeProjectId,
   onSelectProject,
   activeEnvironment,
+  onSelectEnvironment,
+  prepareProduction,
   navSections,
   activeNav,
   onSelectNav,
@@ -669,16 +671,36 @@ export function DashboardSidebar({
           </button>
         </div>
 
+        {/* Environment Switcher (Production vs Testing) */}
         <div className="space-y-1">
           <span className="text-[10px] font-mono uppercase text-zinc-500 block">Environment</span>
-          <div className="p-1 rounded-lg bg-[#09090b] border border-zinc-800">
-            <div
-              aria-current="true"
-              className="py-1.5 px-2 rounded-md text-[11px] font-mono flex items-center justify-center gap-1.5 bg-amber-500/15 text-amber-300 border border-amber-500/30"
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-              Testing
-            </div>
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#09090b] border border-zinc-800">
+            {['Production', 'Testing'].map((env) => {
+              const selected = activeEnvironment === env;
+              return (
+                <button
+                  key={env}
+                  aria-pressed={selected}
+                  type="button"
+                  onPointerEnter={env === 'Production' && activeEnvironment === 'Testing' ? prepareProduction : undefined}
+                  onClick={() => onSelectEnvironment(env)}
+                  className={`py-1.5 px-2 rounded-md text-[11px] font-mono transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+                    selected
+                      ? env === 'Production'
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                      : 'text-zinc-500 hover:text-zinc-300'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      env === 'Production' ? 'bg-emerald-400' : 'bg-amber-400'
+                    }`}
+                  />
+                  {env}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -1701,10 +1723,10 @@ export default function App({ initialEnvironment = 'Testing', initialProfile, pr
     const section = query.get('section') || 'overview';
     const mode = query.get('mode');
     return (mode === 'production' || mode === 'testing') && dashboardSections.has(section)
-      ? { section, environment: 'Testing' }
+      ? { section, environment: mode === 'production' ? 'Production' : 'Testing' }
       : null;
   });
-  const [activeEnvironment, updateEnvironment] = useState('Testing');
+  const [activeEnvironment, updateEnvironment] = useState(entry?.environment || initialEnvironment);
   const [activeNav, updateNav] = useState(entry?.section || 'overview');
   const [billingReturn, setBillingReturn] = useState(() => readBillingReturn(
     new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search),
@@ -1717,15 +1739,14 @@ export default function App({ initialEnvironment = 'Testing', initialProfile, pr
     if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
   }, []);
   const setActiveEnvironment = useCallback(next => {
-    if (next !== 'Testing') return;
-    clearBillingReturn();
-    updateEnvironment('Testing');
+    if (next !== 'Production') clearBillingReturn();
+    updateEnvironment(next);
   }, [clearBillingReturn]);
   const setActiveNav = useCallback(next => {
     if (next !== 'billing') clearBillingReturn();
     updateNav(next);
   }, [clearBillingReturn]);
-  const isDelivery = false;
+  const isDelivery = activeEnvironment === 'Production' && deliverySections.has(activeNav);
   useEffect(() => {
     const url = new URL(window.location.href);
     if (dashboardSections.has(activeNav)) {

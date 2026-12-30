@@ -333,9 +333,16 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
           >
             Start New Preview Session
           </button>
-          <p className="m-0 py-2.5 text-center text-xs font-mono text-amber-200/90">
-            Testing mode only
-          </p>
+          <button
+            type="button"
+            className="w-full py-2.5 rounded-xl border border-zinc-800 text-xs text-zinc-300"
+            onClick={() => {
+              setActiveNav("overview");
+              setActiveEnvironment(isSandboxEnv ? "Production" : "Testing");
+            }}
+          >
+            Switch to {isSandboxEnv ? "Production" : "Testing"}
+          </button>
         </div>
       </div>
     );
