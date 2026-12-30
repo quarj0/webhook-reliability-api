@@ -37,7 +37,7 @@ _GO_PREVIEW_CLIENT = httpx.Client(timeout=3.0, follow_redirects=False, trust_env
 
 class GoPreviewUnavailable(APIException):
     status_code = 503
-    default_detail = "Go delivery preview is temporarily unavailable."
+    default_detail = "Delivery preview is temporarily unavailable."
 
 
 def _go_preview_request(sample, raw_request):

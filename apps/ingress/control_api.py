@@ -451,7 +451,7 @@ def _lock_native_project(project):
         or not current.django_admission_epoch
         or current.django_admission_epoch != project.django_admission_epoch
     ):
-        raise ValidationError({"provider": "The project must have commissioned Go ingress."})
+        raise ValidationError({"provider": "Incoming delivery must be ready for this project."})
 
 
 def _lock_shopify_credentials(project, secret, *, origin, exclude=None):
@@ -868,7 +868,7 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
         ):
             raise ValidationError({"event_pattern": "Use * or shopify.event for Shopify routing."})
         if source.go_managed and data.get("match_path"):
-            raise ValidationError({"match_path": "Go-managed sources currently match event types."})
+            raise ValidationError({"match_path": "This source currently supports matching event types."})
         try:
             with transaction.atomic():
                 from apps.ingress.source_lifecycle import _authorize_locked
@@ -1012,7 +1012,7 @@ class IncomingRouteConditionsView(ControlPlaneAuthenticatedView):
                         "event_pattern", "condition_pattern", "condition_signature", "conditions",
                     ])
                 else:
-                    raise ValidationError({"conditions": "A typed Django route needs conditions."})
+                    raise ValidationError({"conditions": "A typed route needs conditions."})
                 source.save(update_fields=["updated_at"])
         except DjangoValidationError as exc:
             raise ValidationError({"conditions": exc.messages}) from None

@@ -89,6 +89,9 @@ func TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort(t *testing.T) {
 		snapshot.Window.Timezone != "UTC" || strings.Contains(string(raw), "sequence") {
 		t.Fatalf("unexpected snapshot header or payload exposure: %s", raw)
 	}
+	if snapshot.Notes["duration"] != "Delivery timing records pre-dispatch, receiver response and due wait separately." {
+		t.Fatalf("unexpected delivery timing note: %q", snapshot.Notes["duration"])
+	}
 	e := snapshot.Events
 	if e.Total != 6 || e.Delivered != 1 || e.Failed != 1 || e.Pending != 4 ||
 		e.RecoveredAfterRetry != 1 || e.TerminalSuccessRate == nil || *e.TerminalSuccessRate != 50 {
