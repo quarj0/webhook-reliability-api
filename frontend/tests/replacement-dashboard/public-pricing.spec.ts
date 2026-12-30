@@ -137,7 +137,7 @@ test("each tier shows workspace intake and omits uncapped resources", async ({ p
   await expect(page.getByText(/Projects share the limit.*lower request limits/)).toBeVisible();
   for (const [tier, rate] of Object.entries({free:10, flex:50, team:100, custom:200})) {
     const card = page.locator(`[data-pricing-tier="${tier}"]`);
-    await expect(card.locator("[data-included-capacity] li").first()).toHaveText(`API · up to ${rate} events/s`);
+    await expect(card.locator("[data-included-capacity] li").first()).toHaveText(`up to ${rate} events/s`);
     await expect(card.getByText(/Unlimited (API keys|incoming sources)/i)).toHaveCount(0);
     await expect(card.getByText(/\b(?:2|5|15) active sources\b|\b(?:5|25|100) custom routes\b|Configurable sources & routes/)).toHaveCount(0);
   }
