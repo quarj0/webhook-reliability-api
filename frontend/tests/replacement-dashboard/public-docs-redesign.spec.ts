@@ -361,19 +361,34 @@ test("SDK docs cover eight languages with setup, send, verify, and tests in narr
     await expect(page).toHaveURL(/\/docs\/sdks$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hookstride SDKs");
     await expect(page.locator(".docs-redesign")).toHaveAttribute("data-theme", theme);
-    await expect(page.locator("#compatibility")).toContainText("target API v1");
-    await expect(page.locator("#compatibility")).toContainText("Select a client release compatible with the API version");
-    await expect(page.locator("#sdk-doc-source-clone")).toContainText("f469bf011418baf9665dbe0c3ae3a23089ad5999");
+    await expect(page.locator("#compatibility")).toContainText("API v2 by default");
+    await expect(page.locator("#compatibility")).toContainText("Other trusted HTTPS origins default to v1");
+    await expect(page.locator("#compatibility")).toContainText("256 KiB");
+    await expect(page.locator("#compatibility")).toContainText("64 KiB");
+    await expect(page.locator("#sdk-doc-source-clone")).toContainText("d0ef8bdd759df64b230d42b91c0ecfcdba376b26");
+    await expect(page.locator("#sending")).toContainText("held_for_credits");
+    await expect(page.locator("#sending")).toContainText("credit_hold_expires_at");
+    await expect(page.locator("#sending")).toContainText("same HTTPS origin, API version, idempotency key");
     for (const id of languageIds) {
       const section = page.locator("#sdk-" + id);
       await expect(section.getByRole("heading", { level: 2 })).toBeVisible();
-      for (const snippet of ["send", "verify", "test"]) {
+      for (const snippet of ["send", "environment", "verify", "test"]) {
         const code = section.locator("#sdk-doc-" + snippet + "-" + id);
         await expect(code).toBeVisible();
         await expect(code.locator("../..").locator("button")).toBeVisible();
       }
-      await expect(section.getByRole("link", { name: "Source and release-specific README" })).toHaveAttribute("href", new RegExp("/sdk/" + id + "$"));
+      await expect(section.locator("#sdk-doc-environment-"+id)).toContainText("https://api-dev.hookstride.com");
+      await expect(section.getByRole("link", { name: "Source and release-specific README" })).toHaveAttribute("href", new RegExp("/tree/d0ef8bdd759df64b230d42b91c0ecfcdba376b26/sdk/" + id + "$"));
     }
+    await expect(page.locator("#sdk-doc-send-node")).toContainText('from "hookstride"');
+    await expect(page.locator("#sdk-doc-verify-node")).toContainText('from "hookstride"');
+    await expect(page.locator("#sdk-doc-send-go")).toContainText("SendEventReceipt");
+    await expect(page.locator("#sdk-doc-install-go-0")).toContainText("go mod edit -replace");
+    await expect(page.locator("#sdk-doc-legacy-go")).toContainText("@v0.1.0");
+    await expect(page.locator("#sdk-doc-install-java-1")).toContainText("<version>0.2.0</version>");
+    await expect(page.locator("#sdk-doc-install-ruby-0")).toContainText("hookstride-0.2.0.gem");
+    await expect(page.locator("main")).not.toContainText("@hookstride/node");
+    await expect(page.locator("main")).not.toContainText("0.1.0-SNAPSHOT");
     await expect(page.locator("#receiving")).toContainText("not generic Standard Webhooks provider verifiers");
     await expect(page.locator("main details")).toHaveCount(0);
     const menu = page.getByRole("button", { name: "Open documentation menu" });

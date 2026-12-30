@@ -9,7 +9,7 @@ import { DocsFooter } from "@/components/docs-footer";
 import { ReferenceContent } from "@/components/docs-reference-content";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoDocsExamples } from "@/data/django-docs-examples";
-import { languageSdkExamples, languageSdkSetup } from "@/data/language-sdk-examples";
+import { languageSdkExamples, languageSdkSetup, sdkSourceRevision, sdkSourceCheckout } from "@/data/language-sdk-examples";
 
 export const metadata: Metadata = publicMetadata(
   "Developer documentation",
@@ -305,12 +305,12 @@ export default async function DocsPage() {
           </section>
           <section className="space-y-4 scroll-mt-24" id="language-sdks" aria-labelledby="language-sdks-heading">
             <h2 id="language-sdks-heading" className="text-2xl font-semibold tracking-tight text-zinc-100">Language SDKs</h2>
-            <p className="text-xs leading-relaxed text-zinc-400">Use the language-specific installation and compatibility instructions for your application. <Link href="/docs/sdks" className="guide-link">Read the dedicated SDK documentation →</Link> for all eight languages, sending, signature verification and release compatibility.</p>
-            <p className="text-xs text-zinc-400">Clone <code className="font-mono text-zinc-200">quarj0/hookstride-sdks</code> once for source-installed SDKs.</p>
+            <p className="text-xs leading-relaxed text-zinc-400">The current SDK source supports API v2 by default on the canonical production and development origins. Use the language-specific installation and compatibility instructions for your server application. <Link href="/docs/sdks" className="guide-link">Read the dedicated SDK documentation →</Link> for all eight languages, sending, signature verification and release compatibility.</p>
+            <p className="text-xs text-zinc-400">Clone <code className="font-mono text-zinc-200">quarj0/hookstride-sdks</code> and pin the documented source once. Public package installation is listed only when verified.</p>
             <h3 className="guide-subheading">
               Get the SDK source
             </h3>
-            <CodeBlock id="sdk-source-clone" copyLabel="Copy SDK source checkout commands">{`git clone https://github.com/quarj0/hookstride-sdks.git\ncd hookstride-sdks`}</CodeBlock>
+            <CodeBlock id="sdk-source-clone" copyLabel="Copy SDK source checkout commands">{sdkSourceCheckout}</CodeBlock>
             <p>
               Set <code>HOOKSTRIDE_API_KEY</code> to your project delivery key and use
               a destination ID from the same project. Keep the key on your server.
@@ -322,9 +322,10 @@ export default async function DocsPage() {
                 <article className="docs-sdk-card min-w-0 rounded-xl border border-zinc-800/90 bg-[#111113] scroll-mt-24" key={id} id={`sdk-${id}`}>
                   <h3 className="px-4 py-3 text-sm font-semibold text-zinc-100"><span>{name}</span> <span className="ml-2 font-mono text-[11px] font-normal text-zinc-500">{runtime}</span></h3>
                   <div className="space-y-3 border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
+                  <p className="text-xs text-zinc-400">{setup.coordinate} · {setup.distribution}</p>
                   <p className="text-xs text-zinc-400">{setup.note}</p>
                   {setup.commands.map(([label, command], index) => {
-                    const target = id === "go" ? "sdk-install-go" : `sdk-install-${id}-${index}`;
+                    const target = id === "go" && index === 0 ? "sdk-install-go" : `sdk-install-${id}-${index}`;
                     return (
                       <div key={label}>
                         <h4 className="guide-subheading">
@@ -339,13 +340,13 @@ export default async function DocsPage() {
                   </h4>
                   <CodeBlock id={`sdk-example-${id}`} copyLabel={`Copy ${name} example`}>{code}</CodeBlock>
                   <p>
-                    <Link className="guide-link" href={`https://github.com/quarj0/hookstride-sdks/tree/main/sdk/${id}`}>
+                    <Link className="guide-link" href={`https://github.com/quarj0/hookstride-sdks/tree/${sdkSourceRevision}/sdk/${id}`}>
                       {name} source on GitHub
                     </Link>
                     {id === "go" && <>
                       {" · "}
                       <Link className="guide-link" href="https://github.com/quarj0/hookstride-sdks/releases/tag/sdk%2Fgo%2Fv0.1.0">
-                        Go release notes
+                        Legacy Go v0.1.0 release notes
                       </Link>
                     </>}
                   </p>
