@@ -1,13 +1,35 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+
+function CodeExample({ text }: { text: string }) {
+  const [status, setStatus] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus("Copied");
+    } catch {
+      setStatus("Select the code and copy it manually.");
+    }
+  }
+  return (
+    <div className="hs-support-example">
+      <button type="button" onClick={copy}>Copy code</button>
+      <span role="status">{status}</span>
+      <pre aria-label="Code example"><code>{text}</code></pre>
+    </div>
+  );
+}
 
 // Support output is untrusted text. Render a small customer-facing Markdown
 // subset as React elements; never use raw HTML or dangerouslySetInnerHTML.
 const INLINE =
   /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]{1,100}\]\([^)\n]{1,400}\)|\*[^*\n]+\*)/g;
-const PUBLIC_PATH =
-  /^\/(?:docs(?:\/reference)?|support|how-it-works|pricing|integrations|status|billing-policy|security-policy|privacy|terms|acceptable-use|cookies|data-processing|subprocessors)(?:\/|$)/;
+const PUBLIC_PATHS = [
+  "/docs", "/docs/reference", "/docs/cli", "/docs/sdks", "/support", "/how-it-works", "/pricing",
+  "/integrations", "/billing-policy", "/security-policy", "/privacy",
+  "/terms", "/acceptable-use", "/cookies", "/data-processing", "/subprocessors",
+] as const;
 
 export function safeSupportHref(raw: string): string | null {
   const url = raw.trim();
@@ -28,18 +50,26 @@ export function safeSupportHref(raw: string): string | null {
     ) {
       return "https://status.hookstride.com/";
     }
-    if (parsed.origin !== "https://hookstride.com") return null;
-    const path = decodeURIComponent(parsed.pathname);
-    if (
-      !(
-        PUBLIC_PATH.test(path) ||
-        (path === "/" && parsed.hash === "#pricing")
-      ) ||
-      path.includes("//") ||
-      path.includes("..")
-    )
-      return null;
-    return parsed.pathname + parsed.search + parsed.hash;
+    if (parsed.origin !== "https://hookstride.com" || parsed.username || parsed.password) return null;
+    if (parsed.pathname === "/" && parsed.hash === "#pricing" && !parsed.search) {
+      return "/#pricing";
+    }
+    // Use a known local route literal; never use arbitrary user-provided paths
+    // as anchor destinations. The URL parser handles query/fragment encoding.
+    const path = PUBLIC_PATHS.find(
+      candidate => parsed.pathname === candidate || parsed.pathname === candidate + "/",
+    );
+    if (!path) return null;
+    // Keep the canonical query/fragment (including order, duplicates and
+    // existing percent escapes) rather than regenerating parameters. Encode
+    // HTML-delimiting characters explicitly at the URL output boundary. The
+    // WHATWG URL parser already percent-encodes these, so this is normally
+    // a no-op and does not double-encode existing escapes or separators.
+    const suffix = (parsed.search + parsed.hash)
+      .replace(/</g, "%3C")
+      .replace(/>/g, "%3E")
+      .replace(/"/g, "%22");
+    return path + suffix;
   } catch {
     return null;
   }
@@ -126,9 +156,7 @@ export function SupportMarkdown({ content }: { content: string }) {
       while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
       if (i < lines.length) i++;
       blocks.push(
-        <pre key={blocks.length} aria-label="Code example">
-          <code>{code.join("\n")}</code>
-        </pre>,
+        <CodeExample key={blocks.length} text={code.join("\n")} />,
       );
       continue;
     }

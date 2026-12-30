@@ -148,13 +148,13 @@ export function DeliveryInspector({
               </div>
               {attempt?.due_wait_ms != null && (
                 <div>
-                  <dt title="Time the delivery was eligible for processing before a worker claimed it; excludes scheduled retry delays.">Queue wait</dt>
+                  <dt title="Time the delivery was eligible for processing before delivery processing began; excludes scheduled retry delays.">Queue wait</dt>
                   <dd>{attempt.due_wait_ms} ms</dd>
                 </div>
               )}
               {attempt?.internal_pre_dispatch_ms != null && (
                 <div>
-                  <dt title="Worker processing before dispatch, including claiming and preparing the signed request.">Pre-dispatch processing</dt>
+                  <dt title="Processing before dispatch, including preparing the signed request.">Pre-dispatch processing</dt>
                   <dd>{attempt.internal_pre_dispatch_ms} ms</dd>
                 </div>
               )}

@@ -281,3 +281,48 @@
 [data-theme="dark"] .hs-support-nudge-brand, .dark .hs-support-nudge-brand { color: #a4b6ab; }
 [data-theme="dark"] .hs-support-nudge::after, .dark .hs-support-nudge::after { border-color: #3d5547; }
 @media (max-width: 520px) { .hs-support-nudge { width: min(262px, calc(100vw - 20px)); } }
+
+.hs-support-example { min-width: 0; max-width: 100%; }
+.hs-support-example button { color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+.hs-support-example [role="status"] { margin-inline-start: 8px; font-size: 0.85em; }
+/* The authenticated dashboard uses its own dark panel, independent of the
+   system theme and the public support widget. Scope table colors to that panel. */
+.hs-dashboard-support-answer .hs-support-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid #27272a;
+  border-radius: 8px;
+}
+.hs-dashboard-support-answer .hs-support-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  background: #09090b;
+  color: #d4d4d8;
+}
+.hs-dashboard-support-answer .hs-support-table :is(th, td) {
+  padding: 9px 11px;
+  border: 0;
+  color: #d4d4d8;
+}
+.hs-dashboard-support-answer .hs-support-table th {
+  background: #18181b;
+  color: #e4e4e7;
+  font-weight: 650;
+}
+.hs-dashboard-support-answer .hs-support-table tbody td {
+  background: #09090b;
+  border-top: 1px solid #27272a;
+}
+.hs-dashboard-support-answer .hs-support-table tbody tr:nth-child(even) td {
+  background: #111113;
+}
+.hs-dashboard-support-answer .hs-support-table :is(th + th, td + td) {
+  border-left: 1px solid #27272a;
+}
+.hs-dashboard-support-answer .hs-support-table strong { color: #e4e4e7; }
+.hs-dashboard-support-answer .hs-support-table code {
+  background: #27272a;
+  color: #f4f4f5;
+}
+.hs-dashboard-support-answer .hs-support-table a { color: #a5b4fc; }

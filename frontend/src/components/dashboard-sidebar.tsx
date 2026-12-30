@@ -84,6 +84,7 @@ export function DashboardSidebar({
     { label: "Inspector", items: [
       { label: "Issues", icon: <TriangleAlert />, href: route("/issues") },
       { label: "Delivery logs", icon: <Activity />, href: route("/events") },
+      { label: "Dead-letter queue", icon: <TriangleAlert />, href: route("/dead-letter") },
       { label: "Analytics", icon: <ChartNoAxesColumn />, href: route("/analytics") },
       ...(role === "owner" ? [
         { label: "Alerts", icon: <Bell />, href: route("/alerts") },

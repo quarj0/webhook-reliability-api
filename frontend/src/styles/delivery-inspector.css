@@ -396,3 +396,17 @@
     margin-bottom: .15rem;
   }
 }
+
+/* Preserve lexical payload display without requiring horizontal scrolling. */
+.activity-log-panel .event-json {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.activity-log-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}

@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch } from "@/lib/backend";
 import { DeliveryTrendChart } from "@/components/delivery-trend";
+import { MainAdvancedAnalytics } from "@/components/main-advanced-analytics";
 import { DeliveryTiming } from "@/components/delivery-timing";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
@@ -194,6 +195,7 @@ export default async function AnalyticsPage({
         </section>
 
         <DeliveryTiming metrics={metrics} />
+        <MainAdvancedAnalytics key={projectId} projectId={projectId} />
       </div>
     </div>
   );
