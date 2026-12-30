@@ -209,3 +209,31 @@ test("accepted receipt storage failure retains exact idempotent retry instead of
     expect(writes[1]).toEqual(writes[0]);
   } finally {await context.close();}
 });
+
+test("definitive bulk rejections release the batch and protect accepted items after reload",async({browser})=>{
+  const context=await browser.newContext({ignoreHTTPSErrors:true});
+  try {
+    await session(context,"acceptedhold");
+    const page=await context.newPage();
+    const writes:string[][]=[];
+    await page.route("**/api/dashboard/live",async route=>{
+      if(route.request().method()!=="POST")return route.continue();
+      const body=route.request().postDataJSON();
+      const ids:string[]=body.event_ids;
+      writes.push(ids);
+      const results=ids.map((source_id,i)=>i===0
+        ? {source_id,status:201,id:eventId(2000+writes.length)}
+        : {source_id,status:409,code:"EVENT_NOT_REPLAYABLE"});
+      await route.fulfill({json:{project,request_id:body.request_id,queued:1,results}});
+    });
+    await page.goto(tls+"/dashboard?mode=production&section=dlq");
+    await page.getByRole("button",{name:"Bulk Replay Failed (25)",exact:true}).click();
+    await expect(page.getByText(/Rejected — This event is no longer eligible/)).toHaveCount(24);
+    await expect(page.getByText(/A bulk replay is awaiting confirmation/)).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"Bulk Replay Failed (24)",exact:true})).toBeEnabled();
+    await page.reload();
+    await page.getByRole("button",{name:"Bulk Replay Failed (24)",exact:true}).click();
+    await expect.poll(()=>writes.length).toBe(2);
+    expect(writes[1]).toEqual(writes[0].slice(1));
+  } finally {await context.close();}
+});

@@ -2,6 +2,7 @@
 // @ts-nocheck
 'use client';
 
+import { replayRejection } from "@/lib/dashboard-manual-replay";
 import { RotateCcw } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
 import { PlanUpgradeNotice } from './plan-upgrade';
@@ -46,7 +47,7 @@ export function DeadLetterQueueSection({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  {live ? (pendingBulkRetry ? "Resume Bulk Replay" : "Bulk Replay Failed") + " (" + bulkCount + ")" : "Bulk Replay All (" + dlqEvents.length + ")"}
+                  {live ? (pendingBulkRetry==="sending" ? "Submitting Bulk Replay" : pendingBulkRetry ? "Resume Bulk Replay" : "Bulk Replay Failed") + " (" + bulkCount + ")" : "Bulk Replay All (" + dlqEvents.length + ")"}
                 </button>
               </div>
             </div>
@@ -69,7 +70,7 @@ export function DeadLetterQueueSection({
                   <button type="button" onClick={()=>deadLetterQueue.setPage(1)} className="border border-zinc-700 rounded px-2.5 py-1.5">First Page</button>}
               </div>
             </div>}
-            {live && pendingBulkRetry && <p role="status" className="text-xs text-amber-300">{acceptedTrackingUnavailable ?
+            {live && pendingBulkRetry==="pending" && <p role="status" className="text-xs text-amber-300">{acceptedTrackingUnavailable ?
               "Replay tracking could not be saved in this browser. Resume the same bulk replay request ID to avoid charging accepted items again, or explicitly clear browser tracking for this project. A new manual replay is metered." :
               "A bulk replay is awaiting confirmation. Resume the same request ID to avoid charging accepted items again. A new manual replay is metered."}</p>}
             {live && acceptedBulkCount>0 && <div className="rounded-lg border border-indigo-500/25 p-3 text-xs space-y-2 text-zinc-300">
@@ -81,11 +82,11 @@ export function DeadLetterQueueSection({
               <div className="p-3 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-2 text-xs">
                 <h3 className="font-semibold">Bulk Replay Receipts</h3>
                 {bulkReplayReceipts.map(item=><p key={item.source_id} className="font-mono break-all">
-                  {item.source_id}: {item.id ? "Accepted — new event "+item.id : "Not accepted or unconfirmed ("+item.code+")"}
+                  {item.source_id}: {item.id ? "Accepted — new event "+item.id : replayRejection(item) ? "Rejected — "+replayRejection(item) : "Not accepted or unconfirmed ("+item.code+")"}
                 </p>)}
               </div>
             )}
-            {live && pendingBulkRetry && <button type="button" onClick={clearBulkResult} className="border border-zinc-700 rounded px-2 py-1 text-xs">{acceptedTrackingUnavailable ? "Clear browser replay tracking (may charge again)" : "Clear receipt and start new bulk replay (may charge again)"}</button>}
+            {live && pendingBulkRetry==="pending" && <button type="button" onClick={clearBulkResult} className="border border-zinc-700 rounded px-2 py-1 text-xs">{acceptedTrackingUnavailable ? "Clear browser replay tracking (may charge again)" : "Clear receipt and start new bulk replay (may charge again)"}</button>}
             <div className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
