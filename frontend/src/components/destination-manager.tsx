@@ -370,11 +370,12 @@ export function DestinationManager({
                     <tr className="destination-row" aria-busy={Boolean(action)}>
                       <td data-label="Destination">
                         <strong>{item.name}</strong>
-                        <br />
-                        <code className="workspace-muted">{item.id}</code>
                       </td>
                       <td className="workspace-url" data-label="Receiving URL">
                         {item.url}
+                        <br />
+                        <code className="workspace-muted">{item.id}</code>
+                        <CopyIconButton value={item.id} label={"Copy destination endpoint ID: " + item.name} />
                       </td>
                       <td data-label="Status">
                         <span className="destination-status" data-active={item.is_active}>
