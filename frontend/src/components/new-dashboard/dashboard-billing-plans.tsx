@@ -47,6 +47,7 @@ export function DashboardBillingPlans({
   onCheckout, priceTools, providerNotice, terms,
 }: Props) {
   const effectivePlan = snapshot.commercial_plan ?? allowance?.effective_plan ?? snapshot.subscription.plan_code;
+  const managed = effectivePlan === "custom";
   const freeCount = validUnits(snapshot.free_monthly_event_quota) && snapshot.free_monthly_event_quota > 0
     ? snapshot.free_monthly_event_quota : null;
   const flex = snapshot.plans.flex;
@@ -117,9 +118,10 @@ export function DashboardBillingPlans({
                 <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" /><span>{key}</span>
               </li>)}
             </ul>}
-            {code === "team" && checkoutMode === "legacy" && !activeTeam && teamAction}
+            {!managed && code === "team" && checkoutMode === "legacy" && !activeTeam && teamAction}
           </div>
           {code === "free" ? (freeAction ?? <p className={inactive}>{current ? "Active Subscription" : "No payment required"}</p>)
+            : managed ? <p className={inactive}>Managed through Custom</p>
             : sandbox ? (activeTeam ? isFlex || snapshot.subscription.plan_code !== "team" : !isFlex && needsFlexFirst) ? <p className={inactive}>
               {current ? "Active Subscription" : activeTeam ? "Not an add-on to Team" : "Use remaining Flex credits first"}
             </p> : <button type="button" className={button} disabled={!listOffer || sandbox.disabled}
@@ -136,7 +138,7 @@ export function DashboardBillingPlans({
       })}
     </section>
 
-    <section className="p-5 rounded-xl bg-[#111113] border border-indigo-500/30 space-y-4 text-xs" aria-labelledby="flex-builder-title">
+    {!managed && <section className="p-5 rounded-xl bg-[#111113] border border-indigo-500/30 space-y-4 text-xs" aria-labelledby="flex-builder-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -214,6 +216,6 @@ export function DashboardBillingPlans({
         {activeTeam ? "Flex event credit packs are not available as a Team add-on." : "No verified Flex pack is available for this project."}
       </p>}
       {terms}
-    </section>
+    </section>}
   </>;
 }

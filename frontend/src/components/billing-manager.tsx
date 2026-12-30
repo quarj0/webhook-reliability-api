@@ -165,6 +165,7 @@ function BillingManagerContent({
   const renewalEnabled = subscription.auto_renew === true;
   const consentPending = subscription.renewal_consent_pending === true;
   const canOptIn = subscription.auto_renew_available === true && !renewalPending && !consentPending;
+  const showTeamControls = effectivePlan !== "custom" || renewalConfigured || renewalEnabled || consentPending || renewalPending;
   const workspaceRenewalPanel = workspaceTeam?.renewal_price_changed || workspaceTeam?.active || renewalConfigured ||
     downgrade?.state === "reconciliation_pending" ||
     (workspaceTeam && effectivePlan === "free" && canOptIn);
@@ -566,7 +567,7 @@ function BillingManagerContent({
             </div>
           </section>
         )}
-        {workspaceTeam && workspaceRenewalPanel && (
+        {showTeamControls && workspaceTeam && workspaceRenewalPanel && (
           <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3" aria-labelledby="workspace-team-renewal-heading">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
@@ -621,7 +622,7 @@ function BillingManagerContent({
             )}
           </section>
         )}
-        {!workspaceRenewalPanel && (planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
+        {showTeamControls && !workspaceRenewalPanel && (planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
           <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3" aria-labelledby="renewal-heading">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
