@@ -265,3 +265,39 @@ class AlertChannelFanoutTests(TestCase):
             "status", flat=True,
         )
         self.assertEqual(list(states), ["suppressed", "suppressed"])
+
+    def test_independent_channel_rules_delete_and_restore(self):
+        from apps.alerts.fanout_settings import email_tests_allowed
+
+        FailureAlertPreference.objects.filter(project=self.project).update(enabled=False)
+        channels = self.base + "channels/"
+        failure = {"failure": True, "recovery": False}
+        recovery = {"failure": False, "recovery": True}
+        with patch("apps.alerts.fanout_settings.validate_public_webhook_url"):
+            saved = self.channels(self.client.put(
+                channels + "discord/", {"url": DISCORD_URL, **failure}, format="json",
+            ))
+        self.assertTrue(saved["discord"]["enabled"])
+        self.assertFalse(saved["email"]["failure"])
+        with patch("apps.alerts.recovery_tasks.available", return_value=True):
+            saved = self.channels(self.client.patch(channels + "email/", recovery, format="json"))
+        self.assertTrue(saved["email"]["recovery"])
+        self.assertFalse(saved["discord"]["recovery"])
+        self.assertTrue(queue_failure(self.failed_event().pk))
+        self.assertEqual(AlertChannelDelivery.objects.get().channel_kind, "discord")
+        saved = self.channels(self.client.patch(
+            channels + "email/", {"remove": True}, format="json",
+        ))
+        self.assertFalse(saved["email"]["configured"])
+        self.assertFalse(email_tests_allowed(self.project.pk, self.owner.pk))
+        self.assertTrue(saved["discord"]["failure"])
+        self.assertEqual(
+            AlertChannelDelivery.objects.get().status, FailureAlertOutbox.Status.PENDING,
+        )
+        self.channels(self.client.patch(channels + "discord/", recovery, format="json"))
+        saved = self.channels(self.client.patch(channels + "email/", failure, format="json"))
+        self.assertEqual(AlertChannelDelivery.objects.get().status,
+                         FailureAlertOutbox.Status.SUPPRESSED)
+        self.assertTrue(saved["email"]["failure"])
+        self.assertFalse(saved["discord"]["failure"])
+        self.assertTrue(saved["discord"]["recovery"])

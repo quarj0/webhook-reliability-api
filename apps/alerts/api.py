@@ -191,6 +191,9 @@ class ProjectFailureAlertTestView(ControlPlaneAuthenticatedView):
             current = FailureAlertPreference.objects.select_for_update().select_related(
                 "owner", "project__account",
             ).filter(project=project, enabled=True, owner=request.user).first()
+            from .fanout_settings import email_tests_allowed
+            if not email_tests_allowed(project.pk, request.user.pk):
+                raise ValidationError({"detail": "Enable failure notifications for email first."})
             if current is None or not owner_is_verified(current):
                 raise ValidationError({"detail": "Enable alerts for your verified email first."})
             counter, limit = locked_window(project.pk)

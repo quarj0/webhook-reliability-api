@@ -1,0 +1,80 @@
+name: Main alert channel rules PostgreSQL
+on:
+  push:
+    branches: [main, review/main-alert-channel-rules-parity-20261230]
+    paths:
+      - apps/alerts/**
+      - tests/test_alert_channel_fanout.py
+      - tests/test_main_alert_channel_actor_scope.py
+      - .github/workflows/main-alert-channel-rules-postgres.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - apps/alerts/**
+      - tests/test_alert_channel_fanout.py
+      - tests/test_main_alert_channel_actor_scope.py
+      - .github/workflows/main-alert-channel-rules-postgres.yml
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: fixture-only-alert-rules
+          POSTGRES_DB: hookstride_alert_fixture
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_alert_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:fixture-only-alert-rules@127.0.0.1:55432/hookstride_alert_fixture
+    steps:
+      - run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Verify exact prior alert graph then additive channel rules
+        run: |
+          set -euo pipefail
+          uv run python manage.py shell -c 'from django.db import connection; connection.ensure_connection(); assert connection.vendor=="postgresql" and connection.pg_version==180007 and connection.settings_dict["NAME"]=="hookstride_alert_fixture"'
+          uv run python manage.py migrate alerts 0017_join_recovery_and_main_histories --noinput
+          uv run python manage.py shell -c '
+          from django.db import connection
+          from django.db.migrations.executor import MigrationExecutor
+          executor=MigrationExecutor(connection)
+          plan=executor.migration_plan([("alerts","0018_join_channel_rules_and_main_histories")])
+          assert [(m.app_label,m.name,reverse) for m,reverse in plan]==[
+              ("alerts","0017_channel_notification_rules",False),
+              ("alerts","0018_join_channel_rules_and_main_histories",False),
+          ]
+          assert [type(op).__name__ for op in plan[0][0].operations]==["AddField","AddField"]
+          assert all(op.field.null and not op.field.has_default() and not op.field.has_db_default() for op in plan[0][0].operations)
+          assert not plan[1][0].operations
+          '
+          uv run python manage.py migrate --noinput
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Verify channel lifecycle, old writer and actual owner demotion lock wait
+        run: |
+          set -euo pipefail
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/alert-rules.xml" tests/test_main_alert_channel_actor_scope.py tests/test_alert_channel_fanout.py
+          python3 - "$RUNNER_TEMP/alert-rules.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases=ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          scoped=[x for x in cases if "test_main_alert_channel_actor_scope" in x.attrib["classname"]]
+          assert len(scoped)==3 and all(len(x)==0 for x in cases)
+          assert sum("late_owner_demotion" in x.attrib["name"] for x in scoped)==2
+          assert any("preserve_historical_writer" in x.attrib["name"] for x in scoped)
+          assert any("independent_channel_rules_delete_and_restore" in x.attrib["name"] for x in cases)
+          PY
