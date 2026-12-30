@@ -153,7 +153,7 @@ class EndpointSerializer(serializers.ModelSerializer):
         if validated_data.get("auto_replay_enabled") and not self._auto_replay_available(project):
             raise serializers.ValidationError({
                 "auto_replay_enabled": (
-                    "Automatic replay requires Flex or Team with commissioned Go delivery."
+                    "Automatic replay requires Flex or Team and a ready delivery service."
                 ),
             })
 

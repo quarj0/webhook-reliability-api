@@ -7,7 +7,7 @@ from rest_framework.exceptions import APIException
 class DjangoDeliveryDisabled(APIException):
     status_code = 409
     default_code = "GO_DELIVERY_REQUIRED"
-    default_detail = "This staging project uses Go delivery. Submit events to its Go API."
+    default_detail = "Submit events through this project's event API."
 
     def __init__(self):
         super().__init__({"detail": self.default_detail, "code": self.default_code})
