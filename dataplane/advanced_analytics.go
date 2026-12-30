@@ -135,7 +135,11 @@ func (s postgresStore) advancedAnalytics(ctx context.Context, digest [32]byte, p
 	if _, err = tx.Exec(ctx, "SET LOCAL TimeZone='UTC'"); err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(ctx, "SET LOCAL work_mem='16MB'"); err != nil {
+	// A skewed project can be estimated at one row. Nested loops then
+	// rescan unindexed materialized event/attempt cohorts for every event.
+	// Discourage them only here. Avoid JIT triggered by the planner's
+	// penalty for unavoidable loops. Both settings reset on rollback.
+	if _, err = tx.Exec(ctx, "SET LOCAL work_mem='16MB'; SET LOCAL enable_nestloop=off; SET LOCAL jit=off"); err != nil {
 		return nil, err
 	}
 	var data []byte
