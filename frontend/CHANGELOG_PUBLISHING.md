@@ -33,3 +33,12 @@ A preview may be added only after the functionality is verified on the developme
 The three public entries are the customer-facing website changes merged on 2026-12-13: compact support (#835), expanded docs (#814), and pricing cards (#811). The production domain verification of #814 succeeded, and the production homepage/docs were independently inspected on 2026-12-26: the compact launcher, 68-operation documentation including recovery/payload guidance, and revised public plan comparison were present. None of these entries claims an API migration, new billing runtime or an unverified availability promise.
 
 The two initial previews describe #1224 and #1223 as verified development website changes on 2026-12-25, not newly released production functionality or SDK/CLI registry packages.
+
+## December 30 public refresh
+
+The December 30 public website promotion included the integration directory,
+CLI and SDK guides, comparison and architecture pages, and browser tools.
+Their public routes were checked on hookstride.com on December 30. The CLI 1.2.0
+package was independently verified on PyPI on December 26. SDK guides describe
+distribution status, not unverified package publication. Promoted preview entries
+were removed from the development list to avoid duplicate announcements.

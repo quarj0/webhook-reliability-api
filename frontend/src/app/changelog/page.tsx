@@ -19,17 +19,22 @@ const dateFormat = new Intl.DateTimeFormat("en-US", {
   year: "numeric", month: "long", day: "numeric", timeZone: "UTC",
 });
 
-function ReleaseTimeline({ entries }: { entries: readonly ChangelogEntry[] }) {
+function ReleaseTimeline({ entries, featured = false }: {
+  entries: readonly ChangelogEntry[]; featured?: boolean;
+}) {
   return (
     <ol className="changelog-timeline" role="list">
-      {entries.map(entry => (
+      {entries.map((entry, index) => (
         <li key={entry.id} className="changelog-row">
           <div className="changelog-date">
             <time dateTime={entry.date}>{dateFormat.format(new Date(entry.date + "T00:00:00Z"))}</time>
           </div>
-          <article id={entry.id} className="changelog-entry" aria-labelledby={entry.id + "-title"}>
+          <article id={entry.id} className={"changelog-entry" + (featured && index === 0 ? " changelog-featured" : "")} aria-labelledby={entry.id + "-title"}>
             <div className="changelog-entry-top">
-              <span className="changelog-category">{entry.category}</span>
+              <div className="changelog-tags">
+                {featured && index === 0 && <span className="changelog-latest">Latest</span>}
+                <span className="changelog-category">{entry.category}</span>
+              </div>
               <a className="changelog-permalink" href={"#" + entry.id} aria-label={"Permalink to " + entry.title}>
                 <span aria-hidden="true">#</span>
               </a>
@@ -57,9 +62,11 @@ export default function ChangelogPage() {
     <PublicShell>
       <main id="main" className="changelog-page mx-auto max-w-6xl px-4 sm:px-6">
         <header className="changelog-hero">
-          <p className="changelog-eyebrow">Release notes</p>
-          <h1>What’s new at Hookstride.</h1>
-          <p>Product launches, developer improvements and fixes. Follow the changes that help you build and operate reliable event-driven systems.</p>
+          <div className="changelog-hero-copy">
+            <p className="changelog-eyebrow">Product updates</p>
+            <h1>What’s new at Hookstride</h1>
+            <p>Release notes for the platform, developer tools and documentation. Explore the changes that matter to your integration.</p>
+          </div>
           <div className="changelog-hero-links">
             <Link href="/docs">Documentation <span aria-hidden="true">→</span></Link>
             <Link href="/support">Share feedback <span aria-hidden="true">→</span></Link>
@@ -80,7 +87,7 @@ export default function ChangelogPage() {
             <h2 id="released-updates">Released updates</h2>
             <p>Customer-facing changes released on the public website or service.</p>
           </div>
-          {released.length ? <ReleaseTimeline entries={released} /> :
+          {released.length ? <ReleaseTimeline entries={released} featured /> :
             <p className="changelog-empty">Release notes will appear here as updates are published.</p>}
         </section>
         <aside className="changelog-note" aria-label="Service status">

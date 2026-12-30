@@ -200,7 +200,10 @@ test("changelog publishes only curated release entries and verifies development 
   expect(changelogForOrigin().development).toEqual([]);
   expect(changelogForOrigin("https://untrusted.example").development).toEqual([]);
   expect(preview.released).toEqual(production.released);
-  expect(preview.development.length).toBeGreaterThan(0);
+  // Preview may be empty after all verified releases have been promoted.
+  const previewFixture = { ...production.released[0], id: "2099-01-01-preview", date: "2099-01-01" };
+  expect(createChangelog([], [previewFixture])(developmentSiteOrigin).development).toHaveLength(1);
+  expect(createChangelog([], [previewFixture])("https://hookstride.com").development).toEqual([]);
   const firstNote = releasedNotes[0];
   expect(() => createChangelog([firstNote, firstNote], [])).toThrow(/unique/);
   expect(() => createChangelog([firstNote], [firstNote])).toThrow(/unique/);
