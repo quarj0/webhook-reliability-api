@@ -168,7 +168,7 @@
       "method": "GET",
       "path": "/control/v2/projects/{project_id}/usage/",
       "title": "Project usage history",
-      "description": "Return calendar-month project activity and subscription details. On the Django control plane, allowance reports the effective workspace entitlement and current remaining units or Flex credits; Team prepaid periods are reported separately when applicable. Historical rows contain historical activity counters; allowance fields always describe the current live entitlement, not a reconstructed historical balance.",
+      "description": "Return calendar-month project activity and subscription details. Allowance reports the effective workspace entitlement and current remaining units or Flex credits; Team prepaid periods are reported separately when applicable. Historical rows contain historical activity counters; allowance fields always describe the current live entitlement, not a reconstructed historical balance.",
       "auth": "control",
       "body": null,
       "response": {

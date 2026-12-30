@@ -22,7 +22,7 @@ test("public integrations describe transformations without overstating availabil
 
 test("home, how it works, API reference, and Support lead to the supported payload formats", async ({ page }) => {
   for (const [route, label, href] of [
-    ["/", "destination payload format", "/integrations#payload-formats"],
+    ["/", "See the destination payload format", "/integrations#payload-formats"],
     ["/how-it-works", "See how payload formats work", "/docs#destination-payload-format"],
     ["/docs/reference", "Compare the standard envelope, original JSON and field mapping.", "/docs#destination-payload-format"],
     ["/support", "payload formats", "/docs#destination-payload-format"],

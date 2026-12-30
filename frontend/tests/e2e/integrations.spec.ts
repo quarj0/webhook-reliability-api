@@ -1,65 +1,22 @@
 import { expect, test } from "@playwright/test";
 
-test("public integration guide accurately presents available providers and limits", async ({
-  page,
-}) => {
+test("public provider directory preserves reference and supported setup distinctions", async ({page}) => {
+ await page.goto("/integrations");
+ await expect(page.getByRole("heading", {level:1})).toHaveText("Connect the tools you already use.");
+ await expect(page.getByText(/reference catalog, not a list/)).toBeVisible();
+ for (const name of ["Stripe", "GitHub", "Paystack", "Shopify", "Braintree"]) {
+  await page.getByRole("searchbox", {name:"Search integrations"}).fill(name);
+  const link=page.getByRole("link", {name:new RegExp(name+" setup guide","i")});
+  await expect(link).toBeVisible(); await link.click();
+  await expect(page.getByRole("heading", {level:1})).toContainText(name);
+  await expect(page.getByText(/not a promise of production provisioning/)).toBeVisible();
+  if(name==="Braintree") await expect(page.getByText(/native connection is not confirmed/i)).toBeVisible();
   await page.goto("/integrations");
-  await expect(
-    page.getByRole("heading", { name: "Webhook integrations and event routing" }),
-  ).toBeVisible();
-
-  const providerTable = page.getByRole("table");
-  await expect(providerTable.getByRole("row", { name: /Shopify/ })).toContainText("HMAC-SHA256 (Base64)");
-  for (const name of ["Stripe", "GitHub", "Paystack", "Shopify", "Custom HMAC"]) {
-    await expect(providerTable.getByRole("rowheader", { name })).toBeVisible();
-  }
-  await expect(
-    providerTable.getByRole("row", { name: /Paystack/ }),
-  ).toContainText("whsec_");
-  await expect(
-    providerTable.getByRole("row", { name: /Paystack/ }),
-  ).toContainText("Legacy");
-  await expect(
-    page.getByRole("heading", { name: "Route a provider's webhooks" }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: /Configure incoming routing/ }),
-  ).toHaveAttribute("href", "/docs#inbound-routing");
-  await expect(
-    page.getByText(
-      /verified events to one or more destinations using the routing options supported by that source/i,
-    ),
-  ).toBeVisible();
-  await expect(
-    providerTable.getByRole("row", { name: /Custom HMAC/ }),
-  ).toContainText("Timestamped HMAC-SHA256");
-  await expect(
-    page.getByText(/Connect your own applications and services using Custom HMAC/i),
-  ).toBeVisible();
-  await expect(
-    page.getByText(/unsupported signature format, verify their events in your application/i),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: /Incoming signature verification/ }),
-  ).toBeVisible();
-  const routing = page.getByRole("region", { name: "Routing and delivery formats" });
-  await expect(routing.getByText(/Field maps use JSON fields and fixed values rather than scripts/i)).toBeVisible();
-  await expect(routing.getByText(/outgoing signature is separate from the upstream provider['’]s signature/i)).toBeVisible();
-  await expect(page.getByText(/Multiple matching rules/)).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: /Request an integration/ }),
-  ).toHaveAttribute("href", "/support");
-
-  for (const width of [375, 768, 1024, 1360]) {
-    await page.setViewportSize({ width, height: 840 });
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - window.innerWidth,
-    );
-    expect(
-      overflow,
-      "integrations guide overflow at " + width,
-    ).toBeLessThanOrEqual(3);
-  }
+ }
+ for(const width of [375,768,1024,1360]) {
+  await page.setViewportSize({width,height:840});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
+ }
 });
 
 test("routing and status have discoverable URLs", async ({ request }) => {
