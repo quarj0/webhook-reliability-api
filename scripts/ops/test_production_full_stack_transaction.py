@@ -130,12 +130,22 @@ class FullStackTests(unittest.TestCase):
 
     def test_order_and_terminal_recovery(self):
         self.assertEqual(self.run_apply(), "committed")
-        expected = [("stop", self.plan["old"][r]) for r in reversed(ROLES)]
-        expected += [("start", self.plan["new"][r]) for r in ROLES]
+        expected = [("stop", self.plan["old"][r]) for r in ("beat", "worker", "delivery-recovery")]
+        expected += [("start", self.plan["new"][r])
+                     for r in ("delivery-recovery", "worker", "beat")]
         expected += [("route", self.plan["new_slot"])]
         self.assertEqual(self.host.actions, expected)
         self.assertEqual(recover(self.host, self.journal), "committed")
         self.assertEqual(self.host.actions, expected)
+
+    def test_rollback_keeps_recovery_running_until_last_stop_and_restarts_it_first(self):
+        self.host.failure = ("route", self.plan["new_slot"])
+        with self.assertRaises(RuntimeError):
+            self.run_apply()
+        actions = self.host.actions
+        last_stop = actions.index(("stop", self.plan["new"]["delivery-recovery"]))
+        self.assertEqual(actions[last_stop + 1], ("start", self.plan["old"]["delivery-recovery"]))
+        self.assertTrue(self.host.verify_restored(self.plan))
 
     def test_requires_exact_approval_and_fence(self):
         with self.assertRaises(ValueError):
@@ -305,8 +315,10 @@ class RuntimeTransactionTests(unittest.TestCase):
             apply(self.host, self.journal, self.plan, approved_revision=NEW), "committed",
         )
         expected = [("stage-ingress", self.plan["new"][r]) for r in INGRESS_ROLES]
-        expected += [("stop", self.plan["old"][r]) for r in reversed(SINGLETON_ROLES)]
-        expected += [("start", self.plan["new"][r]) for r in SINGLETON_ROLES]
+        stop_roles = [r for r in reversed(SINGLETON_ROLES) if r != "delivery-recovery"]
+        start_roles = [r for r in SINGLETON_ROLES if r != "delivery-recovery"]
+        expected += [("stop", self.plan["old"][r]) for r in (*stop_roles, "delivery-recovery")]
+        expected += [("start", self.plan["new"][r]) for r in ("delivery-recovery", *start_roles)]
         expected += [("route", self.plan["new_slot"])]
         expected += [("retire-ingress", self.plan["old"][r]) for r in reversed(INGRESS_ROLES)]
         self.assertEqual(self.host.actions, expected)
