@@ -5,7 +5,7 @@
 import { canReplay, recoverPreviewEvents } from './replay-policy';
 import { useEffect, useRef, useState } from 'react';
 import { isDeliveryID } from '@/lib/activity-read';
-import { parseReplayReceipt, parseReplayBatch, canonicalPendingReplay, canonicalAcceptedReplayIDs, replayStorageScope, storePendingReplay } from '@/lib/dashboard-manual-replay';
+import { replayRejection, parseReplayReceipt, parseReplayBatch, canonicalPendingReplay, canonicalAcceptedReplayIDs, replayStorageScope, storePendingReplay } from '@/lib/dashboard-manual-replay';
 
 
 export function useDeliveryActions({
@@ -283,6 +283,7 @@ export function useDeliveryActions({
       }
       bulkRequests.current.set(durableScope,pending);
       setBulkPendingState(prev=>({...prev,[durableScope]:pending}));
+      setBulkResult(null);
       replayWriting.current=true;setReplayBusy(true);
       try {
         const response=await liveRequest("/api/dashboard/live",{method:"POST",body:JSON.stringify({
@@ -293,6 +294,8 @@ export function useDeliveryActions({
         if(!receipts)throw Error("Replay result could not be confirmed.");
         const acceptedIDs=receipts.filter(r=>r.id).map(r=>r.source_id);
         const queued=acceptedIDs.length;
+        const rejected=receipts.filter(row=>!row.id && replayRejection(row)).length;
+        const unknown=receipts.length-queued-rejected;
         let protectedReceipt=false;
         try {
           const guarded=canonicalAcceptedReplayIDs([...new Set([...(acceptedBulk.current.get(durableScope)??[]),...acceptedIDs])]);
@@ -307,7 +310,7 @@ export function useDeliveryActions({
           // Keep the already persisted exact pending request for safe retry;
           // do not delete its idempotency key if the accepted guard could not persist.
         }
-        if(protectedReceipt && queued===receipts.length && bulkRequests.current.get(durableScope)?.key===pending.key) {
+        if(protectedReceipt && unknown===0 && bulkRequests.current.get(durableScope)?.key===pending.key) {
           try {
             sessionStorage.removeItem(bulkStorageKey);
             bulkRequests.current.delete(durableScope);
@@ -317,7 +320,7 @@ export function useDeliveryActions({
         if(activeScopeRef.current===replayScope && currentDurableScope.current===durableScope) {
           setBulkResult({scope:durableScope,receipts,queued});
           liveResources.refresh();
-          triggerToast("Bulk replay receipt",queued+" accepted; "+(receipts.length-queued)+" not accepted or unconfirmed.");
+          triggerToast("Bulk replay receipt",queued+" accepted, "+rejected+" rejected, "+unknown+" unconfirmed.");
         }
       } catch(e) {
         if(activeScopeRef.current===replayScope && currentDurableScope.current===durableScope)triggerToast("Bulk replay not confirmed",e.message+" Resume the same bulk replay request to avoid duplicate charges.");
@@ -368,7 +371,7 @@ export function useDeliveryActions({
   return {
     handleDispatchTestWebhook, handleReplayEvent, handleBulkReplay,
     handleSimulateRecovery, canLiveReplay, canLiveBulk, bulkCount,
-    pendingBulkRetry: !!pendingBulk, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts: bulkResult?.scope===durableScope ? bulkResult.receipts : null,
+    pendingBulkRetry: pendingBulk ? (replayBusy ? "sending" : "pending") : null, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts: bulkResult?.scope===durableScope ? bulkResult.receipts : null,
     clearBulkResult,
   };
 }

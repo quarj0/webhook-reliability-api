@@ -11,6 +11,19 @@ export function parseReplayCapabilities(value:unknown):ReplayCapabilities|null {
     included:row.included,max_batch:row.max_batch};
 }
 const failures = new Set(["EVENT_NOT_FOUND","EVENT_NOT_REPLAYABLE","EVENT_QUOTA_EXCEEDED","UNAUTHORIZED","IDEMPOTENCY_KEY_CONFLICT","DESTINATION_UNAVAILABLE","REPLAY_UNCONFIRMED"]);
+// Only exact, definitive Go rejections can release a pending batch.
+// A conflict, transport failure or unknown status/code pair needs reconciliation.
+export function replayRejection(row:ReplayReceipt):string|null {
+  switch (row.status + "/" + row.code) {
+    case "404/EVENT_NOT_FOUND": return "The original event is no longer available.";
+    case "409/EVENT_NOT_REPLAYABLE": return "This event is no longer eligible for replay.";
+    case "400/DESTINATION_UNAVAILABLE": return "Check the destination before retrying.";
+    case "429/EVENT_QUOTA_EXCEEDED": return "Check available credits in Billing & Quota before retrying.";
+    case "401/UNAUTHORIZED": return "Check your project access before retrying.";
+    default: return null;
+  }
+}
+
 export function parseReplayReceipt(value:unknown, source:string):ReplayReceipt|null {
   if (!value || typeof value!=="object") return null;
   const row=value as Partial<ReplayReceipt>;

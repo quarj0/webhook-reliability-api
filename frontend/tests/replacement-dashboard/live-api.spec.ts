@@ -309,12 +309,12 @@ test('source rename keeps the original dialog and only submits the supported dis
     if(url.searchParams.has('section'))return route.fulfill({json:{usage:{allowance:{effective_plan:'team'}},metrics:null}});
     return route.fulfill({json:{user:{id:'70ab5928-40d4-4d30-8f20-9f75851fc912',public_id:'70ab5928-40d4-4d30-8f20-9f75851fc912',email:'fixture@example.invalid',first_name:'Fixture',last_name:'User'},capabilities:{},memberships:[{account_id:workspaceId,account_name:'Fixture Workspace',role:'owner'}],projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Backend Project',slug:'backend-project',environment:'production',role:'owner',is_active:true}]}});
   });
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=production');
   await page.locator('nav').getByRole('button',{name:/Inbound Sources/}).click();
   await page.getByRole('button',{name:'Edit source Live source',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Edit source'});
-  await expect(dialog.getByRole('checkbox',{name:'Enable deduplication'})).toBeDisabled();
-  await expect(dialog.getByRole('checkbox',{name:'Enable deduplication'})).toHaveJSProperty('indeterminate',true);
+  await expect(dialog.getByRole('checkbox',{name:'Enable deduplication'})).toHaveCount(0);
+  await expect(dialog.getByText(/Renaming this source keeps its ingestion URL/)).toBeVisible();
   await dialog.getByLabel('Display name').fill('Renamed source');
   await dialog.getByRole('button',{name:'Save Changes'}).click();
   await expect(page.getByText('Update failed',{exact:true})).toBeVisible();
