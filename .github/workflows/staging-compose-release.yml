@@ -1,0 +1,103 @@
+name: Staging Compose release validation
+
+on:
+  pull_request:
+    branches: [backend-dev]
+    paths:
+      - 'docker-compose.coolify.staging*.yml'
+      - 'docker-compose.go-staging*.yml'
+      - 'scripts/ci/check-go-staging-compose.py'
+      - '.github/workflows/staging-compose-release.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          version: latest-known
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Validate the actual Coolify staging Compose
+        env:
+          DATABASE_URL: postgresql://ci:ci-only@db.example.com/staging?sslmode=require
+          DJANGO_SECRET_KEY: ci-only-not-a-real-password-and-please-change-for-deploy-1234567890
+          DJANGO_ALLOWED_HOSTS: api-dev.example.com
+          HOOKSTRIDE_FRONTEND_ORIGIN: https://staging.example.com
+        run: |
+          docker compose -f docker-compose.coolify.staging.yml config --quiet
+          docker compose -f docker-compose.coolify.staging.yml config --format json | uv run python -c 'import json,sys; c=json.load(sys.stdin); assert c["networks"]["egress"]["ipam"]["config"][0]["subnet"] == "10.240.243.0/29"; assert c["services"]["worker"]["networks"]["egress"]["ipv4_address"] == "10.240.243.2"; assert c["services"]["egress-proxy"]["networks"]["egress"]["ipv4_address"] == "10.240.243.3"; assert c["services"]["egress-proxy"]["build"]["dockerfile"] == "deploy/egress/Dockerfile.staging"'
+          docker compose -f docker-compose.coolify.staging.yml config --format json \
+            | uv run python scripts/ci/check-go-staging-compose.py --django
+      - name: Validate isolated Go staging Compose
+        env:
+          HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD: ci-fixture-password
+          HOOKSTRIDE_GO_STAGING_DJANGO_SECRET_KEY: ci-only-not-a-real-password-and-please-change-for-deploy-1234567890
+          HOOKSTRIDE_GO_STAGING_SOURCE_DATABASE_URL: postgresql://ci:ci-only@db.example.com/staging?sslmode=require
+          HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEYS: '{"k1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
+          HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: 00000000-0000-0000-0000-000000000001
+        run: |
+          set -euo pipefail
+          sh -n deploy/go-staging/refresh-project.sh
+          bash -n scripts/ci/deploy-coolify-staging.sh
+          docker compose --project-name hookstride-ci-go-staging -f docker-compose.go-staging.yml config --format json \
+            | uv run python scripts/ci/check-go-staging-compose.py
+          HOOKSTRIDE_GO_DASHBOARD_NETWORK=hookstride-ci-dashboard \
+            docker compose -f docker-compose.go-staging.yml -f docker-compose.go-staging.dashboard.yml config --format json \
+            | uv run python scripts/ci/check-go-staging-compose.py --dashboard-network hookstride-ci-dashboard
+      - name: Validate image-only staging Compose parity
+        run: |
+          python3 - <<'PY'
+          import copy, json, os, subprocess
+          env = dict(os.environ)
+          env.update({
+              "DATABASE_URL": "postgresql://ci:ci-only@db.example.com/staging?sslmode=require",
+              "DJANGO_SECRET_KEY": "ci-only-not-a-real-password-and-please-change-for-deploy-1234567890",
+              "DJANGO_ALLOWED_HOSTS": "api-dev.example.com",
+              "HOOKSTRIDE_FRONTEND_ORIGIN": "https://staging.example.com",
+              "HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD": "ci-fixture-password",
+              "HOOKSTRIDE_GO_STAGING_DJANGO_SECRET_KEY": "ci-only-not-a-real-password-and-please-change-for-deploy-1234567890",
+              "HOOKSTRIDE_GO_STAGING_SOURCE_DATABASE_URL": "postgresql://ci:ci-only@db.example.com/staging?sslmode=require",
+              "HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEYS": '{"k1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}',
+              "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+              "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID": "00000000-0000-0000-0000-000000000001",
+              "HOOKSTRIDE_GO_DASHBOARD_NETWORK": "hookstride-ci-dashboard",
+          })
+          roles = {"DJANGO":"django", "DJANGO_EGRESS":"django-egress", "GO":"go", "GO_SYNC":"go-sync", "GO_EGRESS":"go-egress"}
+          for i, (var, role) in enumerate(roles.items(), 1):
+              env[f"HOOKSTRIDE_STAGING_{var}_IMAGE"] = f"ghcr.io/quarj0/hookstride-staging-{role}@sha256:{i:064x}"
+          def render(path, extra=()):
+              cmd = ["docker", "compose", "-p", "hookstride-ci-parity", "-f", path]
+              for file in extra:
+                  cmd.extend(["-f", file])
+              rendered = json.loads(subprocess.check_output(cmd + ["config", "--format", "json"], env=env))
+              # Compose keeps the source anchors as extension fields, even after it expands
+              # their values into services. Compare those expanded services and the runtime model.
+              return {key: value for key, value in rendered.items() if not key.startswith("x-")}
+          def check(source, candidate, mapping, extra=()):
+              expected = copy.deepcopy(render(source, extra))
+              actual = render(candidate, extra)
+              for service, role in mapping.items():
+                  assert "build" in expected["services"][service], service
+                  expected["services"][service].pop("build")
+                  expected["services"][service]["image"] = env[f"HOOKSTRIDE_STAGING_{role}_IMAGE"]
+              assert all("build" not in service for service in actual["services"].values())
+              assert expected == actual, f"Registry Compose differs beyond image references: {candidate}"
+          django = {name: "DJANGO" for name in ("api", "worker", "beat", "migrate")}
+          django["egress-proxy"] = "DJANGO_EGRESS"
+          go = {name: "GO" for name in ("go-api", "go-worker", "init-schema", "go-destination-probe")}
+          go.update({"config-sync":"GO_SYNC", "egress-proxy":"GO_EGRESS"})
+          check("docker-compose.coolify.staging.yml", "docker-compose.coolify.staging.registry.yml", django)
+          check("docker-compose.go-staging.yml", "docker-compose.go-staging.registry.yml", go)
+          check("docker-compose.go-staging.yml", "docker-compose.go-staging.registry.yml", go,
+                ("docker-compose.go-staging.dashboard.yml",))
+          print("Registry Compose service, network, volume and runtime parity verified.")
+          PY

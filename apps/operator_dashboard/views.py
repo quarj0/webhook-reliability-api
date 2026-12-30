@@ -18,6 +18,13 @@ def overview(request):
         return JsonResponse({"error": "operator_access_unavailable"}, status=503)
     if not allowed:
         return JsonResponse({"error": "operator_access_required"}, status=403)
+    # A lightweight authorization probe for the independent Worker health feed.
+    # No tenant queries or database transaction are needed for this scope.
+    scope = request.GET.get("scope", "overview")
+    if scope not in {"overview", "health"} or len(request.GET.getlist("scope")) > 1:
+        return JsonResponse({"error": "invalid_scope"}, status=400)
+    if scope == "health":
+        return JsonResponse({"authorized": True})
     if settings.HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS is None:
         return JsonResponse({"error": "report_unavailable"}, status=503)
 

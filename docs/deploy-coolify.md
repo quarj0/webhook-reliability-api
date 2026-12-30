@@ -99,8 +99,7 @@ flags, or service feature flags to Coolify's environment form.
 Compose selects production mode (`DJANGO_DEBUG=0`) and supplies the internal
 service environment. Django's `config/settings.py` owns HTTPS redirect,
 secure cookies, proxy-header trust, and HSTS defaults. Internal Redis
-connection addresses are provided automatically. Optional inbound ingress
-and RapidAPI remain disabled until separately configured. The database always uses `DATABASE_URL` and fails closed
+connection addresses are provided automatically. Optional inbound ingress remains disabled until separately configured. The database always uses `DATABASE_URL` and fails closed
 rather than falling back to SQLite. To enable inbound later, plan a
 separate security-reviewed deployment with its own encryption key and
 network-restricted egress proxy.
@@ -109,8 +108,6 @@ Redis has a private Docker network connection and persistent `redis_data`
 volume; the stack uses separate logical Redis DBs for broker, result backend
 and cache. No Redis credentials/hostname are exposed publicly.
 
-Only enable RapidAPI after registering a proxy and adding a secret
-(`RAPIDAPI_ENABLED=1`, `RAPIDAPI_PROXY_SECRET` at least 32 characters).
 The initial deployment should use direct control-plane API keys.
 
 **Settings safety:**

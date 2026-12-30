@@ -1,8 +1,8 @@
 """projects API controllers for the Hookstride Control API."""
 
-from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
+from django.utils.text import slugify
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
@@ -10,14 +10,18 @@ from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership, ProjectSubscription
+from apps.controlplane.models import AccountMembership
 from apps.controlplane.serializers import (
     ControlProjectSerializer,
     ProjectCreateSerializer,
+    ProjectEnvironmentFilterSerializer,
     ProjectSubscriptionSerializer,
     ProjectUpdateSerializer,
     ProjectUsageResponseSerializer,
 )
+from apps.projects.creation import create_project
+from apps.projects.deletion import deactivate_project
+from apps.projects.initial_key import issue_initial_key, wants_initial_key
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project, UsageMonthly
 from apps.webhooks.serializers import UsageMonthlySerializer
@@ -25,8 +29,17 @@ from apps.webhooks.usage import get_current_usage
 
 
 class ProjectListCreateView(ControlPlaneAuthenticatedView):
-    @extend_schema(responses=ControlProjectSerializer(many=True))
+    @extend_schema(
+        parameters=[ProjectEnvironmentFilterSerializer],
+        responses=ControlProjectSerializer(many=True),
+    )
     def get(self, request):
+        # An ambiguous environment cannot produce a scoped inventory receipt.
+        if len(request.query_params.getlist("environment")) > 1:
+            raise ValidationError({"environment": ["Choose exactly one environment."]})
+        filters = ProjectEnvironmentFilterSerializer(data=request.query_params)
+        filters.is_valid(raise_exception=True)
+        environment = filters.validated_data["environment"]
         memberships = AccountMembership.objects.filter(
             user=request.user,
             is_active=True,
@@ -35,7 +48,7 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         role_map = {str(item.account_id): item.role for item in memberships}
         projects = (
             Project.objects.select_related("account", "subscription")
-            .filter(account_id__in=role_map, is_active=True)
+            .filter(account_id__in=role_map, is_active=True, environment=environment)
             .order_by("account__name", "name")
         )
         return Response(
@@ -43,12 +56,17 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
                 projects,
                 many=True,
                 context={"role_map": role_map},
-            ).data
+            ).data,
+            headers={
+                "Cache-Control": "private, no-store",
+                "X-Hookstride-Project-Environment": f"v1:{environment}",
+            },
         )
 
     @extend_schema(
         request=ProjectCreateSerializer, responses={201: ControlProjectSerializer}
     )
+    @transaction.atomic
     def post(self, request):
         serializer = ProjectCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -67,33 +85,26 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         ).exists():
             raise ValidationError({"slug": "A project with this slug already exists."})
 
-        with transaction.atomic():
-            try:
-                with transaction.atomic():
-                    project = Project.objects.create(
-                        account=membership.account,
-                        name=data["name"],
-                        slug=data["slug"],
-                        monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA,
-                    )
-            except IntegrityError as exc:
-                raise ValidationError(
-                    {"slug": "A project with this slug already exists."}
-                ) from exc
-
-            ProjectSubscription.objects.create(
-                project=project,
-                provider=ProjectSubscription.Provider.DIRECT,
-                plan_code="free",
-                status=ProjectSubscription.Status.ACTIVE,
+        try:
+            project = create_project(
+                account_id=membership.account_id,
+                name=data["name"],
+                slug=data["slug"],
+                environment=data["environment"],
             )
+        except IntegrityError as exc:
+            raise ValidationError(
+                {"slug": "A project with this slug already exists."}
+            ) from exc
 
+        payload = ControlProjectSerializer(
+            project, context={"role_map": {str(project.account_id): membership.role}},
+        ).data
+        if wants_initial_key(request):
+            payload["initial_api_key"] = issue_initial_key(project)
         return Response(
-            ControlProjectSerializer(
-                project,
-                context={"role_map": {str(project.account_id): membership.role}},
-            ).data,
-            status=status.HTTP_201_CREATED,
+            payload, status=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "private, no-store"},
         )
 
 
@@ -116,6 +127,13 @@ class ProjectDetailView(ControlPlaneAuthenticatedView):
         serializer = ProjectUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         changes = serializer.validated_data
+        if "name" in changes and "slug" not in changes and changes["name"] != project.name:
+            base = slugify(changes["name"])[:80] or "project"
+            if Project.objects.filter(
+                account=project.account, slug=base,
+            ).exclude(pk=project.pk).exists():
+                base = f"{base[:47]}-{project.id.hex}"
+            changes["slug"] = base
 
         if "slug" in changes and Project.objects.filter(
             account=project.account, slug=changes["slug"]
@@ -138,6 +156,16 @@ class ProjectDetailView(ControlPlaneAuthenticatedView):
             ).data
         )
 
+    @extend_schema(responses={204: None})
+    def delete(self, request, project_id):
+        project, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.OWNER)
+        deactivate_project(
+            project=project, actor=request.user,
+            confirmation_name=request.data.get("confirmation_name"),
+        )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 class ProjectUsageView(ControlPlaneAuthenticatedView):
     @extend_schema(responses=ProjectUsageResponseSerializer)
@@ -148,11 +176,13 @@ class ProjectUsageView(ControlPlaneAuthenticatedView):
             "-period_start"
         )[:12]
         subscription = getattr(project, "subscription", None)
+        allowance = usage_snapshot(project, current=current)
+        context = {"allowance": allowance}
         return Response(
             {
-                "current": UsageMonthlySerializer(current).data,
-                "allowance": usage_snapshot(project, current=current),
-                "history": UsageMonthlySerializer(history, many=True).data,
+                "current": UsageMonthlySerializer(current, context=context).data,
+                "allowance": allowance,
+                "history": UsageMonthlySerializer(history, many=True, context=context).data,
                 "subscription": (
                     ProjectSubscriptionSerializer(subscription).data
                     if subscription

@@ -17,7 +17,7 @@ from apps.controlplane.models import (
     ControlToken,
     ProjectSubscription,
 )
-from apps.webhooks.models import Account, APIKey, Project
+from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
 
 User = get_user_model()
 
@@ -39,7 +39,7 @@ class ControlPlaneTests(APITestCase):
             )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["expires_in"], 600)
-        code_match = re.search(r"code is ([A-Z2-9]{8})", mail.call_args.args[2])
+        code_match = re.search(r"code is ([0-9]{8})\b", mail.call_args.args[2])
         self.assertIsNotNone(code_match)
         return response.data["challenge"], code_match.group(1)
 
@@ -111,6 +111,45 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(projects.status_code, 200)
         self.assertEqual(projects.data[0]["role"], "owner")
         self.assertEqual(projects.data[0]["subscription"]["plan_code"], "free")
+
+    def test_inspector_search_matches_correlation_and_destination_without_crossing_tenants(self):
+        _, auth = self.authorize_owner()
+        project = Project.objects.get()
+        endpoint = Endpoint.objects.create(
+            project=project, name="Receiver", url="https://receiver.example.test/",
+        )
+        event = Event.objects.create(
+            endpoint=endpoint, event_type="payment.test", payload={}, idempotency_key="run-123",
+        )
+        foreign = Project.objects.create(
+            account=Account.objects.create(name="Foreign", slug="foreign-inspector"),
+            name="Foreign", slug="foreign",
+        )
+        other_endpoint = Endpoint.objects.create(
+            project=foreign, name="Other", url="https://other.example.test/",
+        )
+        Event.objects.create(
+            endpoint=other_endpoint, event_type="payment.test", payload={},
+            idempotency_key="run-123",
+        )
+        root = f"/control/v2/projects/{project.pk}/events/"
+        for params in (
+            {"q": str(event.pk)}, {"q": str(endpoint.pk)},
+            {"q": "run-123"}, {"idempotency_key": "run-123"},
+        ):
+            result = self.client.get(root, params, **auth)
+            self.assertEqual(result.status_code, 200, result.data)
+            self.assertEqual([str(row["id"]) for row in result.data["results"]], [str(event.pk)])
+        self.assertEqual(
+            self.client.get(root, {"idempotency_key": "RUN-123"}, **auth).data["count"], 0,
+        )
+        self.assertEqual(
+            self.client.get(root, {"idempotency_key": "x" * 256}, **auth).status_code, 400,
+        )
+        self.assertEqual(
+            self.client.get(root + "export/", {"q": "run-123"}, **auth).status_code, 200,
+        )
+
 
     def test_login_and_logout_rotate_dashboard_access(self):
         user, auth = self.authorize_owner()
@@ -308,9 +347,49 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(project.name, "Production")
         self.assertEqual(outsider.name, "Outside")
 
+    def test_free_project_limit_and_paid_project_admission(self):
+        _, auth = self.authorize_owner()
+        project = Project.objects.get()
+        payload = {"account_id": str(project.account_id), "name": "Secondary"}
+        self.assertFalse(self.client.get("/control/v1/me/", **auth).data[
+            "memberships"][0]["can_create_project"])
+        blocked = self.client.post("/control/v1/projects/", payload, format="json", **auth)
+        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.data["code"], "FREE_PROJECT_LIMIT")
+        self.assertEqual(Project.objects.count(), 1)
+        sub = project.subscription
+        sub.plan_code = "team"
+        sub.current_period_end = timezone.now() - timedelta(seconds=1)
+        sub.save()
+        self.assertEqual(
+            self.client.post("/control/v1/projects/", payload, format="json", **auth).status_code,
+            403,
+        )
+        sub.plan_code = "flex"
+        sub.current_period_end = None
+        sub.metadata = {"flex_credits": 0}
+        sub.save()
+        self.assertEqual(
+            self.client.post("/control/v1/projects/", payload, format="json", **auth).status_code,
+            403,
+        )
+        sub.metadata = {"flex_credits": 1}
+        sub.save()
+        self.assertTrue(self.client.get("/control/v1/me/", **auth).data[
+            "memberships"][0]["can_create_project"])
+        sub.plan_code = "team"
+        sub.current_period_end = timezone.now() + timedelta(days=1)
+        sub.save()
+        self.assertTrue(self.client.get("/control/v1/me/", **auth).data[
+            "memberships"][0]["can_create_project"])
+        created = self.client.post("/control/v1/projects/", payload, format="json", **auth)
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(Project.objects.count(), 2)
+
     def test_project_slug_integrity_race_returns_validation_error(self):
         _, auth = self.authorize_owner()
         project = Project.objects.get()
+        ProjectSubscription.objects.filter(project=project).update(plan_code="team")
         with patch.object(Project.objects, "create", side_effect=IntegrityError):
             response = self.client.post(
                 "/control/v1/projects/",

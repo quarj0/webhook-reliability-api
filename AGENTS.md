@@ -30,6 +30,32 @@ security and backwards compatibility over superficial formatting changes.
 - Beginner onboarding should remain: destination → source → copy one URL.
   Advanced routing options must not be required for a single receiver.
 
+## Tenant authorization and RLS review gate
+
+- Authentication establishes identity, not authorization. Every read, write,
+  list, aggregate, cache lookup, replay, background job and credential action
+  must check the exact operation permission and canonical account, membership,
+  role, project and persisted environment where applicable. Filter by both the
+  resource ID and its authorized owning scope; never rely on a caller-selected
+  project, mode, header or ID alone.
+- Reject unknown or missing operation scopes unless an explicitly documented
+  legacy credential contract applies. Never share a cached authorization
+  decision across operation scopes, tenants or environments. Recheck
+  revocation, expiry and ownership within mutation transactions.
+- Distinguish application SQL predicates from PostgreSQL row-level security.
+  Before claiming database RLS coverage, verify deployed policies and table
+  flags, effective runtime roles, grants, ownership, BYPASSRLS and SECURITY
+  DEFINER functions. RLS migrations must establish appropriate USING and WITH
+  CHECK policies, account for privileged roles and pooled/transaction-local
+  context, and fail closed when context is absent. Do not enable unvalidated
+  policies on shared worker or migration roles.
+- Require negative tests with authenticated identities targeting an unauthorized
+  operation, another tenant/project, or the wrong stored environment; include
+  read/list/aggregate, write, replay, caches and revocation as applicable. For
+  RLS, also exercise direct SQL as the actual restricted runtime role, not only
+  as a table owner or through an API. Review migrations, grants and new
+  security rules for bypass paths before merge.
+
 ## Release gate
 
 The inbound gateway stays disabled by default. Security review should examine

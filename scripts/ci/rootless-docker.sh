@@ -1,11 +1,29 @@
 #!/usr/bin/env bash
-# A disposable rootless Docker daemon for trusted CI. Never use /var/run/docker.sock.
+# Trusted CI: private rootless Docker or the local engine of a disposable GitHub-hosted VM.
+# Never access the production Docker daemon.
 set -Eeuo pipefail
 
 mode="$1"
+# Retain the scoped token only in this shell, not in the test environment.
+production_registry_token="${HOOKSTRIDE_PROD_IMAGE_TOKEN:-}"
+unset HOOKSTRIDE_PROD_IMAGE_TOKEN
+export -n production_registry_token
+if [[ -n "$production_registry_token" ]]; then
+  if [[ "$mode" != production-isolation ||
+        "${GITHUB_REPOSITORY:-}" != quarj0/webhook-reliability-api ||
+        "${GITHUB_REF:-}" != refs/heads/main ||
+        "${GITHUB_EVENT_NAME:-}" != push ||
+        ! "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ ||
+        ! "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,19}$ ||
+        ! "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,19}$ ||
+        "$(git rev-parse --verify HEAD)" != "$GITHUB_SHA" ]]; then
+    echo "Refusing to publish outside an exact production CI run." >&2
+    exit 1
+  fi
+fi
 case "$mode" in
-  main|backend-dev|production-isolation) ;;
-  *) echo "Usage: $0 main|backend-dev|production-isolation" >&2; exit 2 ;;
+  main|backend-dev|production-isolation|ops-postgres|organization-ci) ;;
+  *) echo "Usage: $0 main|backend-dev|production-isolation|ops-postgres|organization-ci" >&2; exit 2 ;;
 esac
 
 # The builder is only invoked after a trusted branch push. Never build PR code
@@ -15,27 +33,78 @@ if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REPOSITORY" != "quarj0/webhook-re
   exit 1
 fi
 if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
-   [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
+   [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
+      "$GITHUB_REF" != refs/heads/release/backend-dashboard-parity &&
+      "$GITHUB_REF" != refs/heads/release/backend-dev-reconciliation ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
 if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
+      "$GITHUB_REF" != refs/heads/release/backend-intake-stability &&
+      "$GITHUB_REF" != refs/heads/release/backend-dashboard-parity &&
+      "$GITHUB_REF" != refs/heads/release/backend-dev-reconciliation &&
+      "$GITHUB_REF" != refs/heads/release/production-dependency-gate &&
+      "$GITHUB_REF" != refs/heads/feature/ops-console-resilience &&
+      "$GITHUB_REF" != refs/heads/coder/production-tested-image-candidate &&
+      "$GITHUB_REF" != refs/heads/fix/production-redis-dns &&
       "$GITHUB_REF" != refs/heads/fix/production-worker-isolation &&
+      "$GITHUB_REF" != refs/heads/fix/rootless-ci-socket-path &&
       "$GITHUB_REF" != refs/heads/ops/neon-primary-migration &&
       "$GITHUB_REF" != refs/heads/ops/neon-idle-mode &&
-      "$GITHUB_REF" != refs/heads/ops/ci-optimization ]]; then
+      "$GITHUB_REF" != refs/heads/ops/ci-optimization &&
+      "$GITHUB_REF" != refs/heads/ops/full-stack-graceful-drain &&
+      "$GITHUB_REF" != refs/heads/review/main-schema-restore-constraint-equivalence-20261227 &&
+      "$GITHUB_REF" != refs/heads/review/main-go-forward-verified-tls-20261227 &&
+      "$GITHUB_REF" != refs/heads/review/main-dormant-dashboard-schema-20261229 ]]; then
   echo "Refusing production isolation tests from an unexpected branch." >&2
   exit 1
 fi
-hosted=0
+if [[ "$mode" == ops-postgres && "$GITHUB_REF" != refs/heads/feature/ops-console-resilience &&
+      "$GITHUB_REF" != refs/heads/main ]]; then
+  echo "Refusing PostgreSQL stress tests from an unexpected branch." >&2
+  exit 1
+fi
+if [[ "$mode" == organization-ci && "$GITHUB_REF" != refs/heads/backend-dev &&
+      "$GITHUB_REF" != refs/heads/release/backend-dashboard-parity &&
+      "$GITHUB_REF" != refs/heads/release/backend-dev-reconciliation ]]; then
+  echo "Refusing organization acceptance outside its trusted branches." >&2
+  exit 1
+fi
+if [[ "$mode" == organization-ci || "$mode" == backend-dev ]]; then
+  [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] || exit 1
+fi
+# These exact one-off reviewed rehearsals are hosted and nonpublishing only.
+if [[ ( "$GITHUB_REF" == refs/heads/review/main-schema-restore-constraint-equivalence-20261227 ||
+        "$GITHUB_REF" == refs/heads/review/main-go-forward-verified-tls-20261227 ||
+        "$GITHUB_REF" == refs/heads/review/main-dormant-dashboard-schema-20261229 ) &&
+      "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
+  echo "Reviewed rehearsal requires a disposable hosted VM." >&2
+  exit 1
+fi
+hosted_rehearsal=0
 if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  # The hosted VM has no production Docker access. Branch rehearsal is
+  # nonpublishing; only an exact main push may carry the scoped registry token.
   if [[ "${GITHUB_ACTIONS:-}" != true ||
         ! "${GITHUB_SHA:-}" =~ ^[a-f0-9]{40}$ ||
+        ! "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]{0,19}$ ||
+        ! "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]{0,19}$ ||
         "$(git rev-parse --verify HEAD)" != "$GITHUB_SHA" ]]; then
-    echo "Refusing hosted build outside an exact trusted commit." >&2
+    echo "Refusing hosted production build without exact CI identity." >&2
     exit 1
   fi
-  hosted=1
+  if [[ "$mode" == production-isolation ]]; then
+  case "$GITHUB_REF" in
+    refs/heads/main)
+      [[ -n "$production_registry_token" ]] || { echo "Main requires a scoped registry token." >&2; exit 1; }
+      ;;
+    refs/heads/release/backend-intake-stability|refs/heads/release/backend-dashboard-parity|refs/heads/release/backend-dev-reconciliation|refs/heads/ops/full-stack-graceful-drain|refs/heads/review/main-schema-restore-constraint-equivalence-20261227|refs/heads/review/main-go-forward-verified-tls-20261227|refs/heads/review/main-dormant-dashboard-schema-20261229)
+      [[ -z "$production_registry_token" ]] || { echo "Branch rehearsal cannot publish." >&2; exit 1; }
+      ;;
+    *) echo "Hosted production build is not authorized for this branch." >&2; exit 1 ;;
+  esac
+  fi
+  hosted_rehearsal=1
 else
 expected_user=gha-hookstride
 if [[ "$mode" != main ]]; then
@@ -102,13 +171,17 @@ if [[ "$mode" != main ]]; then
   export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus_path"
 fi
 
-fi # persistent runner prerequisites
+fi # persistent rootless runner prerequisites
 
 umask 077
 base="$(mktemp -d "$RUNNER_TEMP/hsd.XXXXXXXX")"
-mkdir -m 700 -p "$base/run" "$base/exec" "$base/config"
-if (( hosted == 0 )); then mkdir -m 700 -p "$base/data"; fi
-export XDG_RUNTIME_DIR="$base/run"
+# Keep image layers on the runner filesystem, but use a private short path
+# for Unix sockets (containerd's .ttrpc endpoint has a 104-byte limit).
+runtime_base="$(mktemp -d /tmp/hsd.XXXXXXXX)" || {
+  rmdir "$base"
+  exit 1
+}
+export XDG_RUNTIME_DIR="$runtime_base/run"
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
 export DOCKER_CONFIG="$base/config"
 export DOCKER_BUILDKIT=1
@@ -121,6 +194,12 @@ cleanup() {
   local status=$?
   trap - EXIT
   set +e
+  if [[ -n "${go_load_db:-}" ]]; then
+    docker -H "$DOCKER_HOST" rm -f -v "$go_load_db" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${ops_postgres:-}" ]]; then
+    docker -H "$DOCKER_HOST" rm -f "$ops_postgres" >/dev/null 2>&1 || true
+  fi
   if [[ -n "${hook_worker:-}" ]]; then
     docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null 2>&1 || true
   fi
@@ -162,6 +241,9 @@ cleanup() {
       status=1
     fi
   fi
+  if [[ "$runtime_base" == /tmp/hsd.* && -d "$runtime_base" && ! -L "$runtime_base" && -O "$runtime_base" ]]; then
+    rm -rf -- "$runtime_base" || status=1
+  fi
   if [[ -n "${slirp_helper_dir:-}" ]]; then
     rm -rf -- "$slirp_helper_dir" || status=1
   fi
@@ -169,19 +251,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if (( hosted == 1 )); then
+if (( hosted_rehearsal == 1 )); then
+  mkdir -m 700 -p "$runtime_base/run" "$base/config"
   export DOCKER_HOST=unix:///var/run/docker.sock
   unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
   docker -H "$DOCKER_HOST" info >/dev/null
-  echo "Verified local Docker engine on disposable GitHub-hosted VM."
+  echo "Verified local Docker engine on disposable hosted rehearsal VM."
 else
+mkdir -m 700 -p "$runtime_base/run" "$runtime_base/exec" "$base/data" "$base/config"
+
 echo "Starting disposable rootless Docker daemon."
 dockerd-rootless.sh \
   --host="$DOCKER_HOST" \
   --data-root="$base/data" \
-  --exec-root="$base/exec" \
+  --exec-root="$runtime_base/exec" \
   --storage-driver=overlay2 \
-  --pidfile="$base/dockerd.pid" \
+  --pidfile="$runtime_base/dockerd.pid" \
   >"$base/dockerd.log" 2>&1 &
 daemon_pid=$!
 
@@ -208,22 +293,73 @@ fi
 echo "Verified rootless Docker with private socket and image storage."
 fi
 case "$mode" in
+  organization-ci)
+    source scripts/ci/organization-postgres-acceptance.sh
+    ;;
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
     ;;
   production-isolation)
-    docker -H "$DOCKER_HOST" build -t hookstride-production-isolation:ci .
+    docker -H "$DOCKER_HOST" build \
+      --label "org.opencontainers.image.source=https://github.com/quarj0/webhook-reliability-api" \
+      --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+      -t hookstride-production-isolation:ci .
     docker -H "$DOCKER_HOST" build -f deploy/database/Dockerfile \
       --build-arg APP_IMAGE=hookstride-production-isolation:ci -t hookstride-database-ops:ci .
     python3 scripts/ci/production-isolation-runtime.py \
       --image hookstride-production-isolation:ci --ops-image hookstride-database-ops:ci
+    if [[ -n "$production_registry_token" ]]; then
+      registry=ghcr.io
+      image="$registry/quarj0/hookstride-production-django"
+      tag="ci-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      printf '%s' "$production_registry_token" |
+        docker -H "$DOCKER_HOST" login "$registry" --username "$GITHUB_ACTOR" --password-stdin
+      unset production_registry_token
+      docker -H "$DOCKER_HOST" tag hookstride-production-isolation:ci "$image:$tag"
+      docker -H "$DOCKER_HOST" push "$image:$tag" > "$base/production-push.log"
+      docker -H "$DOCKER_HOST" logout "$registry" >/dev/null
+      python3 scripts/ci/production_candidate.py \
+        "$base/production-push.log" "$RUNNER_TEMP/hookstride-production-candidate.json"
+      echo "Published the runtime-tested Django image by digest; production was not changed."
+    fi
+    ;;
+  ops-postgres)
+    # A fresh local database, isolated by the verified private rootless socket.
+    # No deployment, no production credentials, no host Docker socket.
+    password="$(openssl rand -hex 24)"
+    ops_postgres="$(docker -H "$DOCKER_HOST" run --rm -d \
+      --memory=768m --cpus=2 -p 127.0.0.1::5432 \
+      -e POSTGRES_USER=ops_ci -e POSTGRES_DB=ops_ci \
+      -e POSTGRES_PASSWORD="$password" postgres:18)"
+    ready=0
+    for _ in {1..60}; do
+      if docker -H "$DOCKER_HOST" exec "$ops_postgres" pg_isready -U ops_ci -d ops_ci >/dev/null; then
+        ready=1
+        break
+      fi
+      sleep 1
+    done
+    [[ "$ready" == 1 ]] || { echo "Disposable database failed to become ready." >&2; exit 1; }
+    address="$(docker -H "$DOCKER_HOST" port "$ops_postgres" 5432/tcp)"
+    [[ "$address" =~ ^127\.0\.0\.1:([0-9]+)$ ]] || { echo "Unsafe database binding." >&2; exit 1; }
+    port="${BASH_REMATCH[1]}"
+    export DJANGO_DEBUG=1 HOOKSTRIDE_API_DEV=0 CACHE_URL=""
+    unset POSTGRES_HOST POSTGRES_CONNECT_HOSTADDR POSTGRES_CONNECT_PORT
+    export DATABASE_URL="postgresql://ops_ci:$password@127.0.0.1:$port/ops_ci?sslmode=disable"
+    export POSTGRES_CONN_MAX_AGE=0
+    uv run python -c 'import django,os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","config.settings"); django.setup(); from django.db import connection; assert connection.vendor == "postgresql" and connection.settings_dict["HOST"] == "127.0.0.1" and connection.settings_dict["NAME"] == "ops_ci"'
+    uv run pytest -q tests/test_operator_dashboard.py tests/test_support_scope_stress.py \
+      tests/test_support_system.py -k 'concurrent or human_queue_stress or human_unread or unscoped_human or staff_paths_reject or ops_transfer or support_report_counts or go_delivery_bridge or announcement_publish or recovery_triage or authorization_randomized or reply_channel_matrix or historical_credentials_redacted or ops_desk_rate_limit_outage or ops_desk_key_service_unavailable'
     ;;
   backend-dev)
     export COMPOSE_PROJECT_NAME="hookstride-ci-$GITHUB_RUN_ID"
     export DJANGO_SECRET_KEY='ci-only-not-a-real-password-and-please-change-for-deploy-1234567890'
     export DJANGO_ALLOWED_HOSTS='api-dev.example.com'
     export POSTGRES_PASSWORD='ci-only-docker-postgres-password'
-    docker -H "$DOCKER_HOST" build -t hookstride-api-dev:ci .
+    docker -H "$DOCKER_HOST" build \
+      --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+      --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+      -t hookstride-api-dev:ci .
     compose_started=1
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml up -d --wait --no-deps egress-proxy
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml exec -T egress-proxy squid -k parse
@@ -265,6 +401,7 @@ case "$mode" in
       hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
     docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null
     hook_worker=""
+    bash scripts/ci/staging-images.sh
     ;;
 esac
-echo "Hookstride $mode image and runtime checks passed on isolated CI Docker."
+echo "Hookstride $mode image and runtime checks passed."

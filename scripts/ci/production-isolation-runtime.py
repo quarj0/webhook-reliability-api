@@ -45,14 +45,14 @@ def main():
     parser.add_argument("--ops-image")
     args = parser.parse_args()
     project = "hookstride-isolation-lab-" + uuid.uuid4().hex[:10]
-    names = {key: project + "-" + key for key in ("uplink", "backend", "egress")}
+    names = {key: project + "-" + key for key in ("uplink", "backend", "egress", "shared")}
     containers, networks = [], []
     summary = {}
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="hookstride-db-gateway-") as folder:
         folder = Path(folder)
         try:
-            for key in ("uplink", "backend", "egress"):
+            for key in ("uplink", "backend", "egress", "shared"):
                 flags = [] if key == "uplink" else ["--internal"]
                 if key == "egress":
                     flags += ["--subnet", "10.240.242.0/29"]
@@ -97,6 +97,7 @@ def main():
                 restart=False,
                 ca_path=None,
                 recovery_tmpfs=False,
+                tls_ca=False,
             ):
                 flags = [
                     "--name",
@@ -125,6 +126,9 @@ def main():
                         "type=bind,src=/etc/ssl/certs/ca-certificates.crt,"
                         "dst=" + ca_path + ",readonly",
                     ]
+                if tls_ca:
+                    flags += ["--mount", "type=bind,src=" + str(folder / "server.crt")
+                              + ",dst=/tmp/gateway-lab-ca.crt,readonly"]
                 for key, value in (env or {}).items():
                     flags += ["--env", key + "=" + value]
                 cid = docker("create", *flags, image, *command).stdout.strip()
@@ -234,10 +238,18 @@ def main():
             summary["gateway_tls_verify_full_and_channel_binding"] = True
 
             redis = create(
-                "redis", "redis:7-alpine", ["redis-server"], network="backend", alias="redis"
+                "redis", "redis:7-alpine", ["redis-server"],
+                network="backend", alias="hookstride-production-redis",
             )
             docker("start", redis)
-            docker("network", "connect", "--alias", "redis", names["uplink"], redis)
+            docker("network", "connect", "--alias", "hookstride-production-redis",
+                   names["uplink"], redis)
+            other_redis = create(
+                "shared-redis", "redis:7-alpine",
+                ["redis-server", "--requirepass", "synthetic-shared-network-password"],
+                network="shared", alias="redis",
+            )
+            docker("start", other_redis)
             squid_id = create("egress-proxy", "ubuntu/squid:6.6-24.04_beta", [], ip="10.240.242.3")
             docker("network", "connect", names["uplink"], squid_id)
             docker("cp", folder / "squid.conf", squid_id + ":/etc/squid/squid.conf")
@@ -250,6 +262,9 @@ def main():
             )
             env = {
                 "DJANGO_DEBUG": "0",
+                "CELERY_BROKER_URL": "redis://hookstride-production-redis:6379/0",
+                "CELERY_RESULT_BACKEND": "redis://hookstride-production-redis:6379/1",
+                "CACHE_URL": "redis://hookstride-production-redis:6379/2",
                 "DJANGO_ALLOWED_HOSTS": "api.example.test",
                 "DJANGO_SECRET_KEY": "synthetic-ci-only-secret-not-for-production-1234567890",
                 "DATABASE_URL": dsn,
@@ -305,6 +320,35 @@ def main():
             )
             docker("cp", folder / "server.crt", migration + ":/tmp/gateway-lab-ca.crt")
             docker("start", migration)
+            # Invoke the exact Go-forward TLS gate with the real psycopg 3
+            # runtime, not a fabricated ConnectionInfo or SSL flag.
+            tls_guard = """
+import os
+import psycopg
+from django.db import connection, transaction
+from apps.controlplane.management.commands.production_expand_go_schema import (
+    require_verified_postgres_tls,
+)
+connection.ensure_connection()
+with transaction.atomic(), connection.cursor() as cursor:
+    cursor.execute("SET TRANSACTION READ ONLY")
+    require_verified_postgres_tls(connection.connection, cursor)
+with psycopg.connect(os.environ["DATABASE_URL"], sslmode="require") as raw:
+    with raw.cursor() as cursor:
+        cursor.execute("SET TRANSACTION READ ONLY")
+        cursor.execute("SELECT ssl FROM pg_catalog.pg_stat_ssl WHERE pid=pg_backend_pid()")
+        assert cursor.fetchone() == (True,)
+        try:
+            require_verified_postgres_tls(raw, cursor)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Non-verify-full TLS was accepted")
+print("PASS actual psycopg3 verified TLS Go forward guard")
+"""
+            tls_proof = docker("exec", migration, "python", "manage.py", "shell", "-c", tls_guard)
+            assert "PASS actual psycopg3 verified TLS Go forward guard" in tls_proof.stdout
+            print("PASS actual psycopg3 verified TLS Go forward guard")
             fixture = (
                 "from datetime import date; "
                 "from apps.webhooks.models import Account,Project,Endpoint,Event,UsageMonthly; "
@@ -367,6 +411,29 @@ def main():
             )
             assert restored.returncode == 0, restored.stderr
             compared = docker("exec", migration, *check_command, "compare", check=False)
+            if compared.returncode != 0:
+                # Only these disposable synthetic databases may print schema definitions.
+                # Never expose catalog or customer data in the real operator verifier.
+                diagnostic = (
+                    "from scripts.ops.database_migration_check import "
+                    "database, public_objects, columns, integrity_definitions; "
+                    "exec(\"with database('HOOKSTRIDE_SOURCE_DATABASE_URL') as source, "
+                    "database('HOOKSTRIDE_TARGET_DATABASE_URL') as target:\\n"
+                    " for label, fn in [('objects', public_objects), ('columns', columns), "
+                    "('integrity', integrity_definitions)]:\\n"
+                    "  before, after = fn(source), fn(target)\\n"
+                    "  if label == 'integrity':\\n"
+                    "   before = [row for group in before for row in group]\\n"
+                    "   after = [row for group in after for row in group]\\n"
+                    "  if before != after:\\n"
+                    "   print(label, 'source only:', sorted(set(before)-set(after), key=repr))\\n"
+                    "   print(label, 'target only:', sorted(set(after)-set(before), key=repr))\\n"
+                    "   if set(before)==set(after): print('Ordering differs')\")"
+                )
+                details = docker(
+                    "exec", migration, "python", "-c", diagnostic, check=False,
+                )
+                print(details.stdout, details.stderr)
             assert compared.returncode == 0, compared.stderr
             result = json.loads(compared.stdout)
             assert result["encrypted_destinations"] == 1 and result["receiver_hmac_keys_match"]
@@ -400,6 +467,22 @@ def main():
                     statement,
                 )
 
+            # Prove that the verifier still rejects a changed allowlist on the
+            # real restored PostgreSQL schema, then restore the exact policy.
+            target_sql(
+                "ALTER TABLE public.alerts_projectalertchannel "
+                "DROP CONSTRAINT alert_channel_kind_valid, "
+                "ADD CONSTRAINT alert_channel_kind_valid CHECK (kind IN "
+                "('email','webhook','slack','discord','teams','pagerduty','extra'))"
+            )
+            assert docker("exec", migration, *check_command, "compare", check=False).returncode != 0
+            target_sql(
+                "ALTER TABLE public.alerts_projectalertchannel "
+                "DROP CONSTRAINT alert_channel_kind_valid, "
+                "ADD CONSTRAINT alert_channel_kind_valid CHECK (kind IN "
+                "('email','webhook','slack','discord','teams','pagerduty'))"
+            )
+            assert docker("exec", migration, *check_command, "compare").returncode == 0
             target_sql("UPDATE public.webhooks_usagemonthly SET events_ingested=8")
             assert docker("exec", migration, *check_command, "compare", check=False).returncode != 0
             target_sql("UPDATE public.webhooks_usagemonthly SET events_ingested=7")
@@ -568,10 +651,10 @@ def main():
                 env=env,
                 restart=True,
                 ca_path=ca_path,
+                tls_ca=True,
             )
             docker("network", "connect", names["backend"], worker)
             docker("network", "connect", names["uplink"], worker)
-            docker("cp", folder / "server.crt", worker + ":/tmp/gateway-lab-ca.crt")
             # httpx trust_env=False intentionally ignores SSL_CERT_FILE. The
             # test-only read-only certifi mount supplies session trust instead.
             docker("start", worker)
@@ -618,9 +701,26 @@ def main():
                 }
             }
             api_env["WEBHOOK_INDEPENDENT_RECOVERY"] = "1"
-            api = create("api-check", args.image, ["sleep", "300"], network="uplink", env=api_env)
+            api = create("api-check", args.image, ["sleep", "900"], network="uplink", env=api_env)
+            docker("network", "connect", names["shared"], api)
             docker("cp", folder / "server.crt", api + ":/tmp/gateway-lab-ca.crt")
             docker("start", api)
+            redis_probe = (
+                "import os,redis\n"
+                "from redis.exceptions import AuthenticationError\n"
+                "for name in ('CELERY_BROKER_URL','CELERY_RESULT_BACKEND','CACHE_URL'):\n"
+                "    assert redis.Redis.from_url(os.environ[name], "
+                "socket_connect_timeout=3,socket_timeout=3).ping()\n"
+                "client=redis.Redis(host='redis',socket_connect_timeout=3,socket_timeout=3)\n"
+                "try:\n"
+                "    client.ping()\n"
+                "except AuthenticationError:\n"
+                "    pass\n"
+                "else:\n"
+                "    raise AssertionError('Expected shared Redis auth failure')\n"
+            )
+            docker("exec", api, "python", "-c", redis_probe)
+            summary["private_redis_alias_avoids_shared_dns_collision"] = True
 
             # Exercise the new standalone process in idle database mode without
             # Beat. A stale row with a durable 2xx must be finalized without a send.
@@ -637,8 +737,9 @@ def main():
                 ["python", "manage.py", "run_delivery_recovery"],
                 network="uplink",
                 env={**api_env, "WEBHOOK_DATABASE_IDLE_MODE": "1"},
+                restart=True,
+                tls_ca=True,
             )
-            docker("cp", folder / "server.crt", recovery + ":/tmp/gateway-lab-ca.crt")
             docker("start", recovery)
             repaired = (
                 "from apps.webhooks.models import Event; "
@@ -750,6 +851,18 @@ def main():
             failed = docker("exec", worker, "python", "-c", bad, check=False)
             assert failed.returncode != 0 and "certificate" in failed.stderr.lower()
             summary["wrong_tls_hostname_rejected"] = True
+            from full_stack_rollout_lab import rehearse
+
+            beat = create(
+                "beat", args.image,
+                ["celery", "-A", "config", "beat", "-l", "warning", "--schedule",
+                 "/tmp/webhook-celerybeat-schedule"],
+                network="uplink", env=api_env, restart=True, tls_ca=True,
+            )
+            docker("start", beat)
+            rehearse(project, args.image, folder, api, gateway,
+                     {"worker": worker, "delivery-recovery": recovery, "beat": beat})
+            summary["full_stack_worker_scheduler_replacement_and_interrupted_rollback"] = True
             print(
                 json.dumps(
                     {

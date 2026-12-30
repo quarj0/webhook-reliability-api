@@ -19,7 +19,7 @@ prompt() {
 prompt source_url 'Source direct/session PostgreSQL URL (hidden)'
 prompt age_recipient 'Public age recipient'
 if [[ "$mode" == migration ]]; then
-    prompt target_url 'Empty Neon direct PostgreSQL URL (hidden)'
+    prompt target_url 'Empty target direct PostgreSQL URL (hidden)'
     prompt signing_keys 'Complete signing-keyring JSON from recovery copy (hidden)'
     prompt active_key 'Active signing key ID (usually k1)'
     printf '%s' "$signing_keys" | HOOKSTRIDE_ACTIVE_ID="$active_key" python3 -c '
@@ -35,8 +35,8 @@ except Exception:
     sys.exit(1)
 '
 else
-    prompt storage_endpoint 'Supabase HTTPS S3 endpoint (hidden)'
-    prompt storage_region 'Supabase S3 region'
+    prompt storage_endpoint 'Private HTTPS S3 endpoint (hidden)'
+    prompt storage_region 'S3 region'
     prompt storage_bucket 'Private backup bucket name'
     prompt storage_access 'Server-only S3 access-key ID (hidden)'
     prompt storage_secret 'Server-only S3 secret access key (hidden)'

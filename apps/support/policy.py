@@ -20,6 +20,7 @@ UNVERIFIED_REPLY = (
 )
 
 # Sensitive requests are handled without calling the AI provider.
+_GITHUB_NAME = re.compile(r"g[\W_]*i[\W_]*t[\W_]*h[\W_]*u[\W_]*b", re.I)
 _PRIVATE_QUESTION = (
     re.compile(
         r"\b(?:source\s+code|(?:git\s*hub|github|gitlab)(?:\.com|\s+(?:repository|repo|"
@@ -98,13 +99,21 @@ _PRIVATE_QUESTION = (
         r"credentials?|database|host|config)\b",
         re.I,
     ),
-    re.compile(r"g[\W_]*i[\W_]*t[\W_]*h[\W_]*u[\W_]*b", re.I),
+    _GITHUB_NAME,
 
+)
+
+# Shared input, historical-read and AI-output guard for credential-bearing headers.
+AUTH_HEADER_CREDENTIAL_RE = re.compile(
+    r"(?<![a-z0-9_-])(?:authorization|proxy-authorization|cookie|set-cookie)"
+    r"(?:\\?[\"'])?\s*[:=]\s*(?:\\?[\"'])?[^\s\\\"',;}\]]+",
+    re.I,
 )
 
 # Reject generated internal details and leak-like values even if they were split
 # into different chunks by the model or coaxed out by an indirect prompt.
 _UNSAFE_OUTPUT = (
+    AUTH_HEADER_CREDENTIAL_RE,
     re.compile(
         r"(?:<script\b|<iframe\b|on(?:click|error|load)\s*=|"
         r"\b(?:javascript|data|vbscript)\s*:)",
@@ -139,7 +148,7 @@ _UNSAFE_OUTPUT = (
         re.I,
     ),
     re.compile(
-        r"\b(?:bearer\s+[A-Za-z0-9._-]{12,}|whr(?:k|ctl|sec)_[A-Za-z0-9_-]{12,}|"
+        r"\b(?:bearer\s+[A-Za-z0-9._-]{12,}|whr(?:k|ctl|r|sec)_[A-Za-z0-9_-]{12,}|"
         r"sk-(?:proj-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_-]{12,}|"
         r"xox[baprs]-[A-Za-z0-9_-]{12,})\b",
         re.I,
@@ -159,6 +168,7 @@ _UNSAFE_OUTPUT = (
 _URL = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 _ALLOWED_SITE = re.compile(r"^https://hookstride\.com(?:/|$)", re.I)
 _ALLOWED_REFERENCES = frozenset({
+    "/integrations", "/docs#quickstart", "/docs#language-sdks", "/status",
     "/", "/docs", "/docs/reference", "/how-it-works", "/support",
     "/#pricing", "/pricing", "/billing-policy", "/security-policy",
     "/dashboard", "/dashboard/security", "/dashboard/control-token",
@@ -173,7 +183,16 @@ def normalize(value):
 
 def is_private_question(question):
     text = normalize(question)
-    return any(rule.search(text) for rule in _PRIVATE_QUESTION)
+    # Keep repository, URL and obfuscated-name checks for private questions.
+    # Only the literal provider name in a customer integration context is public.
+    for rule in _PRIVATE_QUESTION:
+        if rule is _GITHUB_NAME and re.search(
+            r"\b(?:webhooks?|integrat\w*|providers?|connect\w*|senders?|signatures?)\b", text, re.I
+        ) and not rule.search(re.sub(r"\bgithub\b", "", text, flags=re.I)):
+            continue
+        if rule.search(text):
+            return True
+    return False
 
 
 def is_safe_answer(answer):

@@ -1,0 +1,55 @@
+name: Ingress source forward migration histories
+on:
+  push:
+    branches: [review/main-ingress-source-schema-20261226, review/main-nonbilling-schema-composition-20261226]
+permissions:
+  contents: read
+jobs:
+  postgres-histories:
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/review/main-ingress-source-schema-20261226' || github.ref == 'refs/heads/review/main-nonbilling-schema-composition-20261226')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-ingress-history-ci
+          POSTGRES_DB: hookstride_ingress_main
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_ingress_main"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:disposable-ingress-history-ci@127.0.0.1:55432/hookstride_ingress_main
+    steps:
+      - name: Require disposable GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Create separate disposable database history
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          [[ "$PG_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(docker port "$PG_CONTAINER" 5432/tcp)" == '127.0.0.1:55432' ]]
+          docker exec -i "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U ci -d hookstride_ingress_main -c 'CREATE DATABASE hookstride_ingress_dev'
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Rehearse exact isolated current-main and DEV ingress paths
+        run: |
+          set -euo pipefail
+          INGRESS_CI_HISTORY=main uv run python manage.py shell -c 'exec(open("scripts/ci/rehearse_ingress_source_history.py").read())' | tee "$RUNNER_TEMP/ingress-main.log"
+          INGRESS_CI_HISTORY=dev DATABASE_URL=postgresql://ci:disposable-ingress-history-ci@127.0.0.1:55432/hookstride_ingress_dev uv run python manage.py shell -c 'exec(open("scripts/ci/rehearse_ingress_source_history.py").read())' | tee "$RUNNER_TEMP/ingress-dev.log"
+          grep -F 'PASS: main branch history' "$RUNNER_TEMP/ingress-main.log"
+          grep -F 'PASS: dev branch history' "$RUNNER_TEMP/ingress-dev.log"

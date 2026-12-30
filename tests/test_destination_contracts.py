@@ -18,6 +18,7 @@ from apps.ingress.models import (
 )
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
+from tests.project_fixtures import grant_test_team
 
 KEY = "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="
 
@@ -29,6 +30,7 @@ class DestinationContractTests(APITestCase):
         self.project = Project.objects.create(
             account=account, name="Production", slug="prod"
         )
+        grant_test_team(account, self.project)
         _, raw_key = APIKey.issue(project=self.project, name="Test")
         self.auth = {"HTTP_AUTHORIZATION": f"Bearer {raw_key}"}
         self.endpoint = Endpoint.objects.create(
@@ -120,6 +122,26 @@ class DestinationContractTests(APITestCase):
                 **self.auth,
             )
             self.assertEqual(response.status_code, 400, mapping)
+        self.assertFalse(EndpointDeliveryContract.objects.exists())
+
+    def test_invalid_field_map_does_not_disclose_exception_or_store_contract(self):
+        with patch("apps.ingress.serializers.validate_field_map",
+                   side_effect=InvalidDeliveryContract("INTERNAL fixture secret")):
+            response = self.client.put(
+                self.url(), {"payload_format": "mapped", "field_map": {"foo": "event.id"}},
+                format="json", **self.auth,
+            )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("field_map", response.data)
+        self.assertNotIn("INTERNAL", str(response.data))
+        self.assertFalse(EndpointDeliveryContract.objects.exists())
+        response = self.client.put(
+            self.url(),
+            '{"payload_format":"mapped","field_map":{"foo":{"const":1e309}}}',
+            content_type="application/json", **self.auth,
+        )
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("field_map", response.data)
         self.assertFalse(EndpointDeliveryContract.objects.exists())
 
     def test_authentication_requires_a_token_and_can_be_cleared(self):

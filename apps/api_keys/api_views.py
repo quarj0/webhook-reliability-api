@@ -9,8 +9,17 @@ from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 
-from apps.controlplane.access import get_project_membership, require_role
+from apps.api_keys.scopes import scope_catalog
+from apps.billing.resource_limits import active_api_key_limit, lock_api_key_capacity
+from apps.controlplane.access import (
+    get_project_membership,
+    lock_project_control_actor,
+    reauthenticate_control_actor,
+    require_role,
+    revalidate_project_control_actor,
+)
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
 from apps.controlplane.serializers import (
@@ -21,55 +30,144 @@ from apps.controlplane.serializers import (
 from apps.webhooks.models import APIKey
 
 
+class ProjectAPIKeyScopeCatalogView(ControlPlaneAuthenticatedView):
+    @extend_schema(responses=dict)
+    def get(self, request, project_id):
+        project, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.DEVELOPER)
+        result=scope_catalog()
+        revalidate_project_control_actor(request,project,minimum_role=AccountMembership.Role.DEVELOPER)
+        return Response(result, headers={"Cache-Control": "private, no-store"})
+
+
+class KeyCreationThrottle(UserRateThrottle):
+    scope = "project_key_creation"
+    rate = "30/min"
+
+    def get_cache_key(self, request, view):
+        return super().get_cache_key(request, view) if request.method == "POST" else None
+
+
 class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
+    throttle_classes = [*ControlPlaneAuthenticatedView.throttle_classes, KeyCreationThrottle]
+
     @extend_schema(responses=ControlAPIKeySerializer(many=True))
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
         api_keys = APIKey.objects.filter(project=project).order_by("-created_at")
-        return Response(ControlAPIKeySerializer(api_keys, many=True).data)
+        response = Response(ControlAPIKeySerializer(api_keys, many=True).data)
+        response["Cache-Control"] = "private, no-store"
+        response["X-Hookstride-API-Key-Edit"] = "1"
+        limit = active_api_key_limit(project)
+        if limit is not None:
+            response["X-Hookstride-Active-Api-Key-Limit"] = str(limit)
+        revalidate_project_control_actor(request,project)
+        return response
 
     @extend_schema(
         request=APIKeyIssueSerializer, responses={201: APIKeyIssuedResponseSerializer}
     )
+    @transaction.atomic
     def post(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         serializer = APIKeyIssueSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        api_key, raw_key = APIKey.issue(
-            project=project,
-            name=serializer.validated_data["name"],
-        )
         expires_days = serializer.validated_data.get(
             "expires_days",
             settings.CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS,
         )
-        if expires_days > 0:
-            api_key.expires_at = timezone.now() + timedelta(days=expires_days)
-            api_key.save(update_fields=["expires_at"])
+        project=lock_project_control_actor(request,project)
+        reauthenticate_control_actor(request)
+        api_key, raw_key = APIKey.issue(
+            project=project,
+            name=serializer.validated_data["name"],
+            expires_at=timezone.now() + timedelta(days=expires_days) if expires_days > 0 else None,
+        )
 
+        _audit_key(project=project, actor=request.user, api_key=api_key, action="api_key.created")
         return Response(
             {
                 "api_key": ControlAPIKeySerializer(api_key).data,
                 "key": raw_key,
             },
             status=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "private, no-store"},
         )
 
 
+class APIKeyUpdateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=120, required=False, allow_blank=False)
+    expires_days = serializers.IntegerField(required=False, min_value=1, max_value=3650)
+
+    def validate(self, attrs):
+        if (
+            not isinstance(self.initial_data, dict)
+            or set(self.initial_data) - {"name", "expires_days"}
+        ):
+            raise serializers.ValidationError("Only name and expiration may be edited.")
+        if not attrs:
+            raise serializers.ValidationError("Specify a name or a new lifetime.")
+        return attrs
+
+
 class ProjectAPIKeyRevokeView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=APIKeyUpdateSerializer, responses=ControlAPIKeySerializer)
+    def patch(self, request, project_id, key_id):
+        project, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.DEVELOPER)
+        serializer = APIKeyUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            project=lock_project_control_actor(request,project)
+            lock_api_key_capacity(project)
+            api_key = get_object_or_404(
+                APIKey.objects.select_for_update(), pk=key_id, project=project,
+            )
+            if not api_key.is_usable():
+                return Response(
+                    {"detail": "Cannot edit an expired or revoked key."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            changes = serializer.validated_data
+            fields = []
+            if "name" in changes:
+                api_key.name = changes["name"]
+                fields.append("name")
+            if "expires_days" in changes:
+                api_key.expires_at = timezone.now() + timedelta(days=changes["expires_days"])
+                fields.append("expires_at")
+            reauthenticate_control_actor(request)
+            api_key.save(update_fields=fields)
+            _audit_key(
+                project=project, actor=request.user, api_key=api_key, action="api_key.updated",
+            )
+        return Response(
+            ControlAPIKeySerializer(api_key).data,
+            headers={"Cache-Control": "private, no-store"},
+        )
+
     @extend_schema(request=None, responses={204: None})
     def delete(self, request, project_id, key_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
-        api_key = get_object_or_404(APIKey, id=key_id, project=project)
-        api_key.revoke()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        with transaction.atomic():
+            project=lock_project_control_actor(request,project)
+            api_key=get_object_or_404(APIKey.objects.select_for_update(),id=key_id,project=project)
+            reauthenticate_control_actor(request)
+            api_key.revoke()
+        return Response(status=status.HTTP_204_NO_CONTENT,
+                        headers={"Cache-Control":"private, no-store"})
 
 
 class RotationSerializer(serializers.Serializer):
     expires_days = serializers.IntegerField(required=False, min_value=1, max_value=3650)
+
+    def validate(self, attrs):
+        if not isinstance(self.initial_data, dict) or set(self.initial_data) - {"expires_days"}:
+            raise serializers.ValidationError("Rotation cannot change API key permissions.")
+        return attrs
 
 
 def _audit_key(*, project, actor, api_key, action):
@@ -82,6 +180,7 @@ def _audit_key(*, project, actor, api_key, action):
             "project_id": str(project.pk),
             "name": api_key.name,
             "masked_key": api_key.masked_key,
+            "scopes": api_key.scopes,
         },
     )
 
@@ -96,6 +195,8 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
         serializer = RotationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
+            project=lock_project_control_actor(request,project)
+            lock_api_key_capacity(project)
             old = get_object_or_404(
                 APIKey.objects.select_for_update(),
                 pk=key_id,
@@ -106,13 +207,17 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
                     {"detail": "Cannot rotate an expired or revoked key."},
                     status=status.HTTP_409_CONFLICT,
                 )
-            new, raw = APIKey.issue(project=project, name=old.name)
+            if old.scopes is not None:
+                return Response(
+                    {"detail": "Scoped key rotation requires cross-stack authorization."},
+                    status=status.HTTP_409_CONFLICT,
+                )
             days = serializer.validated_data.get("expires_days")
-            new.expires_at = (
-                timezone.now() + timedelta(days=days) if days else old.expires_at
+            reauthenticate_control_actor(request)
+            new, raw = APIKey.issue(
+                project=project, name=old.name, replacing=old,
+                expires_at=timezone.now() + timedelta(days=days) if days else old.expires_at,
             )
-            new.save(update_fields=["expires_at"])
-            old.revoke()
             _audit_key(
                 project=project,
                 actor=request.user,
@@ -128,6 +233,7 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
         return Response(
             {"api_key": ControlAPIKeySerializer(new).data, "key": raw},
             status=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "private, no-store"},
         )
 
 
@@ -137,9 +243,11 @@ class ProjectAPIKeyDeleteView(ControlPlaneAuthenticatedView):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         with transaction.atomic():
+            project=lock_project_control_actor(request,project)
             api_key = get_object_or_404(
                 APIKey.objects.select_for_update(), pk=key_id, project=project
             )
+            reauthenticate_control_actor(request)
             _audit_key(
                 project=project,
                 actor=request.user,

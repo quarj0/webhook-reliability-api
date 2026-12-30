@@ -18,8 +18,8 @@ export function OpsSidebar({
   view: OpsView;
   sidebarOpen: boolean;
   navItems: OpsNavSection[];
-  operations: OpsOverviewSnapshot["operations"];
-  activeIncidentCount: number;
+  operations: OpsOverviewSnapshot["operations"] | null;
+  activeIncidentCount: number | null;
   globalHealthOk: boolean;
   backupAgeMin: number | null;
   onSelectView: (view: OpsView) => void;
@@ -58,18 +58,18 @@ export function OpsSidebar({
         <div className="mx-3 mt-3 flex items-center justify-between rounded-lg border border-zinc-800 bg-[#111113] px-3 py-2 text-xs">
           <span className="flex items-center gap-2 font-medium">
             <span
-              className={`h-2 w-2 rounded-full ${activeIncidentCount > 0 ? "bg-rose-400" : globalHealthOk ? "bg-emerald-400" : "bg-amber-400"}`}
+              className={`h-2 w-2 rounded-full ${(activeIncidentCount ?? 0) > 0 ? "bg-rose-400" : globalHealthOk ? "bg-emerald-400" : "bg-amber-400"}`}
             />
-            {activeIncidentCount > 0
+            {(activeIncidentCount ?? 0) > 0
               ? "Active incident"
               : globalHealthOk
-                ? "Operational"
-                : "Degraded"}
+                ? "Service operational"
+                : operations?.service.state === "degraded" ? "Degraded" : "Unverified"}
           </span>
           <span className="font-mono text-[11px] text-zinc-500">
             {backupAgeMin != null
               ? `${backupAgeMin}m ago`
-              : operations.backup.state}
+              : operations?.backup.state ?? "Unknown"}
           </span>
         </div>
 
@@ -117,6 +117,12 @@ export function OpsSidebar({
         </nav>
 
         <div className="grid gap-1.5 border-t border-zinc-800 p-3 text-xs">
+          <a href="/legacy" className="flex items-center justify-between rounded-md border border-indigo-500/35 bg-indigo-500/15 px-2.5 py-1.5 text-indigo-100 hover:bg-indigo-500/25">
+            <span>Open live staff console</span><span>↗</span>
+          </a>
+          <a href="/overview" className="flex items-center justify-between rounded-md border border-zinc-800 bg-[#111113] px-2.5 py-1.5 text-zinc-300 hover:bg-zinc-900">
+            <span>Full legacy reports</span><span>↗</span>
+          </a>
           <a
             href="https://hookstride.com/dashboard/support"
             target="_blank"

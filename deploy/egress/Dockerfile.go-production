@@ -1,0 +1,7 @@
+FROM ubuntu/squid:6.6-24.04_beta
+COPY deploy/egress/squid.conf /etc/squid/squid.conf
+# Only the private Go egress bridge can use CONNECT to public HTTPS receivers.
+RUN sed -i \
+    -e 's/^http_port .*/http_port 3128/' \
+    -e 's|^acl hookstride_worker src .*|acl hookstride_worker src 10.240.247.0/29|' \
+    /etc/squid/squid.conf

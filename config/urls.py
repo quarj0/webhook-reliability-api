@@ -1,18 +1,36 @@
+from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
+from apps.billing.catalog_api import public_billing_catalog
 from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
-from apps.ingress.registration import RegisterReferenceView
-from apps.ingress.views import IncomingWebhookView
+from apps.operator_dashboard import desk as operator_desk
+from apps.operator_dashboard.commercial import CommercialPolicyView
+from apps.operator_dashboard.communications import AnnouncementsView
+from apps.operator_dashboard.legacy_delivery import OpsLegacyDeliveryView
+from apps.operator_dashboard.support_reports import SupportReportView
 from apps.operator_dashboard.views import overview as operator_overview
 
 from .control_urls import control_urlpatterns
 from .docs import documentation
 from .health import health, operational_status, readiness
+from .legacy_webhook_urls import legacy_webhook_urlpatterns
 from .public_pages import contact, home, how_it_works, privacy, support, terms
 
 urlpatterns = [
     path("internal/operator/overview/", operator_overview, name="operator-overview"),
+    path("internal/operator/delivery/", OpsLegacyDeliveryView.as_view()),
+    path("internal/operator/tickets/", operator_desk.TicketsView.as_view()),
+    path("internal/operator/tickets/<uuid:ticket_id>/", operator_desk.TicketView.as_view()),
+    path("internal/operator/customers/", operator_desk.CustomersView.as_view()),
+    path("internal/operator/customers/<uuid:account_id>/", operator_desk.CustomerView.as_view()),
+    path("internal/operator/projects/<uuid:project_id>/", operator_desk.ProjectView.as_view()),
+    path("internal/operator/projects/<uuid:project_id>/events/<uuid:event_id>/",
+        operator_desk.EventView.as_view()),
+    path("internal/operator/audit/", operator_desk.AuditView.as_view()),
+    path("internal/operator/support-reports/", SupportReportView.as_view()),
+    path("internal/operator/announcements/", AnnouncementsView.as_view()),
+    path("internal/operator/commercial-settings/", CommercialPolicyView.as_view()),
     path("", home, name="home"),
     path("how-it-works/", how_it_works, name="how-it-works"),
     path("privacy/", privacy, name="privacy"),
@@ -64,6 +82,11 @@ urlpatterns = [
     ),
     path(
         "app/projects/create/", dashboard.create_project, name="console-create-project"
+    ),
+    path(
+        "app/projects/<uuid:project_id>/delete/",
+        dashboard.delete_project,
+        name="console-delete-project",
     ),
     path("app/keys/create/", dashboard.create_key, name="console-create-key"),
     path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
@@ -146,22 +169,20 @@ urlpatterns = [
         billing.paystack_webhook,
         name="billing-paystack-webhook",
     ),
-    path("admin/", admin.site.urls),
     path("health/", health, name="health"),
     path("ready/", readiness, name="readiness"),
     path("status/", operational_status, name="operational-status"),
     path("docs/", documentation, name="docs"),
     path(
-        "ingest/v1/<uuid:source_id>/",
-        IncomingWebhookView.as_view(),
-        name="webhook-ingest",
+        "api/v1/billing/catalog/", public_billing_catalog, name="public-billing-catalog"
     ),
-    path(
-        "ingest/v1/register-reference/",
-        RegisterReferenceView.as_view(),
-        name="reference-register",
-    ),
-    path("api/v1/", include("apps.webhooks.urls")),
+    *legacy_webhook_urlpatterns(),
+    path("", include("config.testing_workspace_urls")),
+    path("", include("config.studio_draft_urls")),
+    path("", include("config.destination_secret_urls")),
+    path("", include("config.dashboard_v3_urls")),
     *control_urlpatterns(),
-    path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]
+
+if settings.DEBUG:
+    urlpatterns.append(path("admin/", admin.site.urls))

@@ -9,11 +9,19 @@
 # The only required Coolify Environment Variables are DATABASE_URL,
 # DJANGO_SECRET_KEY and DJANGO_ALLOWED_HOSTS. All other values below are
 # deployment defaults; application-level settings live in config/settings.py.
+# Native Coolify PostgreSQL: set HOOKSTRIDE_DB_NETWORK_EXTERNAL=true
+# and HOOKSTRIDE_DB_CA_PATH to its public CA.
+# Other Linux deployments keep the defaults (host public CA bundle).
 x-app-env: &app-env
+  HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED: "${HOOKSTRIDE_CONTROL_V1_COMPAT_ENABLED:-1}"
   DATABASE_URL: ${DATABASE_URL:?}
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
   DJANGO_DEBUG: "0"
+  # Use a unique alias on private networks, not a shared Coolify service name.
+  CELERY_BROKER_URL: "redis://hookstride-production-redis:6379/0"
+  CELERY_RESULT_BACKEND: "redis://hookstride-production-redis:6379/1"
+  CACHE_URL: "redis://hookstride-production-redis:6379/2"
   HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.com}"
   # Django config/settings.py owns proxy trust, HTTPS, cookies and HSTS defaults.
   POSTGRES_CONN_MAX_AGE: "0"
@@ -38,6 +46,7 @@ x-app-env: &app-env
   PAYSTACK_WEBHOOK_SECRET: "${PAYSTACK_WEBHOOK_SECRET:-}"
   # Explicit trusted proxy peers; encrypted destination writes require a private keyring.
   TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-}"
+  HOOKSTRIDE_LOGIN_METADATA_SECRET: "${HOOKSTRIDE_LOGIN_METADATA_SECRET:-}"
   WEBHOOK_SIGNING_KEYS: "${WEBHOOK_SIGNING_KEYS:-}"
   WEBHOOK_SIGNING_ACTIVE_KEY_ID: "${WEBHOOK_SIGNING_ACTIVE_KEY_ID:-k1}"
   WEBHOOK_SIGNING_WRITE_MODE: "${WEBHOOK_SIGNING_WRITE_MODE:-encrypted}"
@@ -54,7 +63,6 @@ x-app-env: &app-env
   # Explicitly preserve public legacy receivers during the production migration.
   # Keep the dev worker strict; Squid still blocks private/metadata targets.
   WEBHOOK_EGRESS_LEGACY_DESTINATIONS: "1"
-  RAPIDAPI_ENABLED: "0"
 
 x-app: &app
   build:
@@ -79,16 +87,24 @@ services:
       retries: 10
     restart: unless-stopped
     networks:
-      default: {}
-      backend: {}
+      default:
+        aliases: [hookstride-production-redis]
+      backend:
+        aliases: [hookstride-production-redis]
 
   migrate:
     <<: *app
+    networks: [default, coolify]
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     restart: "no"
     command: ["python", "manage.py", "migrate", "--noinput"]
 
   api:
     <<: *app
+    networks: [default, coolify]
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     environment:
       <<: *app-env
       POSTGRES_CONN_MAX_AGE: "60"
@@ -134,6 +150,8 @@ services:
 
   worker:
     <<: *app
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     stop_grace_period: 45s
     environment:
       <<: *app-env
@@ -177,6 +195,8 @@ services:
         condition: service_healthy
 
   database-gateway:
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     build:
       context: .
       dockerfile: Dockerfile
@@ -190,6 +210,7 @@ services:
       - no-new-privileges:true
     networks:
       proxy_uplink: {}
+      coolify: {}
       egress:
         ipv4_address: 10.240.242.4
     # Default verifies SQL/TLS. Idle mode checks the listener here; worker SQL
@@ -203,6 +224,9 @@ services:
 
   delivery-recovery:
     <<: *app
+    networks: [default, coolify]
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     environment:
       <<: *app-env
       PGCONNECT_TIMEOUT: "5"
@@ -215,6 +239,9 @@ services:
 
   beat:
     <<: *app
+    networks: [default, coolify]
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     command:
       [
         "celery",
@@ -254,6 +281,10 @@ services:
       start_period: 30s
 
 networks:
+  # Default is a project-scoped bridge, so remote DB users and CI need no
+  # pre-existing Coolify network. Opt in to the native DB network at deployment.
+  coolify:
+    external: ${HOOKSTRIDE_DB_NETWORK_EXTERNAL:-false}
   default:
     driver: bridge
   proxy_uplink:

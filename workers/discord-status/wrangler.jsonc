@@ -1,0 +1,36 @@
+{
+  "name": "hookstride-discord-status",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "STATUS_RELAY",
+        "class_name": "StatusRelay"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "StatusRelay"
+      ]
+    }
+  ],
+  "secrets": {
+    "required": [
+      "DISCORD_STATUS_WEBHOOK_URL"
+    ]
+  },
+  "observability": {
+    "enabled": true
+  }
+}

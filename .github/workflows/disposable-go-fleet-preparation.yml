@@ -1,0 +1,129 @@
+name: Disposable Go fleet preparation
+on:
+  push:
+    branches: ['**']
+    paths:
+      - .github/workflows/disposable-go-fleet-preparation.yml
+      - apps/controlplane/go_fleet_preparation.py
+      - apps/controlplane/go_project_sync.py
+      - apps/controlplane/go_fleet_commission.py
+      - apps/webhooks/migrations/**
+      - tests/test_go_project_sync.py
+      - apps/controlplane/management/commands/prepare_go_fleet.py
+      - tests/test_go_fleet_preparation.py
+      - dataplane/**
+permissions:
+  contents: read
+concurrency:
+  group: go-fleet-preparation-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  fleet-preparation:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      django:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-fixture-only
+          POSTGRES_DB: hookstride_django_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_django_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      go:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-fixture-only
+          POSTGRES_DB: hookstride_data_plane_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_data_plane_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - name: Verify GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - run: uv sync --frozen --all-groups
+      - name: Build disposable Go fixture
+        working-directory: dataplane
+        run: go build -o "$RUNNER_TEMP/hookstride-go-fleet" .
+      - name: Verify fleet preparation across both PostgreSQL databases
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          GO_PORT: ${{ job.services.go.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_TEST_BINARY="$RUNNER_TEMP/hookstride-go-fleet"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/fleet.xml" tests/test_go_fleet_preparation.py
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "fleet.xml").findall(".//testcase")
+          assert len(cases) == 2 and all(len(case) == 0 for case in cases), "fleet fixture did not pass"
+          PY
+      - name: Verify database-enforced environment and scope boundaries
+        working-directory: dataplane
+        env:
+          GO_PORT: ${{ job.services.go.ports[5432] }}
+        run: |
+          set -euo pipefail
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
+          go test -json -count=1 -run '^Test(ProjectExecutionEnvironmentFoundation|NonProductionCannotUseLegacyWorkspaceAccounting|DatabaseKeyScopePolicy|RestrictedKeyHTTPBoundaries|DestinationTransportFoundation|PollingStreamFoundation|TestingBudgetIsolation|InboundReceiptAcceptanceTimestamp)$' . > "$RUNNER_TEMP/dashboard-db.jsonl" || { cat "$RUNNER_TEMP/dashboard-db.jsonl"; exit 1; }
+          cat "$RUNNER_TEMP/dashboard-db.jsonl"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          events = [json.loads(line) for line in (Path(os.environ["RUNNER_TEMP"]) / "dashboard-db.jsonl").read_text().splitlines()]
+          expected = {
+              "TestProjectExecutionEnvironmentFoundation",
+              "TestNonProductionCannotUseLegacyWorkspaceAccounting",
+              "TestDatabaseKeyScopePolicy",
+              "TestRestrictedKeyHTTPBoundaries",
+              "TestDestinationTransportFoundation",
+              "TestPollingStreamFoundation",
+              "TestTestingBudgetIsolation",
+              "TestInboundReceiptAcceptanceTimestamp",
+          }
+          passed = {event.get("Test") for event in events if event["Action"] == "pass"}
+          assert expected <= passed, "A required PostgreSQL test did not pass"
+          assert not any(event["Action"] == "skip" for event in events), "Unexpected skip"
+          PY
+      - name: Rehearse legacy credential and project synchronization
+        env:
+          DJANGO_PORT: ${{ job.services.django.ports[5432] }}
+          GO_PORT: ${{ job.services.go.ports[5432] }}
+          DJANGO_DEBUG: "1"
+          POSTGRES_CONN_MAX_AGE: "0"
+        run: |
+          set -euo pipefail
+          export DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${DJANGO_PORT}/hookstride_django_fixture?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:disposable-fixture-only@127.0.0.1:${GO_PORT}/hookstride_data_plane_test?sslmode=disable"
+          export HOOKSTRIDE_DATA_PLANE_TEST_BINARY="$RUNNER_TEMP/hookstride-go-fleet"
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/dashboard-sync.xml" \
+            tests/test_go_project_sync.py::test_django_configuration_controls_go_intake \
+            tests/test_go_project_sync.py::test_source_scope_and_eligibility
+          uv run python - <<'PY'
+          import os
+          from pathlib import Path
+          from xml.etree.ElementTree import parse
+          cases = parse(Path(os.environ["RUNNER_TEMP"]) / "dashboard-sync.xml").findall(".//testcase")
+          assert len(cases) == 2 and all(len(case) == 0 for case in cases), "sync fixture did not pass"
+          PY

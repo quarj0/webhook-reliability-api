@@ -18,6 +18,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework.exceptions import ValidationError
 
+from apps.billing.workspace_entitlements import can_invite, lock_workspace, require_team_invitations
 from apps.controlplane.models import (
     AccountMembership,
     EmailChallenge,
@@ -28,7 +29,8 @@ from apps.controlplane.models import (
 from apps.webhooks.models import Account, Project
 
 logger = logging.getLogger(__name__)
-CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+NUMERIC_CODE_ALPHABET = "0123456789"
+LEGACY_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 8
 CHALLENGE_DURATION = timedelta(minutes=10)
 INVITE_DURATION = timedelta(days=7)
@@ -54,11 +56,15 @@ def throttle(key, *, seconds):
     return cache.add(key, "1", timeout=seconds)
 
 
-def _mail(to, subject, body, *, html=None):
+def _mail(to, subject, body, *, html=None, invitation=False):
     """Send HTML alongside a plain-text fallback; never log code or response body."""
     key = getattr(settings, "RESEND_API_KEY", "")
     sender = getattr(settings, "AUTH_EMAIL_FROM", "")
     if not key or not sender:
+        if invitation:
+            raise ValidationError({
+                "detail": "Invitation email service unavailable. Try again later.",
+            })
         raise ImproperlyConfigured("RESEND_API_KEY and AUTH_EMAIL_FROM are required.")
     payload = {"from": sender, "to": [to], "subject": subject, "text": body}
     if html is not None:
@@ -71,7 +77,24 @@ def _mail(to, subject, body, *, html=None):
             timeout=10.0,
         )
         response.raise_for_status()
-    except httpx.HTTPError as exc:
+        if invitation:
+            # A successful HTTP exchange alone is not a provider acceptance receipt.
+            receipt = response.json()
+            message_id = receipt.get("id") if isinstance(receipt, dict) else None
+            if not isinstance(message_id, str):
+                raise ValueError("Missing invitation email acceptance receipt")
+            parsed_id = uuid.UUID(message_id)
+            if str(parsed_id) != message_id or parsed_id.int == 0:
+                raise ValueError("Invalid invitation email acceptance receipt")
+    except (httpx.HTTPError, ValueError) as exc:
+        if invitation:
+            logger.warning("Invitation email acceptance not confirmed (%s)", type(exc).__name__)
+            raise ValidationError({
+                "detail": "Invitation email acceptance could not be confirmed. "
+                "Refresh the roster before retrying.",
+            }) from None
+        if not isinstance(exc, httpx.HTTPError):
+            raise
         logger.warning("Authentication email delivery failed (%s)", type(exc).__name__)
         raise ValidationError("Could not send verification email. Try again.") from None
 
@@ -83,9 +106,8 @@ def registered_user(email):
     user = User.objects.filter(username__iexact=address, is_active=True).first()
     if user is None:
         return None
-    if not AccountMembership.objects.filter(
-        user=user, is_active=True, account__is_active=True
-    ).exists():
+    # Retirement removes workspace access, not the registered identity.
+    if not AccountMembership.objects.filter(user=user, is_active=True).exists():
         return None
     return user
 
@@ -141,7 +163,7 @@ def issue_code(*, email, workspace_name="", request=None):
         raise ValidationError("Workspace name is too long.")
     _limit_email_code_request(address=address, request=request)
 
-    code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+    code = "".join(secrets.choice(NUMERIC_CODE_ALPHABET) for _ in range(CODE_LENGTH))
     # A new request revokes every previously unconsumed code for this email.
     EmailChallenge.objects.filter(
         email=address,
@@ -179,8 +201,10 @@ def consume_code(*, challenge_id, code):
         if challenge.used_at or challenge.expires_at <= now or challenge.attempts >= 5:
             raise ValidationError("Invalid or expired code.")
         challenge.attempts += 1
-        valid_format = len(code) == CODE_LENGTH and all(
-            c in CODE_ALPHABET for c in code
+        # Old alphanumeric codes can still finish sign-in until their original expiry.
+        valid_format = len(code) == CODE_LENGTH and (
+            all(c in NUMERIC_CODE_ALPHABET for c in code)
+            or all(c in LEGACY_CODE_ALPHABET for c in code)
         )
         correct = valid_format and hmac.compare_digest(
             digest(f"{challenge.email}:{code}"), challenge.code_digest
@@ -193,6 +217,20 @@ def consume_code(*, challenge_id, code):
     if not correct:
         raise ValidationError("Invalid or expired code.")
     return challenge
+
+
+def lock_verified_email_user(user, challenge):
+    """Must run inside the identity issuance transaction, after code consumption."""
+    user = get_user_model().objects.select_for_update().filter(
+        pk=user.pk, is_active=True, username__iexact=challenge.email,
+        email__iexact=challenge.email,
+    ).first()
+    if user is None or not EmailChallenge.objects.filter(
+        pk=challenge.pk, used_at__isnull=False, expires_at__gt=timezone.now(),
+    ).exists():
+        raise ValidationError("Invalid or expired code.")
+    return user
+
 
 
 def _provision_workspace(user, name):
@@ -277,7 +315,10 @@ def verified_user(
     return user
 
 
+@transaction.atomic
 def send_invitation(*, account, email, role, invited_by, base_url):
+    lock_workspace(account.pk, require_active=True)
+    require_team_invitations(account.pk)
     if role not in {
         AccountMembership.Role.ADMIN,
         AccountMembership.Role.DEVELOPER,
@@ -311,6 +352,7 @@ def send_invitation(*, account, email, role, invited_by, base_url):
                 "emails/invitation.html",
                 {"workspace_name": account.name, "role": role, "invitation_url": invitation_url},
             ),
+            invitation=True,
         )
     except Exception:
         invitation.delete()
@@ -326,10 +368,24 @@ def send_invitation(*, account, email, role, invited_by, base_url):
 
 
 @transaction.atomic
-def accept_invitation(*, token, user):
+def accept_invitation(*, token, user, authorize=None):
+    # Match the current user -> workspace mutation order, including verified
+    # sign-up callers that have no existing control bearer. Never use stale email.
+    user = get_user_model().objects.select_for_update(no_key=True).filter(
+        pk=user.pk, is_active=True,
+    ).first()
+    if user is None:
+        raise ValidationError("This invitation cannot be accepted by an inactive user.")
+    token_digest = digest(token)
+    account_id = WorkspaceInvitation.objects.filter(token_digest=token_digest).values_list(
+        "account_id", flat=True,
+    ).first()
+    if account_id is None:
+        raise ValidationError("This invitation is invalid or already used.")
+    lock_workspace(account_id, require_active=True)
     invitation = (
         WorkspaceInvitation.objects.select_for_update()
-        .filter(token_digest=digest(token))
+        .filter(token_digest=token_digest, account_id=account_id)
         .first()
     )
     if not invitation or invitation.revoked_at or invitation.accepted_at:
@@ -338,6 +394,14 @@ def accept_invitation(*, token, user):
         raise ValidationError("This invitation has expired.")
     if email_address(user.email) != email_address(invitation.email):
         raise ValidationError("This invitation was sent to a different email.")
+    if not can_invite(invitation.account_id):
+        raise ValidationError("Workspace invitations require Team or Flex.")
+    if authorize is not None:
+        # API-only original session check occurs after the actual workspace and
+        # invitation locks, immediately before any membership mutation.
+        authorize(user, invitation)
+    if invitation.expires_at <= timezone.now():
+        raise ValidationError("This invitation has expired.")
     membership, created = AccountMembership.objects.get_or_create(
         user=user,
         account=invitation.account,

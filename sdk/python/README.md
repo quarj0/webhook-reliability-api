@@ -1,0 +1,64 @@
+# Hookstride SDK for Python
+
+Send webhook events from a Python backend and verify signed Hookstride deliveries. The SDK supports Python 3.11 and later, has no runtime dependencies, and uses the distribution name `hookstride-sdk`. It is separate from the [Hookstride CLI](https://pypi.org/project/hookstride-cli/).
+
+## Install
+
+```sh
+python -m pip install hookstride-sdk
+```
+
+The import name is `hookstride`. See the [developer quickstart](https://hookstride.com/docs#quickstart) to create a project delivery API key and a destination.
+
+## Send an event
+
+```python
+import os
+
+from hookstride import Hookstride
+
+client = Hookstride(os.environ["HOOKSTRIDE_API_KEY"])
+result = client.send_event(
+    endpoint=os.environ["HOOKSTRIDE_DESTINATION_ID"],
+    event_type="order.paid",
+    payload={"order_id": "ord_123"},
+    idempotency_key="order-paid:ord_123",
+)
+
+print(result.event["id"])
+```
+
+Use a destination from the same project as the API key. A returned event ID means Hookstride accepted the event, not that your destination received it. `result.created` is false when the same event was already accepted. If a submission times out, retry with the same idempotency key and unchanged data; conflicting reuse raises `HookstrideError` with HTTP status 409. The client is synchronous and does not retry automatically.
+
+## Verify a signed webhook
+
+Verify the original body bytes before decoding or re-serializing JSON. This FastAPI example authenticates the default Hookstride envelope. FastAPI is a dependency of the example, not of the SDK.
+
+```python
+import os
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from hookstride import verify_delivery
+
+app = FastAPI()
+
+
+@app.post("/webhooks/hookstride", status_code=204)
+async def receive_hookstride(request: Request) -> Response:
+    event = verify_delivery(
+        body=await request.body(),
+        timestamp=request.headers.get("X-Webhook-Timestamp"),
+        signature=request.headers.get("X-Webhook-Signature"),
+        webhook_id=request.headers.get("X-Webhook-Id"),
+        signing_secret=os.environ["HOOKSTRIDE_SIGNING_SECRET"],
+    )
+    if event is None:
+        raise HTTPException(status_code=401, detail="Invalid webhook signature")
+
+    # In your application, record event["id"] and apply the change atomically.
+    return Response(status_code=204)
+```
+
+The verifier accepts timestamps within five minutes by default. Use the destination signing secret on the receiver, not the project delivery API key. For raw or mapped payloads, use `verify_signature` to authenticate the bytes. If your handler needs an event ID for deduplication, include `event.id` in the signed payload mapping; the ID header alone is not authenticated for raw or mapped payloads.
+
+Read the [receiving guide](https://hookstride.com/docs#receive-webhooks) for header details and payload formats. The Python SDK is licensed under MIT.

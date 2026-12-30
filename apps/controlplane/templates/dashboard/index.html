@@ -22,6 +22,7 @@
     <div class="console-content">
       <header class="console-topbar"><div><span class="topbar-eyebrow">YOUR WORKSPACE</span><strong>{{ project.name }}</strong></div><div class="topbar-links"><a href="{% url 'docs' %}">API docs ↗</a><form method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button type="submit">Sign out</button></form></div></header>
       <main id="main" class="console-main">
+        {% include "dashboard/invite_handoff.html" %}
         <section id="overview" class="console-hero">
           <div><span class="hero-eyebrow">DEVELOPER DASHBOARD</span><h1>Make every event count<span>.</span></h1><p>Send events from any application—booking confirmations, message notifications, task updates, device alerts and more. Hookstride reliably delivers webhooks to your backend services.</p></div>
           <div class="hero-side"><span class="pill"><i></i> {{ project.name }} project</span>{% if projects|length > 1 %}<form method="get" action="{% url 'console' %}"><label for="project-select">Switch project</label><select id="project-select" name="project" onchange="this.form.submit()">{% for item in projects %}<option value="{{ item.id }}"{% if item.id == project.id %} selected{% endif %}>{{ item.account.name }} · {{ item.name }}</option>{% endfor %}</select></form>{% endif %}
@@ -255,8 +256,9 @@
                 <div class="list-item connection-item">
                   <span class="item-icon">⇄</span>
                   <div class="item-main"><strong>{{ source.name }}</strong><span>{{ source.provider }} · {{ source.routing }} · {% if source.is_active %}Active{% else %}Inactive — setup required or paused{% endif %}</span>
-                    <code id="source-url-{{ source.id }}">{{ base_url }}/ingest/v1/{{ source.id }}/</code>
-                    {% if can_write and source.provider != "custom" %}
+                    {% if source.ingest_url %}<code id="source-url-{{ source.id }}">{{ source.ingest_url }}</code>
+                    {% else %}<small>Go ingress URL unavailable.</small>{% endif %}
+                    {% if can_write and source.provider != "custom" and not source.uses_go %}
                     <details class="routing-advanced">
                       <summary>{% if source.is_active %}Replace provider signing secret{% else %}Finish setup: enter provider signing secret{% endif %}</summary>
                       <form method="post" action="{% url 'console-source-secret' %}" class="card-form">
@@ -270,7 +272,7 @@
                     </details>
                     {% endif %}
                   </div>
-                  <button class="copy-btn" data-copy="source-url-{{ source.id }}" type="button">Copy URL</button>
+                  {% if source.ingest_url %}<button class="copy-btn" data-copy="source-url-{{ source.id }}" type="button">Copy URL</button>{% endif %}
                 </div>
               {% empty %}<div class="empty-state">No connected sources yet.</div>{% endfor %}</div>
             </section>
@@ -282,7 +284,7 @@
                   {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
                   <h3>Event rule</h3>
                   <label><span>Source</span><select name="source_id" required>
-                    {% for source in sources %}{% if source.routing == "rules" %}<option value="{{ source.id }}">{{ source.name }}</option>{% endif %}{% endfor %}
+                    {% for source in sources %}{% if source.routing == "rules" and not source.uses_go %}<option value="{{ source.id }}">{{ source.name }}</option>{% endif %}{% endfor %}
                   </select></label>
                   <label><span>Destination</span><select name="endpoint_id" required>{% for endpoint in ready_endpoints %}<option value="{{ endpoint.id }}">{{ endpoint.name }}</option>{% endfor %}</select></label>
                   <label><span>Event type</span><input name="event_pattern" maxlength="160" value="*" placeholder="order.*"></label>
@@ -292,7 +294,7 @@
                 <form method="post" action="{% url 'console-binding-create' %}" class="card-form">
                   {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
                   <h3>Trusted reference</h3><p>Register a reference before its external event is created.</p>
-                  <label><span>Source</span><select name="source_id" required>{% for source in sources %}{% if source.routing == "reference" %}<option value="{{ source.id }}">{{ source.name }}</option>{% endif %}{% endfor %}</select></label>
+                  <label><span>Source</span><select name="source_id" required>{% for source in sources %}{% if source.routing == "reference" and not source.uses_go %}<option value="{{ source.id }}">{{ source.name }}</option>{% endif %}{% endfor %}</select></label>
                   <label><span>Destination</span><select name="endpoint_id" required>{% for endpoint in ready_endpoints %}<option value="{{ endpoint.id }}">{{ endpoint.name }}</option>{% endfor %}</select></label>
                   <label><span>Unique reference</span><input name="reference" maxlength="255" placeholder="ORDER-2026-001" required></label>
                   <button type="submit" class="action-button">Assign reference <span>→</span></button>
@@ -318,7 +320,7 @@
               {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
               <div class="connection-fields">
                 <label><span>Incoming source</span><select name="source_id" required>
-                  {% for source in sources %}{% if source.routing == "reference" %}
+                  {% for source in sources %}{% if source.routing == "reference" and not source.uses_go %}
                     <option value="{{ source.id }}">{{ source.name }}</option>
                   {% endif %}{% endfor %}
                 </select></label>

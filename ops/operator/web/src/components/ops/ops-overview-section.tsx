@@ -17,9 +17,7 @@ export function OpsOverviewSection({
   snapshot,
   days,
   attentionItems,
-  openFailedCount,
   openSupportCount,
-  handoffCount,
   flaggedRefundCount,
   maxAccepted,
   onNavigate,
@@ -27,9 +25,7 @@ export function OpsOverviewSection({
   snapshot: OpsOverviewSnapshot;
   days: PeriodDays;
   attentionItems: AttentionItem[];
-  openFailedCount: number;
   openSupportCount: number;
-  handoffCount: number;
   flaggedRefundCount: number;
   maxAccepted: number;
   onNavigate: (view: OpsView) => void;
@@ -42,15 +38,15 @@ export function OpsOverviewSection({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
           <div>
             <h2 className="m-0 text-xs font-semibold">Needs attention</h2>
-            <p className="m-0 text-xs text-zinc-500">Live items across incidents, support handoffs, DLQ failures, backups and billing.</p>
+            <p className="m-0 text-xs text-zinc-500">Verified aggregate support, backup and billing signals. Incident and detailed delivery coverage is not connected.</p>
           </div>
-          <StatusPill tone={attentionItems.length ? 'amber' : 'emerald'}>
-            {attentionItems.length ? `${attentionItems.length} to review` : 'All clear'}
+          <StatusPill tone={attentionItems.length ? 'amber' : 'default'}>
+            {attentionItems.length ? `${attentionItems.length} to review` : 'Partial coverage'}
           </StatusPill>
         </div>
         <div>
           {attentionItems.length === 0 ? (
-            <div className="px-4 py-3 font-mono text-xs text-zinc-400">No issues flagged by operational checks.</div>
+            <div className="px-4 py-3 font-mono text-xs text-zinc-400">No flags in the available aggregate checks. Additional checks are not connected.</div>
           ) : (
             attentionItems.map(item => (
               <div key={item.tag + item.msg} className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800/70 px-4 py-2.5 last:border-b-0">
@@ -72,18 +68,18 @@ export function OpsOverviewSection({
       </Panel>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard label="Accepted events" value={numFmt.format(delivery.accepted)} meta={`${days}d window`} />
+        <KpiCard label="Accepted events" value={numFmt.format(delivery.accepted)} meta={`${days}d · Django records only`} />
         <KpiCard label="Delivered" value={numFmt.format(delivery.delivered)} meta={delivery.success_rate == null ? 'No completed events' : `${delivery.success_rate}% success rate`} />
-        <KpiCard label="Permanent failures" value={numFmt.format(delivery.failed)} meta={`${openFailedCount} logged for diagnostics`} />
-        <KpiCard label="Open support" value={numFmt.format(openSupportCount)} meta={`${handoffCount} awaiting human`} />
+        <KpiCard label="Permanent failures" value={numFmt.format(delivery.failed)} meta={"Retained Django records only"} />
+        <KpiCard label="Open support" value={numFmt.format(openSupportCount)} meta={"Open tickets from current API"} />
       </div>
 
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
           <div>
-            <h3 className="m-0 text-xs font-semibold">Webhook delivery by acceptance date</h3>
+            <h3 className="m-0 text-xs font-semibold">Webhook delivery by acceptance date (Django records)</h3>
             <p className="m-0 text-xs text-zinc-500">
-              {numFmt.format(delivery.waiting)} waiting · Retained history up to {snapshot.retention_days} days.
+              {numFmt.format(delivery.waiting)} waiting · Legacy retained history up to {snapshot.retention_days} days.
             </p>
           </div>
           <div className="flex items-center gap-3 font-mono text-[11px] text-zinc-400">

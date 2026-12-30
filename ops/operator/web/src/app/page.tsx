@@ -8,6 +8,6 @@ export const metadata: Metadata = {
 
 export default function OpsHomePage() {
   return (
-    <HookstrideOpsDashboard environmentLabel="Production" liveMode={false} />
+    <HookstrideOpsDashboard environmentLabel="Production" />
   );
 }

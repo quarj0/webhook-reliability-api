@@ -136,11 +136,101 @@ def columns(connection):
     ).fetchall()
 
 
+# pg_dump can expand a varchar-array-to-text-array cast into per-element casts.
+# Recognize only the observed built-in enum checks and their exact members.
+# Do not normalize arbitrary expressions, identifiers, types, operators or flags.
+_BUILTIN_ENUM_CHECKS = {
+    ("alerts_projectalertchannel", "alert_channel_kind_valid"): (
+        "kind", ("email", "webhook", "slack", "discord", "teams", "pagerduty"),
+    ),
+    ("alerts_recoveryalertoutbox", "alert_recovery_kind_valid"): (
+        "kind", ("circuit_opened", "delivery_recovered"),
+    ),
+    ("ingress_testingworkspacedestination", "testing_destination_signing_protocol"): (
+        "signing_protocol", ("legacy", "standard"),
+    ),
+    ("ingress_testingworkspaceroute", "testing_route_payload_format"): (
+        "payload_format", ("envelope", "raw", "mapped"),
+    ),
+    ("ingress_testingworkspacesimulationattempt", "testing_attempt_kind_valid"): (
+        "kind", ("retry", "manual", "auto_recovery", "auto_sweep"),
+    ),
+    ("webhooks_endpoint", "wh_endpoint_auto_replay_trigger_valid"): (
+        "auto_replay_trigger", ("successful_delivery", "scheduled_sweeps"),
+    ),
+    ("webhooks_endpoint", "wh_endpoint_signing_protocol_valid"): (
+        "signing_protocol", ("hookstride_hmac", "standard_webhooks"),
+    ),
+    ("destinations_destinationsecretchallenge", "dest_stepup_operation"): (
+        "operation", ("reveal", "rotate"),
+    ),
+}
+
+
+# Exact restored rendering observed for the combined auth foundation's
+# enterprise contract guard. Preserve the non-empty reference AND the full
+# ordered status predicate; no generic expression/cast rewriting.
+_ENTERPRISE_REFERENCE_STATUS = (
+    "CHECK (((NOT ((reference)::text = ''::text)) AND ((status)::text = ANY "
+    "((ARRAY['approved'::character varying, 'revoked'::character varying, "
+    "'superseded'::character varying])::text[]))))",
+    "CHECK (((NOT ((reference)::text = ''::text)) AND ((status)::text = ANY "
+    "(ARRAY[('approved'::character varying)::text, ('revoked'::character varying)::text, "
+    "('superseded'::character varying)::text]))))",
+)
+
+
+# Exact restored rendering for the destination secret challenge guard.
+# The attempts bound is integral to the check, not a separate relaxed enum.
+_STEPUP_METHOD_ATTEMPTS = (
+    "CHECK (((attempts <= 5) AND ((method)::text = ANY "
+    "((ARRAY['totp'::character varying, 'email'::character varying])::text[]))))",
+    "CHECK (((attempts <= 5) AND ((method)::text = ANY "
+    "(ARRAY[('totp'::character varying)::text, ('email'::character varying)::text]))))",
+)
+
+
+def canonical_constraint(table, name, definition):
+    if ((table, name) == (
+            "billing_workspaceenterprisecontract", "enterprise_contract_reference_status",
+        )
+            and definition == _ENTERPRISE_REFERENCE_STATUS[1]):
+        definition = _ENTERPRISE_REFERENCE_STATUS[0]
+    if ((table, name) == (
+            "destinations_destinationsecretchallenge", "dest_stepup_method_attempts",
+        )
+            and definition == _STEPUP_METHOD_ATTEMPTS[1]):
+        definition = _STEPUP_METHOD_ATTEMPTS[0]
+    rule = _BUILTIN_ENUM_CHECKS.get((table, name))
+    if rule is not None:
+        column, values = rule
+        literals = ", ".join(f"'{value}'::character varying" for value in values)
+        expanded = ", ".join(f"('{value}'::character varying)::text" for value in values)
+        array_cast = f"CHECK ((({column})::text = ANY ((ARRAY[{literals}])::text[])))"
+        element_cast = f"CHECK ((({column})::text = ANY (ARRAY[{expanded}])))"
+        if definition == element_cast:
+            definition = array_cast
+    return table, name, definition
+
+
 def integrity_definitions(connection):
+    # PostgreSQL 18 represents NOT NULL as catalog constraints, unlike 17.
+    # Column nullability is already compared in columns(). Reject unvalidated
+    # or unenforced NOT NULL on 18 instead of treating it as an equivalent.
+    if connection.info.server_version >= 180000:
+        invalid = connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM pg_constraint c "
+            "JOIN pg_class a ON a.oid=c.conrelid "
+            "JOIN pg_namespace n ON n.oid=a.relnamespace "
+            "WHERE n.nspname='public' AND c.contype='n' "
+            "AND (NOT c.convalidated OR NOT c.conenforced OR c.connoinherit))"
+        ).fetchone()[0]
+        if invalid:
+            raise CheckFailed("Unsupported NOT NULL constraint state.")
     constraints = connection.execute(
         "SELECT a.relname,c.conname,pg_get_constraintdef(c.oid) FROM pg_constraint c "
         "JOIN pg_class a ON a.oid=c.conrelid JOIN pg_namespace n ON n.oid=a.relnamespace "
-        "WHERE n.nspname='public' ORDER BY 1,2"
+        "WHERE n.nspname='public' AND c.contype<>'n' ORDER BY 1,2"
     ).fetchall()
     indexes = connection.execute(
         "SELECT tablename,indexname,indexdef FROM pg_indexes WHERE schemaname='public' "
@@ -151,7 +241,7 @@ def integrity_definitions(connection):
         "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' "
         "AND c.relkind IN ('v','m') ORDER BY 1"
     ).fetchall()
-    return constraints, indexes, views
+    return [canonical_constraint(*row) for row in constraints], indexes, views
 
 
 def signing_keys(connection):

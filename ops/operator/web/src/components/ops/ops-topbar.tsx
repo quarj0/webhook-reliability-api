@@ -7,7 +7,7 @@ import type { OpsView, PeriodDays } from './ops-types';
 export function OpsTopbar({
   view,
   days,
-  liveMode,
+  reportReady,
   environmentLabel,
   autoRefresh,
   onToggleSidebar,
@@ -18,7 +18,7 @@ export function OpsTopbar({
 }: {
   view: OpsView;
   days: PeriodDays;
-  liveMode: boolean;
+  reportReady: boolean;
   environmentLabel: string;
   autoRefresh: boolean;
   onToggleSidebar: () => void;
@@ -50,7 +50,7 @@ export function OpsTopbar({
               ☰
             </button>
             <h1 className="m-0 text-[15px] font-semibold tracking-tight">{VIEW_META[view].title}</h1>
-            <StatusPill tone={liveMode ? 'emerald' : 'indigo'}>{liveMode ? environmentLabel : 'Preview mode'}</StatusPill>
+            <StatusPill tone={reportReady ? 'emerald' : 'amber'}>{environmentLabel} · {reportReady ? (view==='delivery'?'Live overview':'Live report') : 'Report unavailable'}</StatusPill>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -89,7 +89,8 @@ export function OpsTopbar({
             <button
               type="button"
               onClick={exportCsv}
-              className="rounded-lg border border-zinc-800 bg-[#111113] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-900"
+              disabled={!reportReady}
+              className="rounded-lg border border-zinc-800 bg-[#111113] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-900 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Export CSV
             </button>

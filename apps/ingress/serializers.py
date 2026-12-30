@@ -1,12 +1,16 @@
 """Strict project-scoped serializers for reusable webhook infrastructure."""
 
+from django.db import transaction
+from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
+from apps.billing.workspace_entitlements import require_plan_feature
 from apps.webhooks.models import Endpoint
 
-from .delivery_contracts import InvalidDeliveryContract, validate_field_map
+from .delivery_contracts import InvalidDeliveryContract, field_map_error_message, validate_field_map
 from .models import (
     EndpointDeliveryContract,
     EventRoute,
@@ -40,8 +44,21 @@ class IncomingSourceSerializer(serializers.ModelSerializer):
             )
         return value
 
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        project = instance.project
+        if lock_ingress_capacity(project):
+            instance = get_object_or_404(
+                IncomingSource.objects.select_for_update(), pk=instance.pk, project=project,
+            )
+            if not instance.is_active and validated_data.get("is_active", False):
+                require_ingress_slot(project, "source")
+        return super().update(instance, validated_data)
+
 
 class IncomingSourceCreateSerializer(IncomingSourceSerializer):
+    # Do not inherit the expanded inventory enum on the legacy write surface.
+    provider = serializers.ChoiceField(choices=IncomingSource.Provider.choices)
     signing_secret = serializers.CharField(
         max_length=255, required=False, write_only=True, trim_whitespace=False
     )
@@ -51,6 +68,8 @@ class IncomingSourceCreateSerializer(IncomingSourceSerializer):
         read_only_fields = ["id", "created_at", "updated_at"]
 
     def validate(self, attrs):
+        if attrs["provider"] == IncomingSource.Provider.SHOPIFY:
+            raise serializers.ValidationError({"provider": "Set up Shopify in the Go dashboard."})
         # Stripe creates a whsec_ signing secret only after the destination
         # URL is registered. Permit a disabled source to reserve its URL first.
         if attrs["provider"] == IncomingSource.Provider.CUSTOM and attrs.get(
@@ -78,12 +97,16 @@ class IncomingSourceCreateSerializer(IncomingSourceSerializer):
             )
         return attrs
 
+    @transaction.atomic
     def create(self, validated_data):
         project = self.context["request"].auth.project
         secret = validated_data.pop("signing_secret", None)
         if validated_data["provider"] == IncomingSource.Provider.STRIPE and not secret:
             # An unconfigured Stripe source must never accept inbound events.
             validated_data["is_active"] = False
+        lock_ingress_capacity(project)
+        if validated_data.get("is_active", True):
+            require_ingress_slot(project, "source")
         return IncomingSource.objects.create(
             project=project,
             signing_secret=secret or new_source_secret(),
@@ -125,12 +148,22 @@ class RouteSerializer(serializers.ModelSerializer):
         )
 
     def validate(self, attrs):
+        if isinstance(self.initial_data, dict) and "conditions" in self.initial_data:
+            raise serializers.ValidationError({
+                "conditions": "Use the dashboard's typed condition route endpoint.",
+            })
+        if self.instance and self.instance.condition_pattern:
+            raise serializers.ValidationError({
+                "conditions": "This typed route cannot be changed through the legacy API.",
+            })
         source = attrs.get("source") or getattr(self.instance, "source", None)
         endpoint = attrs.get("endpoint") or getattr(self.instance, "endpoint", None)
         if source and endpoint and source.project_id != endpoint.project_id:
             raise serializers.ValidationError(
                 "Source and endpoint must belong to the same project."
             )
+        if source and source.uses_go:
+            raise serializers.ValidationError("Use the dashboard to configure Go source routing.")
         if source and source.routing != IncomingSource.Routing.RULES:
             raise serializers.ValidationError(
                 "Source uses reference routing, not rules."
@@ -153,6 +186,26 @@ class RouteSerializer(serializers.ModelSerializer):
                 {"match_path": "Use simple dotted JSON field names."}
             )
         return attrs
+
+
+    @transaction.atomic
+    def create(self, validated_data):
+        project = validated_data["source"].project
+        lock_ingress_capacity(project)
+        if validated_data.get("is_active", True):
+            require_ingress_slot(project, "route")
+        return super().create(validated_data)
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        project = instance.source.project
+        if lock_ingress_capacity(project):
+            instance = get_object_or_404(
+                EventRoute.objects.select_for_update(), pk=instance.pk, source__project=project,
+            )
+            if not instance.is_active and validated_data.get("is_active", False):
+                require_ingress_slot(project, "route")
+        return super().update(instance, validated_data)
 
 
 class ReferenceBindingSerializer(serializers.ModelSerializer):
@@ -285,7 +338,7 @@ class EndpointDeliveryContractSerializer(serializers.ModelSerializer):
         try:
             return validate_field_map(value)
         except InvalidDeliveryContract as exc:
-            raise serializers.ValidationError(str(exc)) from exc
+            raise serializers.ValidationError(field_map_error_message(exc)) from None
 
     def validate(self, attrs):
         mode = attrs.get(
@@ -310,6 +363,8 @@ class EndpointDeliveryContractSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         credential = validated_data.pop("credential", "")
         contract = EndpointDeliveryContract(**validated_data)
+        if contract.payload_format != EndpointDeliveryContract.Format.ENVELOPE:
+            require_plan_feature(contract.endpoint.project, "payload_transformations")
         if contract.auth_mode != EndpointDeliveryContract.Authentication.SIGNED:
             contract.set_credential(credential)
         contract.save()
@@ -317,6 +372,12 @@ class EndpointDeliveryContractSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         credential = validated_data.pop("credential", None)
+        payload_format = validated_data.get("payload_format", instance.payload_format)
+        field_map = validated_data.get("field_map", instance.field_map)
+        if payload_format != EndpointDeliveryContract.Format.ENVELOPE and (
+            payload_format != instance.payload_format or field_map != instance.field_map
+        ):
+            require_plan_feature(instance.endpoint.project, "payload_transformations")
         for field, value in validated_data.items():
             setattr(instance, field, value)
         if instance.auth_mode == EndpointDeliveryContract.Authentication.SIGNED:

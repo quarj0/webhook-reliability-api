@@ -24,7 +24,9 @@ failures, idempotent ingestion, searchable logs, delivery attempts and replay.
 Incoming routes support event-type patterns, exact field matching, trusted
 references and one-to-many delivery. An outbound fan-out API supports sending
 one business event to several destinations. Supported delivery formats include
-the standard envelope, raw JSON and bounded field mapping. The dashboard,
+the standard envelope, original JSON and declarative field mapping, where
+supported by the destination and project. Original JSON does not preserve
+upstream request bytes. The dashboard,
 API and CLI provide project, destination and delivery-management workflows.
 Free, Team and Flex offer free or prepaid usage without automatic overage
 billing. Explain Hookstride's actual features and plan limitations clearly.
@@ -337,12 +339,81 @@ that Custom automatically validates an unrelated provider's native signature.
 Incoming event routes can filter event types and optional exact fields;
 multiple matching rules may deliver to several destinations, within configured
 fan-out limits. Trusted reference bindings associate an event reference with
-an intended application. Destinations support a standard delivery envelope,
-a JSON representation of the upstream payload, and bounded custom field
-mapping. Each outgoing destination has a separate signing credential. The core
-outgoing API does not automatically fan out one submission to arbitrary
-destinations, and neither programmable transformation scripts nor upstream
-signature impersonation are available. Support must not claim otherwise.
+an intended application. Where the project and destination support formats,
+Delivery settings offers a signed standard envelope, the original data encoded
+as JSON without the envelope, and field maps built from JSON paths and fixed
+values. Mapping cannot execute user scripts. Hookstride signs the resulting
+body with that destination's own credential; it does not forward the upstream
+provider's signature. The core outgoing API does not automatically fan out one
+submission to arbitrary destinations.
 
 ## Security, privacy and legal policies
 The Security Policy, Privacy Policy, Terms of Service, Acceptable Use Policy, Cookies and Storage Policy, Billing and Refund Policy and Data Processing Addendum are available from the public website. For product-use questions, point users to the relevant current policy or customer help page. Never claim a policy or pricing term that is not published. For a suspected exposed key, direct the user to the appropriate secure API-key, Control-token, destination-signing or provider-verification controls and advise rotating or revoking the affected credential. For account takeover concerns and lost MFA, direct them to human account support. Support can explain public security safeguards and user controls but must not discuss private implementation, source code, deployment, databases, hosting providers or internal architecture.
+
+## SDK releases and browser JavaScript
+
+The [Language SDKs](/docs#language-sdks) section lists the available examples
+and their release status. A source preview is not a registry release. Only
+give an installation command from a documented, published package. The
+Hookstride CLI (`hookstride-cli`) is a separate terminal tool, not the Python
+SDK. For browser JavaScript, call your own backend and keep the project
+delivery API key server-side. The [HTTP quickstart](/docs#quickstart) is an
+integration path that does not require any SDK.
+
+## Dead-letter handling and automatic replay availability
+
+An ordinary retry occurs while a delivery still has attempts remaining.
+Manual replay starts another delivery from eligible retained history.
+Automatic replay after retry exhaustion is separate. A successful normal
+retry does not prove that automatic replay ran. Use the customer's actual
+Delivery settings and documented plan eligibility as evidence; if effective
+availability is not shown, say that it cannot be verified for this account.
+Do not claim a separate dead-letter queue or a replay attempt unless observed.
+
+## Integration options and supported providers
+Hookstride can verify incoming webhooks from **Paystack, Stripe, GitHub and signed Custom JSON**. Custom requires the documented signing format. For other providers, verify the event in your application first and send it through Hookstride’s outgoing API.
+
+You can also send your own events to HTTP destinations from any server language. Are you receiving events from a provider or sending events to another app?
+
+## Connecting an application
+Start with one event and one destination in a test project. Add the HTTPS address of the app that should receive the event as a destination.
+
+- **Receive a provider event** — If incoming connections are available, open Connections → Connect a sender, choose the provider and route it to that destination. Copy the incoming URL into the provider’s webhook settings and configure verification in the dashboard.
+- **Send your own event** — Use the outgoing API from your server with a project delivery key and the destination ID. Keep the key out of browser code and chat.
+
+Send a test event and check delivery activity for the receiver’s HTTP response. Which direction do you need help with?
+
+## Online store payment and order events
+For a store, start with the event that should trigger the next step.
+
+- **Receive payments** — Add your app’s HTTPS payment handler as a destination. If incoming connections are available, connect your payment provider to it and register the incoming URL with that provider. Verify the forwarded signature and confirm the payment amount, currency and order before fulfilment. Handle duplicates so one payment only fulfils one order.
+- **Notify another system** — After your server confirms payment, send an event such as `order.paid` through the outgoing API to a warehouse or notification service. Reuse the same idempotency key when retrying the same submission.
+
+Which payment provider are you using, or is your store sending its own events?
+
+## Server example for sending an order event
+For Node.js 18 or later, call this from server code after confirming payment. Pass the trusted API base URL from the quickstart, the authorization value, the destination UUID and a unique order ID. Build the authorization value on the server by joining `Bearer` and your project delivery key with a space.
+
+```js
+async function sendPaid(base, authorization, endpoint, orderId) {
+  const headers = new Headers()
+  headers.set('Authorization', authorization)
+  headers.set('Content-Type', 'application/json')
+  headers.set('Idempotency-Key', 'order-paid-' + orderId)
+  const response = await fetch(new URL('/api/v1/events/', base), {
+    method: 'POST',
+    redirect: 'error',
+    headers,
+    body: JSON.stringify({
+      endpoint,
+      event_type: 'order.paid',
+      payload: { order_id: orderId }
+    }),
+    signal: AbortSignal.timeout(10000)
+  })
+  if (!response.ok) throw new Error('Submission HTTP ' + response.status)
+  return response.status
+}
+```
+
+Use a test order first. Retry an uncertain submission with the same key and payload. Acceptance is separate from delivery. Check delivery activity and handle duplicate events in the receiver.

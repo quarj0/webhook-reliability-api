@@ -25,7 +25,7 @@ export function OpsSystemSection({
           <Panel key={String(name)} className="grid gap-2 p-4">
             <div className="flex items-center justify-between gap-2">
               <strong className="text-sm">{name}</strong>
-              <StatusPill tone={ok ? 'emerald' : 'rose'}>{ok ? 'Passing' : 'Failed'}</StatusPill>
+              <StatusPill tone={ok === true ? 'emerald' : ok === false ? 'rose' : 'default'}>{ok === true ? 'Passing' : ok === false ? 'Failed' : 'Unavailable'}</StatusPill>
             </div>
             <span className="text-xs text-zinc-500">{desc}</span>
           </Panel>
@@ -36,9 +36,9 @@ export function OpsSystemSection({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-4 py-3">
           <div>
             <h2 className="m-0 text-xs font-semibold">Encrypted R2 backup verification</h2>
-            <p className="m-0 text-xs text-zinc-500">Overdue threshold: 180 minutes (3 hours). Amber warning starts at 120 minutes.</p>
+            <p className="m-0 text-xs text-zinc-500">Daily backup verification marker. Overdue cutoff: 27 hours. Restore tests are separate.</p>
           </div>
-          <StatusPill tone={operations.backup.state === 'verified' ? (backupApproaching ? 'amber' : 'emerald') : 'rose'}>
+          <StatusPill tone={operations.backup.state === 'verified' ? (backupApproaching ? 'amber' : 'emerald') : operations.backup.state === 'overdue' ? 'rose' : 'default'}>
             {operations.backup.state === 'verified' ? (backupApproaching ? 'Approaching overdue' : 'Verified') : operations.backup.state}
           </StatusPill>
         </div>
@@ -47,7 +47,7 @@ export function OpsSystemSection({
             ['Verification state', operations.backup.state],
             ['Last verified at', operations.backup.verified_at ? `${timeFmt.format(new Date(operations.backup.verified_at))} UTC` : '—'],
             ['Age', backupAgeMin != null ? `${backupAgeMin} min` : '—'],
-            ['Overdue cutoff', '180 min (3 hours)'],
+            ['Overdue cutoff', '27 hours'],
           ].map(([k, v]) => (
             <div key={k} className="flex justify-between border-b border-zinc-800/70 px-4 py-2.5 text-[13px] last:border-b-0">
               <dt className="text-zinc-400">{k}</dt>

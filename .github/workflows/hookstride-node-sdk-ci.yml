@@ -1,0 +1,55 @@
+name: Hookstride Node SDK checks
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hookstride-package-sdk_node-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "24"]
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        working-directory: ${{ github.workspace }}
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Verify SDK contracts without network requests
+        working-directory: sdk/node
+        run: npm test
+      - name: Pack and import the SDK as an offline consumer
+        working-directory: sdk/node
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -r -- "$tmp"' EXIT
+          archive="$(npm pack --ignore-scripts --pack-destination "$tmp" --silent)"
+          test -n "$archive"
+          cd "$tmp"
+          printf '{"private":true,"type":"module"}\n' > package.json
+          npm install --offline --ignore-scripts --no-audit --no-fund --no-package-lock "./$archive"
+          test -f node_modules/@hookstride/node/index.d.ts
+          test ! -f node_modules/@hookstride/node/index.test.js
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            import { Hookstride, HookstrideError, verifyDelivery, verifySignature } from "@hookstride/node";
+            for (const item of [Hookstride, HookstrideError, verifyDelivery, verifySignature]) {
+              assert.equal(typeof item, "function");
+            }
+          '

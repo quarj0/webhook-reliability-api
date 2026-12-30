@@ -1,6 +1,7 @@
 """Public passwordless Control API; no password-based account endpoints."""
 
 from django.core.exceptions import ImproperlyConfigured
+from django.db import transaction
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -9,7 +10,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, ControlToken
 from apps.controlplane.serializers import (
     AuthTokenResponseSerializer,
     EmailCodeStartResponseSerializer,
@@ -18,11 +19,13 @@ from apps.controlplane.serializers import (
 )
 from apps.controlplane.views import _auth_payload, _issue_control_token
 from apps.security.mfa import has_mfa
-from apps.security.mfa_api import issue_api_challenge
+from apps.security.mfa_api import _issue_deferred_session, challenge_payload
+from apps.security.mfa_policy import deferred_enrollment
 from apps.security.passwordless import (
     consume_code,
     issue_code,
     issue_login_code,
+    lock_verified_email_user,
     registered_user,
     require_secure_transport,
     verified_user,
@@ -95,40 +98,43 @@ class EmailCodeVerifyView(APIView):
             challenge_id=serializer.validated_data["challenge"],
             code=serializer.validated_data["code"].upper(),
         )
-        if challenge.workspace_name:
-            user = verified_user(
-                email=challenge.email, workspace_name=challenge.workspace_name
-            )
-        else:
-            user = registered_user(challenge.email)
-            if user is None:
-                raise ValidationError("Invalid or expired code.")
-        # Never bypass privileged MFA by issuing a long-lived API token from
-        # proof of email alone. Privileged members must enroll/verify in browser.
-        privileged = (
-            has_mfa(user)
-            or AccountMembership.objects.filter(
-                user=user,
-                is_active=True,
-                role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
-            ).exists()
-        )
-        if privileged:
-            # Preserve the legacy 403 contract for existing API clients.
-            # The Next.js client explicitly opts into a bounded MFA challenge.
-            if request.headers.get("X-Hookstride-MFA-Flow") == "next":
-                return Response(
-                    {
-                        "requires_mfa": True,
-                        "enrollment_required": not has_mfa(user),
-                        "challenge": issue_api_challenge(user),
-                        "expires_in": 600,
-                    },
-                    status=status.HTTP_202_ACCEPTED,
+        with transaction.atomic():
+            if challenge.workspace_name:
+                user = verified_user(
+                    email=challenge.email, workspace_name=challenge.workspace_name
                 )
-            return Response(
-                {"detail": "Complete MFA through the secure dashboard."},
-                status=status.HTTP_403_FORBIDDEN,
+            else:
+                user = registered_user(challenge.email)
+                if user is None:
+                    raise ValidationError("Invalid or expired code.")
+            user = lock_verified_email_user(user, challenge)
+            # Never bypass privileged MFA by issuing a long-lived API token from
+            # proof of email alone. Privileged members must enroll/verify in browser.
+            privileged = (
+                has_mfa(user)
+                or AccountMembership.objects.filter(
+                    user=user,
+                    is_active=True,
+                    role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
+                ).exists()
             )
-        token, raw = _issue_control_token(user)
-        return Response(_auth_payload(user, token, raw))
+            if privileged:
+                # Preserve the legacy 403 contract for existing API clients.
+                # The Next.js client explicitly opts into a bounded MFA challenge.
+                if request.headers.get("X-Hookstride-MFA-Flow") == "next":
+                    if deferred_enrollment(user):
+                        return Response(_issue_deferred_session(
+                            user, request=request, login_method=ControlToken.LoginMethod.EMAIL_CODE,
+                        ))
+                    return Response(
+                        challenge_payload(user, login_method=ControlToken.LoginMethod.EMAIL_CODE),
+                        status=status.HTTP_202_ACCEPTED,
+                    )
+                return Response(
+                    {"detail": "Complete MFA through the secure dashboard."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            token, raw = _issue_control_token(
+                user, request=request, login_method=ControlToken.LoginMethod.EMAIL_CODE,
+            )
+            return Response(_auth_payload(user, token, raw))

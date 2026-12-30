@@ -14,7 +14,7 @@ from apps.controlplane.models import (
     ProjectSubscription,
 )
 from apps.support.models import SupportTicket
-from apps.webhooks.models import Account, Event
+from apps.webhooks.models import Account, Event, Project
 
 
 def growth(start, now, events, excluded) -> dict:
@@ -149,6 +149,25 @@ def billing(start, now, excluded) -> dict:
     }
 
 
+def customer_capacity(excluded) -> dict:
+    """Current enabled resources, not activity during the selected period."""
+    accounts = Account.objects.filter(is_active=True).exclude(pk__in=excluded)
+    projects = Project.objects.filter(is_active=True, account__is_active=True).exclude(
+        account_id__in=excluded
+    )
+    active_subscription = Q(subscription__status=ProjectSubscription.Status.ACTIVE)
+    counts = projects.aggregate(
+        active_projects=Count("pk"),
+        free=Count("pk", filter=active_subscription & Q(subscription__plan_code="free")),
+        flex=Count("pk", filter=active_subscription & Q(subscription__plan_code="flex")),
+        team=Count("pk", filter=active_subscription & Q(subscription__plan_code="team")),
+    )
+    counts["other_or_unassigned"] = counts["active_projects"] - sum(
+        counts[key] for key in ("free", "flex", "team")
+    )
+    return {"enabled_workspaces": accounts.count(), **counts}
+
+
 def support() -> dict:
     outstanding = SupportTicket.objects.filter(
         status__in=(SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS)
@@ -173,6 +192,7 @@ def snapshot(days, now) -> dict:
         "test_workspaces_excluded": len(excluded),
         "retention_days": settings.WEBHOOK_EVENT_RETENTION_DAYS,
         "growth": growth(start, now, events, excluded),
+        "customer_capacity": customer_capacity(excluded),
         "delivery": delivery(start, now, days, events),
         "billing": billing(start, now, excluded),
         "support": support(),

@@ -1,6 +1,7 @@
 """Control API metrics must respect workspace/project membership."""
 
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -71,11 +72,47 @@ class ControlDeliveryMetricsTests(TestCase):
         response = self.client.get(self.path(self.project), {"days": "7"})
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["events"]["total"], 1)
+        self.assertEqual(response.data["trend"]["interval"], "day")
+        self.assertEqual(sum(row["total"] for row in response.data["trend"]["buckets"]), 1)
         self.assertEqual(response.data["events"]["recovered_after_retry"], 1)
         self.assertEqual(response.data["attempts"]["total"], 2)
         self.assertEqual(response.data["attempts"]["mean_duration_ms"], 75.0)
         self.assertNotIn("redacted", str(response.data))
         self.assertNotIn("example.org", str(response.data))
+
+    def test_go_history_forwards_only_the_project_trend_contract(self):
+        self.authenticate(self.owner)
+        go = {
+            "project": str(self.project.id),
+            "window": {},
+            "events": {},
+            "attempts": {},
+            "queue": {},
+            "notes": {},
+            "trend": {
+                "interval": "day",
+                "buckets": [{
+                    "start": "2026-06-07T00:00:00Z",
+                    "total": 2,
+                    "delivered": 1,
+                    "failed": 1,
+                    "pending": 0,
+                    "unexpected": "not forwarded",
+                }],
+            },
+        }
+        with (
+            patch("apps.events.go_history.uses_go_history", return_value=True),
+            patch("apps.events.go_history._read", return_value=go),
+        ):
+            response = self.client.get(self.path(self.project), {"days": "7"})
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data["trend"]["buckets"][0]["total"], 2)
+            self.assertNotIn("unexpected", response.data["trend"]["buckets"][0])
+            del go["trend"]
+            legacy = self.client.get(self.path(self.project), {"days": "7"})
+            self.assertEqual(legacy.status_code, 200, legacy.data)
+            self.assertNotIn("trend", legacy.data)
 
     def test_other_tenant_cannot_view_metrics(self):
         self.authenticate(self.owner)

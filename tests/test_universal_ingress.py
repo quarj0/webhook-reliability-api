@@ -22,6 +22,7 @@ from apps.ingress.models import (
     ReferenceRegistrationKey,
 )
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
+from tests.project_fixtures import grant_test_team
 
 
 @override_settings(
@@ -283,6 +284,18 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(tampered.status_code, 401)
         self.assertEqual(IncomingMessage.objects.count(), 0)
 
+    def test_signed_invalid_payload_does_not_disclose_parser_exception(self):
+        from apps.ingress.verification import InvalidPayload
+
+        source = self.make_source()
+        with patch("apps.ingress.views.parse_message",
+                   side_effect=InvalidPayload("INTERNAL fixture secret")):
+            response = self.ingest(source, {"type": "order.created"})
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("payload", response.data)
+        self.assertNotIn("INTERNAL", str(response.data))
+        self.assertFalse(Event.objects.exists())
+
     def test_reusing_custom_id_with_different_payload_conflicts(self):
         source = self.make_source()
         a = self.ingest(source, {"id": "repeat", "type": "event.a"})
@@ -304,6 +317,51 @@ class UniversalIngressAPITests(APITestCase):
         source.is_active = False
         source.save(update_fields=["is_active"])
         self.assertEqual(self.ingest(source, {"type": "event"}).status_code, 404)
+
+    @override_settings(
+        HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED=False,
+        WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=False,
+        WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED=False,
+        GO_DELIVERY_PROJECT_ID="",
+        GO_DASHBOARD_PROJECT_ID="",
+    )
+    def test_paid_legacy_typed_route_needs_no_pilot_or_operator_flag(self):
+        from django.core.exceptions import ValidationError
+
+        source = self.make_source()
+        rule = {
+            "mode": "all",
+            "rules": [{"path": "data.paid", "op": "eq", "value": True}],
+        }
+        with self.assertRaises(ValidationError):
+            EventRoute.objects.create(
+                source=source, endpoint=self.endpoint, event_pattern="",
+                condition_pattern="order.*", conditions=rule,
+            )
+
+        grant_test_team(self.account, self.project)
+        source.refresh_from_db()
+        EventRoute.objects.create(
+            source=source, endpoint=self.endpoint, event_pattern="",
+            condition_pattern="order.*", conditions=rule,
+        )
+        EventRoute.objects.create(
+            source=source, endpoint=self.second_endpoint, event_pattern="inventory.*",
+        )
+        matched = self.ingest(source, {
+            "id": "paid-match", "type": "order.updated", "data": {"paid": True},
+        })
+        wrong_type = self.ingest(source, {
+            "id": "paid-wrong-type", "type": "order.updated", "data": {"paid": 1},
+        })
+        basic = self.ingest(source, {"id": "basic", "type": "inventory.updated"})
+        self.assertEqual(matched.data["routed"], 1)
+        self.assertEqual(wrong_type.data["routed"], 0)
+        self.assertEqual(basic.data["routed"], 1)
+        self.assertCountEqual(
+            Event.objects.values_list("endpoint_id", flat=True),
+            [self.endpoint.pk, self.second_endpoint.pk],
+        )
 
     def test_json_field_filter_and_wildcard_only_route_expected_receiver(self):
         source = self.make_source()
@@ -412,6 +470,7 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(IncomingSource.objects.count(), 0)
 
     def test_destination_scoped_reference_key_never_grants_project_access(self):
+        grant_test_team(self.account, self.project)
         source = self.make_source(routing="reference")
         created = self.client.post(
             "/api/v1/reference-registration-keys/",
@@ -473,7 +532,7 @@ class UniversalIngressAPITests(APITestCase):
             format="json",
             **self.auth,
         )
-        self.assertEqual(other_key.status_code, 201)
+        self.assertEqual(other_key.status_code, 201, other_key.data)
         conflict = self.client.post(
             "/ingest/v1/register-reference/",
             {"reference": "PAYMENT-A-101"},
@@ -669,6 +728,23 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(first.data["routed"], 1)
         self.assertTrue(repeat.data["duplicate"])
         self.assertEqual(Event.objects.count(), 1)
+
+    def test_go_pilot_blocks_incoming_writes_and_redispatch(self):
+        source = self.make_source()
+        existing = self.ingest(source, {"type": "pilot.event", "id": "before-go"})
+        self.assertEqual(existing.status_code, 200)
+        EventRoute.objects.create(source=source, endpoint=self.endpoint)
+        redispatch_url = f"/api/v1/inbound-events/{existing.data['id']}/redispatch/"
+
+        with override_settings(GO_DELIVERY_PROJECT_ID=str(source.project_id)):
+            incoming = self.ingest(source, {"type": "pilot.event", "id": "after-go"})
+            redispatch = self.client.post(redispatch_url, {}, format="json", **self.auth)
+
+        for response in (incoming, redispatch):
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.data["code"], "GO_DELIVERY_REQUIRED")
+        self.assertEqual(IncomingMessage.objects.count(), 1)
+        self.assertFalse(Event.objects.exists())
 
     @override_settings(WEBHOOK_MAX_FANOUT=1)
     def test_fanout_limit_failure_does_not_charge_or_store_event(self):

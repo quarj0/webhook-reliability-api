@@ -2,6 +2,7 @@ from datetime import timedelta
 
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
 
 from apps.webhooks.models import APIKey, Project
 
@@ -30,10 +31,13 @@ class Command(BaseCommand):
         if expires_days is not None and expires_days < 1:
             raise CommandError("--expires-days must be at least 1.")
 
-        api_key, raw_key = APIKey.issue(project=project, name=options["name"])
-        if expires_days is not None:
-            api_key.expires_at = timezone.now() + timedelta(days=expires_days)
-            api_key.save(update_fields=["expires_at"])
+        try:
+            api_key, raw_key = APIKey.issue(
+                project=project, name=options["name"],
+                expires_at=timezone.now() + timedelta(days=expires_days) if expires_days else None,
+            )
+        except PermissionDenied as exc:
+            raise CommandError(str(exc.detail["detail"])) from exc
 
         self.stdout.write(f"Project: {project.account.slug}/{project.slug}")
         self.stdout.write(f"API key id: {api_key.id}")

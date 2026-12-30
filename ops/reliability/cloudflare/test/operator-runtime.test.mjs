@@ -5,11 +5,15 @@ import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 
 test("operator Worker handles upstream responses without forwarding JWTs through redirects", async () => {
   const source = await readFile(new URL("../../../operator/worker.mjs", import.meta.url), "utf-8");
+  const csp = await readFile(new URL("../../../operator/web/.next/operator-csp.generated.mjs", import.meta.url), "utf-8");
   const requests = [];
   let mode = "allowed";
   const runtime = new Miniflare(convertV4MiniflareOptions({
     name: "operator-runtime-test",
-    modules: [{ type: "ESModule", path: "worker.mjs", contents: source }],
+    modules: [
+      { type: "ESModule", path: "worker.mjs", contents: source },
+      { type: "ESModule", path: "web/.next/operator-csp.generated.mjs", contents: csp },
+    ],
     compatibilityDate: "2026-11-10",
     r2Buckets: ["BACKUPS"],
     outboundService: request => {

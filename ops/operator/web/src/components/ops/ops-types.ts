@@ -89,14 +89,14 @@ export interface OpsOverviewSnapshot {
     service: {
       state: "operational" | "degraded" | "unavailable";
       checks: {
-        database: boolean;
-        cache: boolean;
-        delivery_pipeline: boolean;
+        database?: boolean | null;
+        cache?: boolean | null;
+        delivery_pipeline?: boolean | null;
       };
     };
     /** Matches ops/operator/worker.test.mjs contract exactly. */
     backup: {
-      state: "verified" | "overdue" | "missing";
+      state: "verified" | "overdue" | "unknown" | "unavailable";
       verified_at: string | null;
     };
   };
@@ -243,4 +243,29 @@ export interface OpsDashboardProps {
   environmentLabel?: string;
   /** Set true once wired to real Worker /api/* proxy endpoints. */
   liveMode?: boolean;
+}
+
+
+export interface LegacyDeliverySnapshot {
+  days: PeriodDays;
+  start: string;
+  as_of: string;
+  window_basis: "accepted_at";
+  coverage: "legacy_django_production_excluding_go_handoffs";
+  go: { available: false; report: null };
+  queue: OpsOverviewSnapshot["delivery"]["queue"] | null;
+  queue_lower_bound: 100001 | null;
+  failed_count: number | null;
+  failed_count_lower_bound: 100001 | null;
+  failed_deliveries: Array<{
+    eventId: string;
+    workspaceId: string;
+    projectId: string;
+    destinationId: string;
+    attempts: number;
+    httpStatus: number | null;
+    lastAttemptAt: string | null;
+    failure: string;
+  }>;
+  next_page: number | null;
 }

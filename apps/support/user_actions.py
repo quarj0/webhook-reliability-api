@@ -14,6 +14,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.alerts.api import ProjectFailureAlertsView, ProjectFailureAlertTestView
+from apps.billing.workspace_entitlements import require_team_invitations
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.models import AccountMembership, WorkspaceInvitation
 from apps.controlplane.serializers import ProjectCreateSerializer, ProjectUpdateSerializer
@@ -23,6 +24,7 @@ from apps.ingress.control_api import BindingInput, IncomingBindingsView
 from apps.ingress.models import EndpointDeliveryContract, IncomingSource
 from apps.ingress.serializers import EndpointDeliveryContractSerializer
 from apps.projects.api_views import ProjectDetailView, ProjectListCreateView
+from apps.projects.creation import can_add_project
 from apps.webhooks.models import Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import consume_event_quota
@@ -126,6 +128,11 @@ def plan(user, project, action, payload, *, lock=False):
         data = _validated(ProjectCreateSerializer, payload)
         if Project.objects.filter(account_id=member.account_id, slug=data["slug"]).exists():
             raise ValidationError("A project with this slug already exists.")
+        if not can_add_project(member.account_id):
+            raise PermissionDenied({
+                "detail": "Free workspaces can have one active project. Upgrade to add more.",
+                "code": "FREE_PROJECT_LIMIT",
+            })
         return Plan(
             {
                 "workspace": member.account.name,
@@ -245,6 +252,7 @@ def plan(user, project, action, payload, *, lock=False):
             body=data,
         )
     if action == "team.invite":
+        require_team_invitations(project.account_id)
         _fields(payload, {"email", "role"}, required={"email", "role"})
         data = _validated(InviteSerializer, payload)
         if (
@@ -316,6 +324,8 @@ def plan(user, project, action, payload, *, lock=False):
             and member.role != AccountMembership.Role.OWNER
         ):
             raise PermissionDenied("Only owners may resend admin invitations.")
+        if action == "team.resend":
+            require_team_invitations(project.account_id)
         if action == "team.resend" and invitation.expires_at <= timezone.now():
             raise ValidationError("This invitation has expired.")
         view = (

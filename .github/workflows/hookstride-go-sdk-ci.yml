@@ -1,0 +1,39 @@
+name: Hookstride Go SDK checks
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hookstride-package-sdk_go-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        working-directory: ${{ github.workspace }}
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: sdk/go/go.mod
+          cache: false
+      - name: Test the SDK through its exported API
+        working-directory: sdk/go
+        env:
+          GOPROXY: "off"
+          GOTOOLCHAIN: "local"
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -race -count=1 ./...
+          go build ./...

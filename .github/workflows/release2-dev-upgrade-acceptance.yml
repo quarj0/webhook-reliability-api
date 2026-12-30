@@ -1,0 +1,149 @@
+name: Release 2 dev schema upgrade and cross-runtime acceptance
+
+on:
+  push:
+    branches: [release/backend-dev-reconciliation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release2-evidence-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dev-schema-upgrade:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/release/backend-dev-reconciliation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-upgrade-fixture
+          POSTGRES_DB: hookstride_upgrade
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_upgrade"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+      DJANGO_SETTINGS_MODULE: config.settings
+      HOOKSTRIDE_API_DEV: '0'
+      WEBHOOK_SIGNING_KEYS: '{"k1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
+      WEBHOOK_SIGNING_ACTIVE_KEY_ID: k1
+      WEBHOOK_INGRESS_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      PYTHONPATH: .
+    steps:
+      - name: Require disposable hosted runner and bind fixture database
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$FIXTURE_PORT" =~ ^[0-9]+$ && "$FIXTURE_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          echo "DATABASE_URL=postgresql://ci:disposable-upgrade-fixture@127.0.0.1:$FIXTURE_PORT/hookstride_upgrade" >> "$GITHUB_ENV"
+          echo "PG_CONTAINER=$FIXTURE_CONTAINER" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - name: Build exact backend-dev schema and seed historical synthetic records
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          main_sha="f547aa7a8228384f0164458857c1f845cc855eb8"
+          test "$(git rev-parse refs/remotes/origin/backend-dev)" = "$main_sha"
+          git merge-base --is-ancestor "$main_sha" "$GITHUB_SHA"
+          printf 'Dev base: %s\nCandidate: %s\n' "$main_sha" "$GITHUB_SHA"
+          git worktree add --detach "$RUNNER_TEMP/release2-main" "$main_sha"
+          cd "$RUNNER_TEMP/release2-main"
+          uv sync --frozen --all-groups
+          uv run --frozen python manage.py migrate --noinput
+          HOOKSTRIDE_UPGRADE_MODE=seed uv run --frozen python "$GITHUB_WORKSPACE/scripts/ci/dev_upgrade_fixture.py"
+          docker exec "$PG_CONTAINER" pg_dump -U ci -d hookstride_upgrade --no-owner --no-privileges --format=c > "$RUNNER_TEMP/pre-upgrade.dump"
+      - name: Upgrade candidate and verify historical records
+        run: |
+          set -euo pipefail
+          uv sync --frozen --all-groups
+          uv run --frozen python manage.py migrate --noinput
+          uv run --frozen python manage.py migrate --check
+          uv run --frozen python manage.py makemigrations --check --dry-run
+          HOOKSTRIDE_UPGRADE_MODE=upgraded uv run --frozen python scripts/ci/dev_upgrade_fixture.py
+      - name: Restore pre-upgrade backup into a separate disposable database
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" createdb -U ci hookstride_restore
+          docker exec -i "$PG_CONTAINER" pg_restore -U ci -d hookstride_restore --exit-on-error --no-owner --no-privileges < "$RUNNER_TEMP/pre-upgrade.dump"
+          cd "$RUNNER_TEMP/release2-main"
+          export DATABASE_URL="${DATABASE_URL%/*}/hookstride_restore"
+          uv run --frozen python manage.py migrate --check
+          HOOKSTRIDE_UPGRADE_MODE=restored uv run --frozen python "$GITHUB_WORKSPACE/scripts/ci/dev_upgrade_fixture.py"
+
+  cross-runtime:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/release/backend-dev-reconciliation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      django-postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: disposable-django-fixture
+          POSTGRES_DB: hookstride_ci
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_ci"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      go-postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: disposable-go-fixture
+          POSTGRES_DB: hookstride_data_plane_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hookstride_data_plane_test"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+    steps:
+      - name: Require disposable hosted runner and bind both fixture databases
+        env:
+          DJANGO_PORT: ${{ job.services.django-postgres.ports[5432] }}
+          GO_PORT: ${{ job.services.go-postgres.ports[5432] }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$DJANGO_PORT" =~ ^[0-9]+$ && "$GO_PORT" =~ ^[0-9]+$ ]]
+          echo "DATABASE_URL=postgresql://ci:disposable-django-fixture@127.0.0.1:$DJANGO_PORT/hookstride_ci" >> "$GITHUB_ENV"
+          echo "HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL=postgresql://postgres:disposable-go-fixture@127.0.0.1:$GO_PORT/hookstride_data_plane_test?sslmode=disable" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Build actual Go data plane
+        working-directory: dataplane
+        run: go build -o "$RUNNER_TEMP/hookstride-go" .
+      - name: Execute real Django-to-Go configuration, ingress and history tests
+        run: |
+          export HOOKSTRIDE_DATA_PLANE_TEST_BINARY="$RUNNER_TEMP/hookstride-go"
+          uv run pytest -q -rs tests/test_go_project_sync.py --junitxml="$RUNNER_TEMP/cross-runtime.xml"
+          python3 - "$RUNNER_TEMP/cross-runtime.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+
+          if ElementTree.parse(sys.argv[1]).findall(".//skipped"):
+              raise SystemExit("Cross-runtime acceptance must run without skipped fixtures.")
+          PY

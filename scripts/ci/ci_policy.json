@@ -1,0 +1,42 @@
+{
+  "packages": {
+    "cli": [
+      "cli/",
+      "hookstride-cli-ci.yml"
+    ],
+    "sdk_cpp": [
+      "sdk/cpp/",
+      "hookstride-cpp-sdk-ci.yml"
+    ],
+    "sdk_go": [
+      "sdk/go/",
+      "hookstride-go-sdk-ci.yml"
+    ],
+    "sdk_java": [
+      "sdk/java/",
+      "hookstride-java-sdk-ci.yml"
+    ],
+    "sdk_node": [
+      "sdk/node/",
+      "hookstride-node-sdk-ci.yml"
+    ],
+    "sdk_php": [
+      "sdk/php/",
+      "hookstride-php-sdk-ci.yml"
+    ],
+    "sdk_python": [
+      "sdk/python/",
+      "hookstride-python-sdk-ci.yml"
+    ],
+    "sdk_ruby": [
+      "sdk/ruby/",
+      "hookstride-ruby-sdk-ci.yml"
+    ],
+    "sdk_rust": [
+      "sdk/rust/",
+      "hookstride-rust-sdk-ci.yml"
+    ]
+  },
+  "go_full_refs": [],
+  "production": true
+}

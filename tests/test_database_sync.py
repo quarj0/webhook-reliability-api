@@ -146,3 +146,38 @@ def test_daily_cleanup_follows_verified_upload(tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "prune_local_archives", prune)
     assert sync.daily(tmp_path)["local_cleanup"] == {"removed": 0}
     assert calls == ["apply", "backup", "prune"]
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_archive_daily_never_refreshes_or_prunes_unverified_backup(tmp_path, monkeypatch, verified):
+    name = "20261101T000000Z-" + "a" * 32 + ".dump.age"
+    monkeypatch.setattr(sync, "refresh", lambda *_: pytest.fail("Must not sync"))
+    monkeypatch.setattr(sync, "endpoints", lambda: pytest.fail("Must not pin sync endpoints"))
+    monkeypatch.setattr(sync.archive, "backup", lambda folder: {
+        "archive": name, "uploaded": True, "download_verified": verified,
+    })
+    calls = []
+
+    def prune(folder, latest):
+        calls.append((folder, latest))
+        return {"retention_days": 7, "removed": 0, "retained_unverified": 0}
+
+    monkeypatch.setattr(sync, "prune_local_archives", prune)
+    if verified:
+        result = sync.archive_daily(tmp_path)
+        assert result["local_cleanup"]["retention_days"] == 7
+        assert calls == [(tmp_path, name)]
+    else:
+        with pytest.raises(checks.CheckFailed, match="local archives retained"):
+            sync.archive_daily(tmp_path)
+        assert calls == []
+
+
+def test_archive_daily_uses_same_lock_as_existing_sync(tmp_path, monkeypatch):
+    import fcntl
+
+    monkeypatch.setattr(sync.archive, "backup", lambda *_: pytest.fail("Lock must prevent backup"))
+    with (tmp_path / ".sync.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(BlockingIOError):
+            sync.archive_daily(tmp_path)

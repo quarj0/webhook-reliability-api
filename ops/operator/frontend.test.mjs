@@ -1,0 +1,252 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const source = readFileSync(new URL("./public/app.mjs", import.meta.url), "utf8");
+const html = readFileSync(new URL("./public/index.html", import.meta.url), "utf8");
+class Node {
+  constructor() { this.children = []; this.dataset = {}; this.attrs = new Map(); this.listeners = {}; this.textContent = ""; this.hidden = false; }
+  append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = children; this.textContent = ""; }
+  setAttribute(key, value) { this.attrs.set(key, value); }
+  getAttribute(key) { return this.attrs.get(key); }
+  removeAttribute(key) { this.attrs.delete(key); }
+  toggleAttribute(key, enabled) { if (enabled) this.attrs.set(key, ""); else this.attrs.delete(key); }
+  addEventListener(key, handler) { this.listeners[key] = handler; }
+  closest() { return this; }
+  querySelectorAll(tag) { return this.children.flatMap(child => [...(child.tag === tag ? [child] : []), ...child.querySelectorAll(tag)]); }
+  querySelector(tag) { return this.querySelectorAll(tag)[0]; }
+}
+const analytics = {
+  as_of: "2026-11-29T10:00:00Z", start: "2026-11-29T00:00:00Z", days: 7,
+  test_workspaces_excluded: 0, retention_days: 30,
+  delivery: { accepted: 1, delivered: 1, failed: 0, recovered: 0, waiting: 0, success_rate: 100,
+    daily: [{date:"2026-11-29",accepted:1,delivered:1,failed:0,recovered:0}],
+    queue: { due: 0, scheduled: 0, delivering: 0, expired: 0, oldest_due_seconds: null } },
+  growth: { signups: 0, new_workspaces: 0, active_workspaces: 1, activated_workspaces: 0 },
+  billing: { charges_minor: 0, refunds_minor: 0, refunds_for_review: 0, team_expiring: 0, flex_remaining: 0 },
+  support: { open: 0, urgent: 0 },
+};
+const health = { as_of: analytics.as_of, service: {state:"operational",checks:{database:true,cache:true,delivery_pipeline:true}},
+  backup: {state:"verified",verified_at:analytics.as_of} };
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function start() {
+  const nodes = Object.fromEntries([...html.matchAll(/\bid="([^"]+)"/g)].map(match => [match[1], new Node()]));
+  nodes.report.hidden = nodes["health-report"].hidden = true;
+  const periods = ["1","7","30"].map(days => Object.assign(new Node(), {dataset:{days}}));
+  const calls = [];
+  const responses = { report: Response.json(analytics), health: Response.json(health) };
+  const document = {
+    getElementById: id => nodes[id],
+    querySelectorAll: () => periods,
+    createElement: tag => Object.assign(new Node(), {tag}),
+    addEventListener() {},
+    hidden: false,
+  };
+  vm.runInNewContext(source, {
+    document, Intl, Date, AbortController, setTimeout, clearTimeout,
+    fetch: async url => { calls.push(url); const key = url === "/api/health" ? "health" : "report"; return responses[key]; },
+  });
+  return { nodes, responses, calls };
+}
+test("health refresh does not rerun historical analytics and a transient report failure preserves the snapshot", async () => {
+  const {nodes,responses,calls} = start();
+  await settle();
+  assert.equal(nodes.report.hidden,false);
+  assert.equal(nodes["health-report"].hidden,false);
+  responses.health = Response.json(health);
+  await nodes["health-refresh"].listeners.click();
+  assert.equal(calls.filter(url => url.startsWith("/api/overview")).length,1);
+  responses.report = new Response(null,{status:503});
+  await nodes.refresh.listeners.click();
+  assert.equal(nodes.report.hidden,false);
+  assert.match(nodes.message.textContent,/stale data/);
+  assert.equal(nodes["health-report"].hidden,false);
+});
+test("authorization rejection clears both reports and disables actions", async () => {
+  const {nodes,responses} = start();
+  await settle();
+  responses.health = new Response(null,{status:403});
+  await nodes["health-refresh"].listeners.click();
+  assert.equal(nodes.report.hidden,true);
+  assert.equal(nodes["health-report"].hidden,true);
+  assert.equal(nodes["delivery-kpis"].children.length,0);
+  assert.equal(nodes["service-kpis"].children.length,0);
+  assert.equal(nodes.export.disabled,true);
+});
+
+
+const deskSource = readFileSync(new URL("./public/desk.mjs", import.meta.url), "utf8");
+const deskHtml = readFileSync(new URL("./public/desk.html", import.meta.url), "utf8");
+const ticketId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const operatorId = "42";
+const reportData = {
+  days:7, as_of:analytics.as_of, opened:4, outstanding:2, resolved:2,
+  responded:3, avg_response:300, avg_resolution:1800, timed_resolutions:2,
+  satisfaction:4.5, rated:2,
+};
+const ticket = {
+  id:ticketId, reference:"HS-AAAAAAAAAAAA", subject:"Account issue", email:"customer@example.test",
+  description:"Review account access.", category:"account", priority:"normal", status:"open",
+  assigned_to:1, assigned_to_me:true, in_app:true, email_required:true,
+  recovery_state:"awaiting_evidence", operators:[{id:operatorId,email:"other@example.test"}],
+  can_review_recovery:false, created_at:analytics.as_of, updated_at:analytics.as_of,
+  satisfaction:null, notes:[], conversation:[],
+};
+class DeskNode extends Node {
+  constructor(tag) { super(); this.tag = tag; this.value = ""; this.checked = false; }
+  reset() {}
+  scrollIntoView() {}
+  get elements() {
+    return ["input","select","textarea","button"].flatMap(tag => this.querySelectorAll(tag));
+  }
+}
+const flatten = node => [node, ...node.children.flatMap(flatten)];
+const findText = (node, text) => flatten(node).find(item => item.textContent === text);
+const field = (node, name) => flatten(node).find(item => item.name === name);
+
+function startDesk({ supervisor = false } = {}) {
+  const nodes = Object.fromEntries([...deskHtml.matchAll(/\bid="([^"]+)"/g)]
+    .map(match => [match[1],new DeskNode("div")]));
+  const tabs = ["tickets","customers","announcements","support-reports","audit"]
+    .map(view => Object.assign(new DeskNode("button"),{dataset:{view}}));
+  const calls = [];
+  let denied = false, unavailable = false;
+  const notices = [];
+  const document = {
+    getElementById:id => nodes[id],
+    querySelectorAll:() => tabs,
+    createElement:tag => new DeskNode(tag),
+  };
+  class FakeFormData {
+    constructor(form) {
+      this.fields = form.elements.filter(item => item.name && !item.disabled);
+    }
+    get(name) { return this.fields.find(item => item.name === name)?.value ?? null; }
+    *[Symbol.iterator]() { for (const item of this.fields) yield [item.name,item.value]; }
+  }
+  vm.runInNewContext(deskSource,{
+    document, URLSearchParams, AbortController, Date, FormData:FakeFormData,
+    crypto:{randomUUID:()=>ticketId},
+    window:{confirm:()=>true,matchMedia:()=>({matches:false})},
+    fetch:async (path,options) => {
+      const body = options.body ? JSON.parse(options.body) : null;
+      calls.push({path,body});
+      if (denied) return new Response(null,{status:403});
+      if (unavailable) return new Response(null,{status:503});
+      if (path.startsWith("/api/support-reports?")) {
+        const days = Number(new URL(path,"https://ops.example.test").searchParams.get("days") || 7);
+        return Response.json({...reportData,days});
+      }
+      if (path.startsWith("/api/announcements")) {
+        if (body?.action === "publish") notices.push({
+          id:body.announcement_id,title:body.title,message:body.message,
+          expires_at:"2099-01-01T00:00:00Z",withdrawn_at:null,
+        });
+        if (body?.action === "withdraw") notices[0].withdrawn_at=analytics.as_of;
+        return Response.json({announcements:notices,next_page:null,can_publish:supervisor});
+      }
+      if (path === "/api/tickets/"+ticketId) return Response.json(ticket);
+      return Response.json({tickets:[ticket],next_page:null});
+    },
+  });
+  return {
+    nodes,calls,notices,tabs,
+    deny:()=>{denied=true;},
+    outage:value=>{unavailable=value;},
+    async tab(name) { tabs.find(item => item.dataset.view === name).listeners.click(); await settle(); },
+    async openTicket() {
+      nodes["desk-list"].querySelector("button").listeners.click();
+      await settle();
+    },
+  };
+}
+
+test("desk exposes report periods and refresh, and clears private content on access rejection", async () => {
+  const app = startDesk();
+  await settle();
+  await app.tab("support-reports");
+  const list = app.nodes["desk-list"];
+  assert.ok(findText(list,"Tickets opened in the last 7 days"));
+  assert.equal(findText(list,"7 days").getAttribute("aria-pressed"),"true");
+  findText(list,"30 days").listeners.click();
+  await settle();
+  assert.equal(findText(list,"30 days").getAttribute("aria-pressed"),"true");
+  assert.ok(app.calls.at(-1).path.includes("days=30"));
+  app.deny();
+  findText(list,"Refresh report").listeners.click();
+  await settle();
+  assert.equal(app.nodes["desk-content"].hidden,true);
+  assert.equal(list.children.length,0);
+  assert.equal(app.nodes["desk-detail"].children.length,0);
+  assert.ok(app.tabs.every(item=>item.disabled));
+});
+
+test("desk transfer and recovery controls retain ticket version and correct reply channel", async () => {
+  const app = startDesk();
+  await settle();
+  await app.openTicket();
+  const detail = app.nodes["desk-detail"];
+  const form = detail.querySelector("form");
+  assert.ok(findText(detail,"Send reply by email"));
+  const channel = field(form,"channel");
+  channel.value = "in_app";
+  channel.listeners.change({target:channel});
+  assert.ok(findText(detail,"Send public reply (in-app; email notification)"));
+  channel.value = "email_required";
+  field(form,"assignee_id").value = operatorId;
+  await form.listeners.submit({preventDefault(){}});
+  const transfer = app.calls.find(call=>call.body)?.body;
+  assert.equal(transfer.assignment,"transfer");
+  assert.equal(transfer.assignee_id,operatorId);
+  assert.equal(transfer.version,ticket.updated_at);
+  assert.equal(transfer.reply,false);
+  assert.equal(field(detail,"recovery_state").querySelectorAll("option")
+    .some(item=>item.value==="review_required"),false);
+});
+
+test("desk announcements are read-only for staff and supervisor publication is plain text", async () => {
+  const staff = startDesk();
+  await settle();
+  await staff.tab("announcements");
+  assert.ok(findText(staff.nodes["desk-detail"],"Only supervisors can publish or withdraw."));
+  assert.equal(staff.nodes["desk-detail"].querySelector("form"),undefined);
+  const app = startDesk({supervisor:true});
+  await settle();
+  await app.tab("announcements");
+  const detail = app.nodes["desk-detail"], list = app.nodes["desk-list"];
+  const form = detail.querySelector("form");
+  form.querySelector("input").value = "Release notice";
+  form.querySelector("textarea").value = "<img src=x onerror=alert(1)>";
+  form.listeners.submit({preventDefault(){}});
+  await settle();
+  const publication = app.calls.find(call=>call.body)?.body;
+  assert.equal(publication.action,"publish");
+  assert.equal(publication.announcement_id,ticketId);
+  assert.equal(publication.message,"<img src=x onerror=alert(1)>");
+  assert.equal(list.querySelectorAll("img").length,0);
+  assert.ok(findText(list,"Release notice · Active"));
+  findText(list,"Withdraw Release notice").listeners.click();
+  await settle();
+  assert.equal(app.calls.filter(call=>call.body).at(-1).body.action,"withdraw");
+  assert.ok(findText(list,"Release notice · Withdrawn"));
+});
+
+
+test("desk distinguishes an API outage from denied access and retries without sign-in", async () => {
+  const app = startDesk();
+  await settle();
+  app.outage(true);
+  await app.tab("announcements");
+  assert.match(app.nodes["desk-message"].textContent,/Support API temporarily unavailable/);
+  assert.notEqual(app.nodes["desk-content"].hidden,true);
+  assert.ok(app.tabs.every(item=>!item.disabled));
+  app.outage(false);
+  findText(app.nodes["desk-list"],"Retry").listeners.click();
+  await settle();
+  assert.ok(findText(app.nodes["desk-list"],"No announcements."));
+  assert.equal(app.nodes["desk-message"].textContent,"");
+  assert.equal(app.calls.filter(call=>call.body).length,0);
+});

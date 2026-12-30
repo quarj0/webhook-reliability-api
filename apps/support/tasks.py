@@ -8,9 +8,19 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from .mail import send_support_mail
+from .mail import StaleGuestNotice, send_support_mail
 
 logger = logging.getLogger(__name__)
+
+
+def reply_notification_body(ticket, content):
+    """In-app replies notify; email escalations deliver the actual reply."""
+    if ticket.in_app and not ticket.email_required:
+        return (
+            "A support reply is available in your Hookstride Support inbox. Reference: "
+            + ticket.reference
+        )
+    return "Ticket " + ticket.reference + "\n\n" + content
 
 
 def new_notification(ticket, kind, recipient, subject, body):
@@ -59,6 +69,10 @@ def deliver_support_outbox():
                 continue
             try:
                 send_support_mail(notice)
+            except StaleGuestNotice:
+                notice.failed_at = timezone.now()
+                notice.save(update_fields=["failed_at"])
+                continue
             except Exception:
                 notice.attempt_count += 1
                 now = timezone.now()

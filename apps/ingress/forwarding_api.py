@@ -197,6 +197,8 @@ class LocalSessionListView(ForwardingView):
         source = get_object_or_404(
             IncomingSource, pk=data.validated_data["source_id"], project=project, is_active=True
         )
+        if source.uses_go:
+            raise Http404
         now = timezone.now()
         with transaction.atomic():
             # Serialize session creation across every source in this project.

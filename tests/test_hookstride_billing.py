@@ -95,6 +95,26 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(subscription.metadata["flex_credits"], 0)
         self.assertEqual(project.usage_months.get().events_ingested, 2)
 
+    def test_active_team_pass_keeps_calendar_reset_across_month_boundary(self):
+        from datetime import date, timedelta
+
+        from apps.webhooks.usage import EventQuotaExceeded
+
+        verified_user(email="month-end@example.com", workspace_name="Month End")
+        project = Project.objects.get()
+        project.monthly_event_quota = 1
+        project.save(update_fields=["monthly_event_quota"])
+        subscription = project.subscription
+        subscription.plan_code = "team"
+        subscription.current_period_end = timezone.now() + timedelta(days=30)
+        subscription.save(update_fields=["plan_code", "current_period_end"])
+        for day in (date(2026, 11, 29), date(2026, 12, 1)):
+            with patch("apps.webhooks.usage.timezone.localdate", return_value=day):
+                usage = consume_event_quota(project)
+                self.assertEqual(usage.period_start, day.replace(day=1))
+                with self.assertRaises(EventQuotaExceeded):
+                    consume_event_quota(project)
+
     def test_non_flex_uses_regular_monthly_quota(self):
         verified_user(email="free@example.com", workspace_name="Free Test")
         project = Project.objects.get()
@@ -179,7 +199,7 @@ class PricingAndMeteringTests(TestCase):
         self.assertRedirects(response, url, fetch_redirect_response=False)
         self.assertEqual(
             BillingRecord.objects.get().status,
-            BillingRecord.Status.FAILED,
+            BillingRecord.Status.UNVERIFIED,
         )
         self.assertContains(
             self.client.get(url, secure=True),
@@ -204,7 +224,7 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertEqual(
             BillingRecord.objects.get().status,
-            BillingRecord.Status.PENDING,
+            BillingRecord.Status.UNVERIFIED,
         )
 
     def _create_direct_charge(self, project, *, status="pending"):
@@ -595,7 +615,7 @@ class PricingAndMeteringTests(TestCase):
             force_authenticate(request, user=user)
             response = BillingOverviewView.as_view()(request, project_id=project.pk)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.data["records"][0]["status"], "pending")
+            self.assertEqual(response.data["records"][0]["status"], "unverified")
         verify.assert_not_called()
         record.refresh_from_db()
         self.assertEqual(record.status, BillingRecord.Status.PENDING)
@@ -618,7 +638,8 @@ class PricingAndMeteringTests(TestCase):
             BillingRecord.Status.REFUNDED,
         ):
             record.status = terminal_status
-            record.save(update_fields=["status"])
+            record.provider_status = "failed" if terminal_status == "failed" else ""
+            record.save(update_fields=["status", "provider_status"])
             request = APIRequestFactory().post(
                 path, {"reference": record.external_id}, format="json"
             )

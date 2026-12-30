@@ -1,0 +1,99 @@
+"""Canonical scope vocabulary and explicitly audited legacy Django actions."""
+
+from rest_framework.exceptions import PermissionDenied
+
+SCOPE_CATALOG_VERSION = 1
+SCOPE_DESCRIPTIONS = {
+    "events:write": "Submit outgoing events and fan-out deliveries.",
+    "events:read": "Read event and inbound-message history.",
+    "events:replay": "Replay or redispatch eligible events.",
+    "destinations:read": "Read destination configuration.",
+    "destinations:write": "Create or update destination configuration.",
+    "sources:read": "Read incoming source configuration.",
+    "sources:write": "Create or update incoming source configuration.",
+    "routes:read": "Read routing rules and reference bindings.",
+    "routes:write": "Create or update routing rules and reference bindings.",
+    "metrics:read": "Read delivery and ingestion metrics.",
+    "alerts:read": "Read project alert configuration and activity.",
+    "alerts:write": "Manage project alert configuration.",
+    "usage:read": "Read project and usage information.",
+}
+
+# No wildcard, write-to-read implication, implicit HEAD mutation or generic
+# path-prefix match. Sensitive secret rotation and registration-key issuance
+# require a separately reviewed permission design; they are not mapped.
+DJANGO_ROUTE_SCOPES = {
+    "project-detail": {"GET": "usage:read"},
+    "usage": {"GET": "usage:read"},
+    "endpoint-list-create": {"GET": "destinations:read", "POST": "destinations:write"},
+    "endpoint-detail": {"GET": "destinations:read", "PATCH": "destinations:write"},
+    "destination-delivery-contract": {
+        "GET": "destinations:read", "PUT": "destinations:write", "PATCH": "destinations:write",
+    },
+    "event-list-create": {"GET": "events:read", "POST": "events:write"},
+    "event-fanout": {"POST": "events:write"},
+    "event-detail": {"GET": "events:read"},
+    "event-replay": {"POST": "events:replay"},
+    "delivery-stats": {"GET": "metrics:read"},
+    "delivery-window-metrics": {"GET": "metrics:read"},
+    "ingress-sources": {"GET": "sources:read", "POST": "sources:write"},
+    "ingress-source-detail": {"GET": "sources:read", "PATCH": "sources:write"},
+    "ingress-routes": {"GET": "routes:read", "POST": "routes:write"},
+    "ingress-route-detail": {
+        "GET": "routes:read", "PATCH": "routes:write",
+        "DELETE": "routes:write",
+    },
+    "ingress-bindings": {"GET": "routes:read", "POST": "routes:write"},
+    "ingress-binding-detail": {"GET": "routes:read", "DELETE": "routes:write"},
+    "ingress-messages": {"GET": "events:read"},
+    "ingress-message-detail": {"GET": "events:read"},
+    "ingress-message-redispatch": {"POST": "events:replay"},
+    "ingress-stats": {"GET": "metrics:read"},
+}
+
+
+def valid_explicit_scopes(scopes):
+    return (
+        isinstance(scopes, list)
+        and bool(scopes)
+        and all(isinstance(scope, str) and scope in SCOPE_DESCRIPTIONS for scope in scopes)
+        and len(scopes) == len(set(scopes))
+    )
+
+
+def key_allows_scope(scopes, required):
+    """Legacy keys retain their grants; malformed explicit grants always deny."""
+    return scopes is None or (
+        valid_explicit_scopes(scopes) and required in scopes
+    )
+
+
+def require_django_key_scope(scopes, *, route_name, method):
+    if scopes is None:
+        return  # Preserve existing legacy behavior.
+    action = "GET" if method == "HEAD" else method
+    required = DJANGO_ROUTE_SCOPES.get(route_name, {}).get(action)
+    if required is None or not key_allows_scope(scopes, required):
+        raise PermissionDenied({
+            "detail": "This API key does not have permission for this operation.",
+            "code": "API_KEY_SCOPE_REQUIRED",
+        })
+
+
+def scope_catalog():
+    django_supported = {
+        scope for methods in DJANGO_ROUTE_SCOPES.values() for scope in methods.values()
+    }
+    return {
+        "version": SCOPE_CATALOG_VERSION,
+        "scoped_issuance_available": False,
+        "scopes": [
+            {
+                "id": scope,
+                "description": description,
+                "django_route_mapped": scope in django_supported,
+                "available": False,
+            }
+            for scope, description in SCOPE_DESCRIPTIONS.items()
+        ],
+    }

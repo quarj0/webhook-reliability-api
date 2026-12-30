@@ -142,7 +142,7 @@ def _missing_send_destination(args: list[str]) -> bool:
     # We deliberately inspect only known options. Unknown options remain
     # Click's responsibility, without interpreting their values as a key.
     index = 2
-    valued = {"--type", "--payload-file", "--timeout"}
+    valued = {"--type", "--payload-file", "--timeout", "--idempotency-key"}
     while index < len(args):
         token = args[index]
         if token in {"--help", "-h"}:
@@ -162,6 +162,8 @@ class HookstrideConsole:
         self.session = session
         self.start_environment = session.environment
         self.origins = dict(cli.ORIGINS)
+        self.versions = dict(cli.DEFAULT_API_VERSIONS)
+        self.versions[session.environment] = session.api_version
         self.origins[session.environment] = session.origin
         self.project = session.project or _saved_project(session.environment)
         self.session.project = self.project
@@ -229,10 +231,10 @@ class HookstrideConsole:
             "[bold]back[/bold]                  Leave the active project context\n"
             "[bold]set env dev[/bold]           Switch to development API\n"
             "[bold]set env production[/bold]    Switch to production API\n"
-            "[bold]auth login[/bold]            Enter a management token invisibly\n"
+            "[bold]auth login[/bold]            Enter a Control API token securely\n"
             "[bold]auth logout[/bold]           Clear the current environment's session token\n"
             "[bold]auth status[/bold]           Validate current token\n"
-            "[bold]show destinations[/bold]     Inspect outgoing webhooks\n"
+            "[bold]show destinations[/bold]     List webhook destinations\n"
             "[bold]destinations create --name N --url HTTPS_URL[/bold]   Add receiver\n"
             "[bold]destinations update UUID --pause[/bold]   Pause a receiver\n"
             "[bold]show events[/bold]           View recent events\n"
@@ -240,14 +242,19 @@ class HookstrideConsole:
             "[bold]events show UUID[/bold]      Inspect a delivery and attempts\n"
             "[bold]events send DEST_UUID --wait[/bold]    Send one signed delivery test\n"
             "[bold]metrics --days 7[/bold]      Inspect queue health and delivery results\n"
-            "[bold]actions list[/bold]          List permitted confirmed actions\n"
+            "[bold]actions list[/bold]          List available actions\n"
+            "[bold]actions context[/bold]       View action inputs and current settings\n"
+            "[bold]actions preview ACTION --input-file FILE[/bold]   Preview an action\n"
+            "[bold]actions apply ACTION --input-file FILE[/bold]     Confirm an action\n"
+            "[bold]events export[/bold]        Export redacted event records\n"
+            "[bold]status --pipeline[/bold]    Check API and delivery readiness\n"
             "[bold]show billing[/bold]          View plan and credits\n"
             "[bold]show payments[/bold]         View payment history\n"
-            "[bold]listen 8000 --path /webhooks --source UUID[/bold]   Local preview (opt-in)\n"
+            "[bold]listen 8000 --path /webhooks --source UUID[/bold]   Local forwarding (restricted preview)\n"
             "[bold]show sources[/bold]          Inspect incoming sources\n"
             "[bold]show keys[/bold]             List masked keys\n"
             "[bold]json projects list[/bold]    Print the complete JSON response\n"
-            "[bold]history[/bold]               Recall recognized safe commands (memory only)\n"
+            "[bold]history[/bold]               View session command history\n"
             "[bold]clear[/bold]                 Clear screen\n"
             "[bold]exit[/bold]                  Close this console\n\n"
 
@@ -258,6 +265,7 @@ class HookstrideConsole:
         rows = [
             ["Environment", self.environment],
             ["API", self.session.origin],
+            ["API version", self.session.api_version],
             ["Project", project],
             ["Authenticated token", "configured" if self._current_token() else "missing"],
         ]
@@ -276,11 +284,12 @@ class HookstrideConsole:
             raise cli.CLIError("Use 'set env dev' or 'set env production'.")
         self.session.environment = target
         self.session.origin = self.origins[target]
+        self.session.api_version = self.versions[target]
         self.project = _saved_project(target)
         self.session.project = self.project
         self._write(
             f"[green]✓[/green] Environment: [bold]{target}[/bold] "
-            f"({_env_hint(self._current_token())})"
+            f"(API {self.session.api_version}, {_env_hint(self._current_token())})"
         )
 
     def _login(self) -> None:
@@ -309,7 +318,7 @@ class HookstrideConsole:
         self.logged_out.discard(self.environment)
         try:
             with self._token_scope():
-                info = cli._request(self.session, "/control/v1/me/")
+                info = cli._request(self.session, self.session.route("/control/v2/me/"))
         except (cli.CLIError, ValueError, TypeError):
             if previous is None:
                 self.tokens.pop(self.environment, None)
@@ -343,7 +352,10 @@ class HookstrideConsole:
             raise cli.CLIError("Usage: events show EVENT_UUID.")
         if args[:2] == ["events", "send"] and _missing_send_destination(args):
             raise cli.CLIError("Usage: events send DESTINATION_UUID [--wait].")
-        options = ["--env", self.environment, "--api-url", self.session.origin]
+        options = [
+            "--env", self.environment, "--api-url", self.session.origin,
+            "--api-version", self.session.api_version,
+        ]
         if self.project:
             options += ["--project", self.project]
         if json_output:
@@ -477,7 +489,7 @@ def _env_hint(token: str | None) -> str:
 def _allowed_cli(parts: list[str]) -> bool:
     if not parts:
         return False
-    if parts[0] == "listen":
+    if parts[0] in {"listen", "metrics", "status"}:
         return True
     if parts[0] in ROOT_COMMANDS:
         return len(parts) == 1
@@ -491,7 +503,7 @@ def _allowed_cli(parts: list[str]) -> bool:
 def _requires_project(group: str, action: str | None) -> bool:
     return group in {
         "destinations", "keys", "events", "billing", "incoming", "listen",
-    } or group == "stats"
+    } or group in {"stats", "metrics"}
 
 
 def _requires_token(group: str, action: str | None) -> bool:

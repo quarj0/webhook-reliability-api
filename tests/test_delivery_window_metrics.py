@@ -61,6 +61,9 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.assertEqual(response.data["attempts"]["total"], 0)
         self.assertIsNone(response.data["events"]["terminal_success_rate"])
         self.assertIsNone(response.data["attempts"]["mean_duration_ms"])
+        self.assertIsNone(response.data["attempts"]["mean_internal_pre_dispatch_ms"])
+        self.assertIsNone(response.data["attempts"]["mean_receiver_response_ms"])
+        self.assertEqual(response.data["attempts"]["with_receiver_response"], 0)
 
     def test_retries_do_not_increase_accepted_event_count(self):
         delivered = self.event(status=Event.Status.DELIVERED, attempts=3)
@@ -123,15 +126,20 @@ class DeliveryWindowMetricsTests(APITestCase):
         )
         DeliveryAttempt.objects.create(
             event=mine, attempt_number=1, status_code=204, duration_ms=20,
+            internal_pre_dispatch_ms=7, receiver_response_ms=15,
         )
         DeliveryAttempt.objects.create(
             event=theirs, attempt_number=1, status_code=500, duration_ms=999,
+            internal_pre_dispatch_ms=999, receiver_response_ms=999,
         )
         response = self.client.get("/api/v1/delivery-metrics/", **self.auth)
         self.assertEqual(response.data["events"]["total"], 1)
         self.assertEqual(response.data["events"]["failed"], 0)
         self.assertEqual(response.data["attempts"]["total"], 1)
         self.assertEqual(response.data["attempts"]["mean_duration_ms"], 20.0)
+        self.assertEqual(response.data["attempts"]["mean_internal_pre_dispatch_ms"], 7.0)
+        self.assertEqual(response.data["attempts"]["mean_receiver_response_ms"], 15.0)
+        self.assertEqual(response.data["attempts"]["with_receiver_response"], 1)
         self.assertEqual(response.data["project"], str(self.project.id))
 
     def test_window_filters_by_event_acceptance_not_attempt_timestamps(self):

@@ -5,18 +5,10 @@ Answers here cannot inspect systems, mutate accounts or reveal operational detai
 import re
 
 INTRO = (
-    "Hi! I'm **Hookstride Support**. I can help you configure destinations, "
-    "set up incoming connections and routing, send events, read delivery logs, "
-    "use the CLI, and understand your dashboard.\n\n"
-    "I also know how to use API keys, Control API tokens, MFA and recovery "
-    "codes, team permissions, subscriptions, payments, usage allowances, "
-    "and refund policies. I can explain those secure self-service steps "
-    "but cannot perform sensitive changes or ask for your credentials.\n\n"
-    "I can read current allowance, credits and masked key details. For project "
-    "setup, destinations, routing, delivery tests, replay, alerts and permitted "
-    "team changes, I can prepare reviewed actions for your confirmation. "
-    "I can also help you create a support ticket for a human review. "
-    "What would you like help with?"
+    "Hi, I'm **Hookstride Support**. I can help you configure destinations, "
+    "receive webhooks, send events or troubleshoot a failed delivery. "
+    "I can also explain billing and account settings.\n\n"
+    "What are you trying to do, and where are you stuck?"
 )
 CLI_HELP = (
     "Yes! Hookstride has an official command-line interface. Install it with "
@@ -37,9 +29,9 @@ CLI_HELP = (
     "and credential controls that the CLI does not currently perform."
 )
 ACTION_HELP = (
-    "Yes. I can help prepare a destination or connection change in the selected "
-    "project. Open a project dashboard, then ask me what you want to configure. "
-    "I'll open a reviewable form, and you'll confirm before anything changes."
+    "I can explain how to configure destinations or connections in your "
+    "project dashboard. Support cannot make account changes from a chat "
+    "instruction. If you are blocked, I can help you create a support ticket."
 )
 
 PROJECT_ID_HELP = (
@@ -133,6 +125,63 @@ def usage_policy_answer(question, previous_user_question=""):
     return _USAGE_POLICY_REPLY
 
 
+_HUMAN_TOPIC = (
+    r"(?:billing|pricing|payment|my account|account access|delivery|"
+    r"webhooks?|an issue|this issue)"
+)
+_HANDOFF_LANGUAGE = re.compile(
+    r"\b(?:human(?: support| agent)?|support agent|real person|someone to ask|"
+    r"talk to a person|talk to someone|speak to a person|ticket|support request)\b", re.I,
+)
+_DECLINE = re.compile(
+    r"\b(?:don['’]t|do not|doesn['’]t|does not|didn['’]t|no need to|"
+    r"not looking to|not want|without|only asking|just asking|no ticket)\b", re.I,
+)
+_HOW_TO = re.compile(
+    r"\b(?:how (?:do|can|should) (?:i|we)|what does|what is the meaning|"
+    r"what happens if|what if|example|quote|explain|how to)\b", re.I,
+)
+
+
+def declines_or_describes_handoff(question):
+    return bool(
+        _HANDOFF_LANGUAGE.search(question)
+        and (_DECLINE.search(question) or _HOW_TO.search(question)
+             or re.search(r'(?:["“][^"”]+["”]|[‘][^’]+[’]|\'[^\']+\')', question))
+    )
+
+
+_HUMAN_TARGET = r"(?:a |an )?(?:real )?(?:person|human(?: agent)?|support agent)"
+_HUMAN_REQUEST = re.compile(
+    r"(?:please )?(?:"
+    r"(?:(?:let me|i (?:want|need|would like) to|can i) )?"
+    r"(?:talk|speak|chat) (?:to|with) "
+    r"|(?:(?:can|could|would) you )?(?:connect|transfer|route) me (?:to|with) "
+    r"|i (?:want|need|would like) )"
+    + _HUMAN_TARGET
+    + r"(?: about " + _HUMAN_TOPIC + r")?(?:,? please)?"
+)
+
+def requests_human_support(question):
+    # Whole utterance: do not interpret instructions, incidental language,
+    # diagnostic advice, or quoting another person's request as consent.
+    if "\n" in question or "\r" in question or declines_or_describes_handoff(question):
+        return False
+    text = " ".join(question.casefold().strip().rstrip("?.!").split())
+    return (
+        _HUMAN_REQUEST.fullmatch(text) is not None
+        or re.fullmatch(
+            r"(?:i )?(?:need|want|would like) (?:someone|a person) "
+            r"(?:to ask|to speak to|to talk to)(?: about (?:this|"
+            + _HUMAN_TOPIC + r"))?(?:,? please)?", text,
+        ) is not None
+        or re.fullmatch(
+            r"(?:please )?(?:open|create|file|submit) (?:a |the )?"
+            r"(?:support ticket|support request)(?: now| please)?", text,
+        ) is not None
+    )
+
+
 def canned_answer(question):
     text = question.casefold().strip().rstrip("?! .")
     if (
@@ -149,6 +198,13 @@ def canned_answer(question):
         and re.search(r"\b(?:where|find|locate|get|copy|see|view|show|what)\b", text)
     ):
         return SOURCE_ID_HELP
+    if re.search(
+        r"\b(?:support|agents?|team)\b.{0,30}\b(?:ready|available|online|staffed)\b", text
+    ):
+        return (
+            "I can help here now. I can't verify whether a human agent is online "
+            "or promise a response time. Choose **Talk to a human** to send a request."
+        )
     if re.fullmatch(
         r"(?:hi|hello|hey|good (?:morning|afternoon|evening)|help|"
         r"help me|can you help me|how can you help(?: me)?|"

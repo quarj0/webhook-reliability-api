@@ -32,10 +32,10 @@ from apps.security import passwordless  # noqa: E402
 from apps.webhooks import serializers as webhook_serializers  # noqa: E402
 
 
-def capture_test_code(email, subject, body, *, html=None):
+def capture_test_code(email, subject, body, *, html=None, invitation=False):
     if not email.endswith("@example.test"):
         raise RuntimeError("CI integration server accepts only example.test mailboxes.")
-    match = re.search(r"code is ([A-Z2-9]{8})", body)
+    match = re.search(r"code is ([0-9]{8})\b", body)
     if match is None:
         raise RuntimeError("Missing test verification code.")
     target = Path(os.environ["HOOKSTRIDE_E2E_CODE_FILE"])
@@ -57,6 +57,8 @@ def project_with_fixture_probe(self, project):
     dashboard_fixture_name = "Staging" + "UnbrokenProjectName" * 5
     if project.slug == "support-first" or project.name == dashboard_fixture_name:
         data["destination_reachability"] = True
+        data["destination_live_url_check"] = True
+        data["destination_reachability_required"] = True
         data["event_api_origin"] = "https://api-dev.example.test/go"
     return data
 

@@ -12,3 +12,10 @@ staticfiles/*
 .DS_Store
 .idea/
 .vscode/
+
+# JavaScript dependencies and generated frontend output
+node_modules/
+.next/
+ops/operator/web/out/
+*.tsbuildinfo
+ops/operator/web/next-env.d.ts

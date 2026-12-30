@@ -19,6 +19,8 @@ from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from apps.billing.destination_capacity import lock_destination_capacity
+from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
 from apps.controlplane.access import ROLE_LEVEL, get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
@@ -37,11 +39,11 @@ from apps.ingress.models import (
     new_source_secret,
 )
 from apps.ingress.verification import valid_match_path
+from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import APIKey, DeliveryAttempt, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
 
 from . import user_actions
-from .billing_context import usage_snapshot
 from .models import SupportActionApproval
 
 ACTIONS = frozenset({
@@ -117,6 +119,14 @@ def _check_expected_destination(endpoint, payload):
         raise ValidationError("Destination details changed. Review them again.")
 
 
+def _validate_source_create(payload):
+    serializer = SourceInput(data=payload)
+    serializer.is_valid(raise_exception=True)
+    if serializer.validated_data["provider"] == IncomingSource.Provider.SHOPIFY:
+        raise ValidationError("Set up Shopify in the Go dashboard.")
+    return serializer.validated_data
+
+
 def _validated(project, action, payload, *, user=None):
     """Validate typed inputs and enforce a hard project boundary before preview."""
     if not isinstance(payload, dict):
@@ -136,15 +146,14 @@ def _validated(project, action, payload, *, user=None):
             raise ValidationError("No project changes to apply.")
         return {"current_name": project.name, "new_name": name}
     if action == "source.create":
-        ser = SourceInput(data=payload)
-        ser.is_valid(raise_exception=True)
+        data = _validate_source_create(payload)
         if set(payload) - {
             "name", "provider", "routing", "reference_path", "signing_secret",
             "default_destination",
         }:
             raise ValidationError("Unexpected connection fields.")
-        destination_id = ser.validated_data.get("default_destination")
-        if destination_id and ser.validated_data["routing"] != "rules":
+        destination_id = data.get("default_destination")
+        if destination_id and data["routing"] != "rules":
             raise ValidationError("A default destination requires event-rule routing.")
         destination = (
             get_object_or_404(
@@ -153,11 +162,11 @@ def _validated(project, action, payload, *, user=None):
             if destination_id else None
         )
         return {
-            "name": ser.validated_data["name"],
-            "provider": ser.validated_data["provider"],
-            "routing": ser.validated_data["routing"],
-            "reference_path": ser.validated_data.get("reference_path", ""),
-            "credential_included": bool(ser.validated_data.get("signing_secret")),
+            "name": data["name"],
+            "provider": data["provider"],
+            "routing": data["routing"],
+            "reference_path": data.get("reference_path", ""),
+            "credential_included": bool(data.get("signing_secret")),
             "default_destination": str(destination.pk) if destination else None,
             "default_destination_name": destination.name if destination else None,
         }
@@ -229,6 +238,8 @@ def _validated(project, action, payload, *, user=None):
         source = get_object_or_404(
             IncomingSource, pk=data["source"], project=project, routing="rules"
         )
+        if source.uses_go:
+            raise ValidationError("Use Connections to configure Go source routing.")
         endpoint = get_object_or_404(
             Endpoint, pk=data["endpoint"], project=project, is_active=True
         )
@@ -250,6 +261,8 @@ def _validated(project, action, payload, *, user=None):
         except (ValueError, TypeError, AttributeError):
             raise ValidationError("Invalid route.") from None
         route = get_object_or_404(EventRoute, pk=route_id, source__project=project)
+        if route.source.uses_go:
+            raise ValidationError("Use Connections to configure Go source routing.")
         if route.source.routing != "rules":
             raise ValidationError("This connection does not use event routes.")
         if expected & set(payload) and (
@@ -369,9 +382,7 @@ def _perform(project, action, payload, *, request=None):
         current.save(update_fields=["name", "updated_at"])
         return {"id": str(current.pk), "name": current.name}
     if action == "source.create":
-        ser = SourceInput(data=payload)
-        ser.is_valid(raise_exception=True)
-        data = ser.validated_data.copy()
+        data = _validate_source_create(payload).copy()
         destination_id = data.pop("default_destination", None)
         if destination_id and data["routing"] != "rules":
             raise ValidationError("A default destination requires event-rule routing.")
@@ -383,6 +394,11 @@ def _perform(project, action, payload, *, request=None):
         )
         credential = data.pop("signing_secret", "") or new_source_secret()
         active = not (data["provider"] == "stripe" and not payload.get("signing_secret"))
+        lock_ingress_capacity(project)
+        if active:
+            require_ingress_slot(project, "source")
+        if destination:
+            require_ingress_slot(project, "route")
         source = IncomingSource.objects.create(
             project=project, signing_secret=credential, is_active=active, **data
         )
@@ -400,6 +416,7 @@ def _perform(project, action, payload, *, request=None):
             result["one_time_secret"] = source.get_signing_secret()
         return result
     if action == "source.update":
+        lock_ingress_capacity(project)
         source = get_object_or_404(
             IncomingSource.objects.select_for_update(),
             pk=payload["source_id"], project=project,
@@ -415,6 +432,8 @@ def _perform(project, action, payload, *, request=None):
             source.routing != "reference" and path != source.reference_path
         ):
             raise ValidationError("Invalid reference field path.")
+        if not source.is_active and payload["is_active"]:
+            require_ingress_slot(project, "source")
         source.name = payload["name"]
         source.is_active = payload["is_active"]
         source.reference_path = path
@@ -441,9 +460,13 @@ def _perform(project, action, payload, *, request=None):
         source = get_object_or_404(
             IncomingSource, pk=data["source"], project=project, routing="rules"
         )
+        if source.uses_go:
+            raise ValidationError("Use Connections to configure Go source routing.")
         endpoint = get_object_or_404(
             Endpoint, pk=data["endpoint"], project=project, is_active=True
         )
+        lock_ingress_capacity(project)
+        require_ingress_slot(project, "route")
         try:
             route = EventRoute.objects.create(
                 source=source, endpoint=endpoint,
@@ -455,10 +478,13 @@ def _perform(project, action, payload, *, request=None):
             raise ValidationError("This route already exists.") from None
         return {"id": str(route.pk)}
     if action == "route.update":
+        lock_ingress_capacity(project)
         route = get_object_or_404(
             EventRoute.objects.select_for_update(),
             pk=payload["route_id"], source__project=project,
         )
+        if route.source.uses_go:
+            raise ValidationError("Use Connections to configure Go source routing.")
         if "expected_endpoint" in payload and (
             str(route.endpoint_id) != str(payload["expected_endpoint"])
             or route.event_pattern != payload["expected_event_pattern"]
@@ -484,6 +510,8 @@ def _perform(project, action, payload, *, request=None):
         route.event_pattern = validated.validated_data["event_pattern"]
         route.match_path = validated.validated_data.get("match_path", "")
         route.match_value = validated.validated_data.get("match_value", "")
+        if not route.is_active and payload["is_active"]:
+            require_ingress_slot(project, "route")
         route.is_active = payload["is_active"]
         try:
             route.save(update_fields=[
@@ -506,6 +534,7 @@ def _perform(project, action, payload, *, request=None):
         return {"id": str(endpoint.pk), "name": endpoint.name,
                 "one_time_secret": endpoint.signing_secret}
     if action == "destination.update":
+        lock_destination_capacity(project)
         endpoint = get_object_or_404(
             Endpoint.objects.select_for_update(),
             pk=payload["destination_id"], project=project,
@@ -518,7 +547,7 @@ def _perform(project, action, payload, *, request=None):
             }, partial=True,
         )
         ser.is_valid(raise_exception=True)
-        ser.save()
+        endpoint = ser.save()
         return {"id": str(endpoint.pk), "name": endpoint.name,
                 "url": endpoint.url, "is_active": endpoint.is_active}
     if action == "destination.delete":

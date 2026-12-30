@@ -1,0 +1,73 @@
+name: Main scoped workspace actor PostgreSQL
+on:
+  push:
+    branches: [main, review/main-scoped-workspace-actor-20261229]
+    paths:
+      - apps/workspaces/api_views.py
+      - apps/security/passwordless.py
+      - tests/test_main_workspace_actor_scope.py
+      - tests/test_workspace_invitation_delivery.py
+      - .github/workflows/main-scoped-workspace-actor-postgres.yml
+  pull_request:
+    branches: [main]
+    paths:
+      - apps/workspaces/api_views.py
+      - apps/security/passwordless.py
+      - tests/test_main_workspace_actor_scope.py
+      - tests/test_workspace_invitation_delivery.py
+      - .github/workflows/main-scoped-workspace-actor-postgres.yml
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: fixture-only-main-workspace
+          POSTGRES_DB: hookstride_dashboard_fixture
+        ports:
+          - '127.0.0.1:55432:5432'
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_dashboard_fixture"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DJANGO_DEBUG: '1'
+      DATABASE_URL: postgresql://ci:fixture-only-main-workspace@127.0.0.1:55432/hookstride_dashboard_fixture
+    steps:
+      - run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Verify existing schema and disposable PostgreSQL
+        run: |
+          uv run python manage.py shell -c 'from django.db import connection; connection.ensure_connection(); assert connection.vendor == "postgresql"; assert connection.pg_version == 180007; assert connection.settings_dict["HOST"] == "127.0.0.1"; assert connection.settings_dict["NAME"] == "hookstride_dashboard_fixture"'
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Verify current workspace admin, exact invitation and ownership receipt
+        run: |
+          set -euo pipefail
+          uv run pytest -q -rA --junitxml="$RUNNER_TEMP/ingress-scope.xml" \
+            tests/test_main_workspace_actor_scope.py tests/test_workspace_invitation_delivery.py \
+            tests/test_workspace_transfer_invite_resend.py tests/test_workspace_account_security_api.py
+          python3 - "$RUNNER_TEMP/ingress-scope.xml" <<'PY'
+          import sys
+          from xml.etree import ElementTree
+          cases=ElementTree.parse(sys.argv[1]).findall(".//testcase")
+          scoped=[case for case in cases if "test_main_workspace_actor_scope" in case.attrib["classname"]]
+          names={case.attrib["name"].split(" (",1)[0] for case in scoped}
+          assert {
+              "test_admin_cannot_revoke_admin_invitation_or_cross_workspace",
+              "test_late_committed_admin_downgrade_cannot_send_or_create_invitation",
+              "test_member_metadata_scope_and_late_token_revocation",
+              "test_invitation_accept_rechecks_original_session_after_workspace_lock",
+              "test_invitation_accept_rechecks_current_active_email_after_user_lock",
+          } == names
+          assert not any(case.findall("skipped") for case in scoped)
+          PY

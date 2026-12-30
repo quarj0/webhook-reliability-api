@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from apps.controlplane.models import EmailChallenge
 from apps.security.passwordless import verified_user
+from tests.project_fixtures import grant_test_team
 
 
 @override_settings(
@@ -76,7 +77,7 @@ class AuthenticationIntentTests(TestCase):
         self.assertEqual(EmailChallenge.objects.count(), 1)
         mail.assert_called_once()
         body = mail.call_args.args[2]
-        code = re.search(r"code is ([A-Z2-9]{8})", body).group(1)
+        code = re.search(r"code is ([0-9]{8})\b", body).group(1)
         verified = self.client.post(
             "/control/v1/auth/email/verify/",
             {"challenge": response.json()["challenge"], "code": code},
@@ -99,7 +100,7 @@ class AuthenticationIntentTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(get_user_model().objects.count(), 0)
-        code = re.search(r"code is ([A-Z2-9]{8})", mail.call_args.args[2]).group(1)
+        code = re.search(r"code is ([0-9]{8})\b", mail.call_args.args[2]).group(1)
         verified = self.client.post(
             "/control/v1/auth/email/verify/",
             {"challenge": response.json()["challenge"], "code": code},
@@ -110,6 +111,7 @@ class AuthenticationIntentTests(TestCase):
         self.assertEqual(verified.status_code, 202, verified.content)
         self.assertEqual(get_user_model().objects.count(), 1)
 
+    @override_settings(HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride-dev.example.test")
     @patch("apps.security.passwordless._mail")
     def test_invited_new_member_verifies_and_joins_only_invited_workspace(self, mail):
         from apps.controlplane.models import AccountMembership, WorkspaceInvitation
@@ -117,6 +119,7 @@ class AuthenticationIntentTests(TestCase):
         from apps.webhooks.models import Account
 
         owner = verified_user(email="owner@example.com", workspace_name="Company")
+        grant_test_team(Account.objects.get(), Account.objects.get().projects.get())
         account = Account.objects.get()
         send_invitation(
             account=account,
@@ -126,6 +129,13 @@ class AuthenticationIntentTests(TestCase):
             base_url="https://example.com",
         )
         token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
+        html = mail.call_args.kwargs["html"]
+        link = f"https://example.com/app/invitations/accept/?token={token}"
+        self.assertEqual(html.count(f'href="{link}"'), 2)
+        self.assertNotIn(f">{link}<", html)
+        self.assertIn("Join Company", html)
+        self.assertIn("<strong>Developer</strong>", html)
+        self.assertIn("<strong>7 days</strong>", html)
         mail.reset_mock()
         entry = self.client.get(
             "/app/invitations/accept/", {"token": token}, secure=True
@@ -136,7 +146,7 @@ class AuthenticationIntentTests(TestCase):
             "/app/login/", {"email": "invitee@example.com"}, secure=True
         )
         self.assertEqual(start.status_code, 302)
-        code = re.search(r"code is ([A-Z2-9]{8})", mail.call_args.args[2]).group(1)
+        code = re.search(r"code is ([0-9]{8})\b", mail.call_args.args[2]).group(1)
         challenge = EmailChallenge.objects.get(email="invitee@example.com")
         self.assertFalse(
             get_user_model().objects.filter(email="invitee@example.com").exists()
@@ -156,6 +166,12 @@ class AuthenticationIntentTests(TestCase):
         )
         invite = WorkspaceInvitation.objects.get(email="invitee@example.com")
         self.assertIsNotNone(invite.accepted_at)
+        dashboard = self.client.get(verified["Location"], secure=True)
+        self.assertContains(dashboard, "Invitation accepted.")
+        self.assertContains(dashboard, 'href="https://hookstride-dev.example.test/login"')
+        self.assertNotContains(dashboard, token)
+        refreshed = self.client.get(verified["Location"], secure=True)
+        self.assertNotContains(refreshed, "Invitation accepted.")
 
     @patch("apps.security.passwordless._mail")
     def test_invite_email_mismatch_does_not_send_or_provision(self, mail):
@@ -163,6 +179,7 @@ class AuthenticationIntentTests(TestCase):
         from apps.webhooks.models import Account
 
         owner = verified_user(email="owner@example.com", workspace_name="Company")
+        grant_test_team(Account.objects.get(), Account.objects.get().projects.get())
         account = Account.objects.get()
         send_invitation(
             account=account,
@@ -183,6 +200,35 @@ class AuthenticationIntentTests(TestCase):
             get_user_model().objects.filter(email="attacker@example.com").exists()
         )
         mail.assert_not_called()
+        self.assertNotIn("workspace_invite_completed", self.client.session)
+
+    @patch("apps.security.passwordless._mail")
+    def test_expired_invite_cannot_set_handoff_or_create_membership(self, mail):
+        from apps.controlplane.models import AccountMembership
+        from apps.security.passwordless import send_invitation
+        from apps.webhooks.models import Account
+
+        owner = verified_user(email="owner@example.com", workspace_name="Company")
+        grant_test_team(Account.objects.get(), Account.objects.get().projects.get())
+        invitee = verified_user(email="invitee@example.com", create_workspace=False)
+        invite = send_invitation(
+            account=Account.objects.get(),
+            email=invitee.email,
+            role="developer",
+            invited_by=owner,
+            base_url="https://example.com",
+        )
+        token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
+        invite.expires_at = timezone.now()
+        invite.save(update_fields=["expires_at"])
+
+        self.client.force_login(invitee)
+        denied = self.client.post("/app/invitations/accept/", {"token": token}, secure=True)
+        self.assertContains(denied, "This invitation has expired.")
+        self.assertNotIn("workspace_invite_completed", self.client.session)
+        self.assertFalse(AccountMembership.objects.filter(user=invitee).exists())
+        invite.refresh_from_db()
+        self.assertIsNone(invite.accepted_at)
 
     @patch("apps.security.passwordless._mail")
     def test_revoked_invitation_does_not_deliver_code(self, mail):
@@ -191,6 +237,7 @@ class AuthenticationIntentTests(TestCase):
         from apps.webhooks.models import Account
 
         owner = verified_user(email="owner@example.com", workspace_name="Company")
+        grant_test_team(Account.objects.get(), Account.objects.get().projects.get())
         account = Account.objects.get()
         send_invitation(
             account=account,
@@ -222,6 +269,7 @@ class AuthenticationIntentTests(TestCase):
         from apps.webhooks.models import Account
 
         owner = verified_user(email="owner@example.com", workspace_name="Company")
+        grant_test_team(Account.objects.get(), Account.objects.get().projects.get())
         account = Account.objects.get()
         send_invitation(
             account=account,
@@ -234,7 +282,7 @@ class AuthenticationIntentTests(TestCase):
         mail.reset_mock()
         self.client.get("/app/invitations/accept/", {"token": token}, secure=True)
         self.client.post("/app/login/", {"email": "invitee@example.com"}, secure=True)
-        code = re.search(r"code is ([A-Z2-9]{8})", mail.call_args.args[2]).group(1)
+        code = re.search(r"code is ([0-9]{8})\b", mail.call_args.args[2]).group(1)
         challenge = EmailChallenge.objects.get(email="invitee@example.com")
         WorkspaceInvitation.objects.filter(email="invitee@example.com").update(
             revoked_at=timezone.now()
@@ -290,6 +338,7 @@ class AuthenticationIntentTests(TestCase):
         from apps.webhooks.models import Account
 
         owner = verified_user(email="owner@example.com", workspace_name="Team")
+        grant_test_team(Account.objects.get(), Account.objects.get().projects.get())
         account = Account.objects.get()
         send_invitation(
             account=account,
@@ -332,6 +381,7 @@ class AuthenticationIntentTests(TestCase):
         from apps.webhooks.models import Account
 
         owner = verified_user(email="owner@example.com", workspace_name="Team")
+        grant_test_team(Account.objects.get(), Account.objects.get().projects.get())
         send_invitation(
             account=Account.objects.get(),
             email="invitee@example.com",
@@ -363,6 +413,7 @@ class AuthenticationIntentTests(TestCase):
         from apps.webhooks.models import Account
 
         owner = verified_user(email="owner@example.com", workspace_name="Team")
+        grant_test_team(Account.objects.get(), Account.objects.get().projects.get())
         send_invitation(
             account=Account.objects.get(),
             email="invitee@example.com",
@@ -397,6 +448,7 @@ class AuthenticationIntentTests(TestCase):
         from apps.webhooks.models import Account
 
         owner = verified_user(email="owner@example.com", workspace_name="Team")
+        grant_test_team(Account.objects.get(), Account.objects.get().projects.get())
         account = Account.objects.get()
         user = verified_user(
             email="member@example.com",

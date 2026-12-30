@@ -1,6 +1,10 @@
 """The API host serves no public-page HTML."""
 
-from django.test import SimpleTestCase, override_settings
+from urllib.parse import parse_qs, urlsplit
+
+from django.test import RequestFactory, SimpleTestCase, override_settings
+
+from config.public_pages import support
 
 
 @override_settings(
@@ -44,3 +48,21 @@ class PublicPageRoutingTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 405)
         self.assertEqual(response.headers["Allow"], "GET, HEAD")
+
+    def test_public_redirect_never_uses_request_path_host_or_query_as_origin(self):
+        request = RequestFactory().get(
+            "/support/?topic=account&next=https%3A%2F%2Fexternal.example%2F%23fragment"
+            "&next=%2F%2Fexternal.example&topic=billing",
+            HTTP_HOST="external.example",
+        )
+        # Simulate an upstream path rewrite while the literal support handler
+        # remains selected. Request paths cannot affect the destination.
+        request.path = "//external.example"
+        location = urlsplit(support(request)["Location"])
+        self.assertEqual((location.scheme, location.netloc, location.path),
+                         ("https", "hookstride.com", "/support/"))
+        self.assertEqual(location.fragment, "")
+        self.assertEqual(parse_qs(location.query), {
+            "topic": ["account", "billing"],
+            "next": ["https://external.example/#fragment", "//external.example"],
+        })

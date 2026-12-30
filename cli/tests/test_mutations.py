@@ -34,7 +34,7 @@ def test_projects_create_uses_account_scoped_post_and_never_saves_token(monkeypa
         "--account", ACCOUNT, "--name", "  Staging  ", "--slug", "staging",
     ])
     assert result.exit_code == 0, result.output
-    assert calls == [("dev", "/control/v1/projects/", {
+    assert calls == [("dev", "/control/v2/projects/", {
         "method": "POST", "json_body": {
             "account_id": ACCOUNT, "name": "Staging", "slug": "staging",
         },
@@ -139,7 +139,7 @@ def test_destination_updates_are_scoped_and_support_pause_resume(monkeypatch, tm
             "destinations", "update", DESTINATION, flag,
         ])
         assert result.exit_code == 0, result.output
-        assert calls[-1] == ("dev", f"/control/v1/projects/{PROJECT}/destinations/{DESTINATION}/", {
+        assert calls[-1] == ("dev", f"/control/v2/projects/{PROJECT}/destinations/{DESTINATION}/", {
             "method": "PATCH", "json_body": {"is_active": value},
         })
 

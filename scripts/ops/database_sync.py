@@ -1,4 +1,4 @@
-"""Refresh a dedicated Neon recovery database from a read-only Supabase snapshot.
+"""Refresh a dedicated Neon recovery database, or archive the current primary.
 
 Never run against an application-serving target. No schema changes are applied
 automatically. The full refresh and verification are one target transaction.
@@ -257,23 +257,40 @@ def prune_local_archives(folder, latest, *, now=None):
             "retained_unverified": retained_unverified}
 
 
+def backup_and_prune(folder):
+    result = {"backup": archive.backup(folder)}
+    require(result["backup"]["uploaded"] and result["backup"]["download_verified"],
+            "Backup did not verify; local archives retained.")
+    result["local_cleanup"] = prune_local_archives(folder, result["backup"]["archive"])
+    return result
+
+
+def archive_daily(folder):
+    """Standalone verified backup of the configured source; no sync or target access."""
+    with (folder / ".sync.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return backup_and_prune(folder)
+
+
 def daily(folder):
     with (folder / ".sync.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = refresh("apply")
-        result["backup"] = archive.backup(folder)
-        require(result["backup"]["uploaded"] and result["backup"]["download_verified"],
-                "Backup did not verify; local archives retained.")
-        result["local_cleanup"] = prune_local_archives(folder, result["backup"]["archive"])
+        result.update(backup_and_prune(folder))
         return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["check", "rehearse", "apply", "daily"])
+    parser.add_argument("mode", choices=["check", "rehearse", "apply", "daily", "archive-daily"])
     args = parser.parse_args()
     try:
-        result = daily(Path("/backups")) if args.mode == "daily" else refresh(args.mode)
+        if args.mode == "archive-daily":
+            result = archive_daily(Path("/backups"))
+        elif args.mode == "daily":
+            result = daily(Path("/backups"))
+        else:
+            result = refresh(args.mode)
         print(json.dumps(result, sort_keys=True))
         return 0
     except checks.CheckFailed as exc:

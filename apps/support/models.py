@@ -79,6 +79,26 @@ class SupportTicket(models.Model):
         max_length=10, choices=Priority.choices, default=Priority.NORMAL
     )
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN)
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="assigned_support_tickets",
+    )
+    in_app = models.BooleanField(default=False)
+    email_required = models.BooleanField(default=False)
+    # Keep tenant authorization provenance if the attached chat is deleted.
+    attached_project_ids = models.JSONField(default=list, null=True, blank=True)
+    customer_read_at = models.DateTimeField(null=True, blank=True)
+    satisfaction = models.PositiveSmallIntegerField(null=True, blank=True)
+    resolution_at = models.DateTimeField(null=True, blank=True)
+    recovery_state = models.CharField(max_length=20, blank=True, default="")
+    transcript_shared = models.BooleanField(default=True, db_default=True)
+    recovery_evidence_requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    recovery_hold_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+",
+    )
+    recovery_hold_until = models.DateTimeField(null=True)
     notification_sent_at = models.DateTimeField(null=True, blank=True)
     confirmation_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -90,6 +110,38 @@ class SupportTicket(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class SupportHandoffReceipt(models.Model):
+    """Committed request identity survives voluntary AI transcript deletion."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    request_id = models.UUIDField()
+    requested_conversation_id = models.UUIDField(null=True)
+    ticket = models.ForeignKey(SupportTicket, null=True, on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "request_id"], name="support_handoff_request_per_user",
+            )
+        ]
+
+
+class SupportGuestAccess(models.Model):
+    """Opted-in guest ticket; access is never inferred by matching an email."""
+
+    ticket = models.OneToOneField(
+        SupportTicket, on_delete=models.CASCADE, primary_key=True, related_name="guest_access"
+    )
+    email_digest = models.CharField(max_length=64)
+    challenge_nonce = models.UUIDField(null=True)
+    challenge_requested_at = models.DateTimeField(null=True)
+    challenge_expires_at = models.DateTimeField(null=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    verified_at = models.DateTimeField(null=True)
+    session_digest = models.CharField(max_length=64, blank=True)
+    session_expires_at = models.DateTimeField(null=True)
 
 
 class SupportEmailOutbox(models.Model):
@@ -115,13 +167,24 @@ class SupportTicketNote(models.Model):
     ticket = models.ForeignKey(
         SupportTicket, on_delete=models.CASCADE, related_name="notes"
     )
-    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
+    guest_author = models.BooleanField(default=False, db_default=False)
     content = models.TextField()
     is_public = models.BooleanField(default=False)
+    is_customer = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(author__isnull=False, guest_author=False)
+                | models.Q(
+                    author__isnull=True, guest_author=True, is_customer=True, is_public=True,
+                ),
+                name="support_note_verified_actor",
+            ),
+        ]
 
 
 class SupportActionApproval(models.Model):
@@ -140,3 +203,13 @@ class SupportActionApproval(models.Model):
         indexes = [
             models.Index(fields=["project", "created_at"], name="sup_action_project_idx"),
         ]
+
+
+class SupportAnnouncement(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    title = models.CharField(max_length=120)
+    message = models.CharField(max_length=1000)
+    published_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+    published_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)

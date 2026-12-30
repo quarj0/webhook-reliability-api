@@ -26,20 +26,23 @@ jobs:
       WEBHOOK_INGRESS_ENABLED: "1"
       WEBHOOK_INGRESS_ENCRYPTION_KEY: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
     steps:
-      - uses: actions/checkout@v4
+      - name: Verify disposable GitHub-hosted runner
+        working-directory: ${{ github.workspace }}
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           enable-cache: false
       - run: uv python install 3.14.6
       - run: uv sync --frozen --all-groups
       - name: Create disposable SQLite schema
         run: uv run python manage.py migrate --noinput
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '22'
-      - uses: pnpm/action-setup@v4
+          node-version: '24'
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
         with:
           version: 11.28.7
           run_install: false
@@ -61,9 +64,11 @@ jobs:
             -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
             -addext "basicConstraints=critical,CA:TRUE" >/dev/null 2>&1
           chmod 600 "$RUNNER_TEMP/hookstride-loopback.key"
-          echo "HOOKSTRIDE_CI_TLS_CERT=$RUNNER_TEMP/hookstride-loopback.crt" >> "$GITHUB_ENV"
-          echo "HOOKSTRIDE_CI_TLS_KEY=$RUNNER_TEMP/hookstride-loopback.key" >> "$GITHUB_ENV"
-          echo "NODE_EXTRA_CA_CERTS=$RUNNER_TEMP/hookstride-loopback.crt" >> "$GITHUB_ENV"
+          {
+            echo "HOOKSTRIDE_CI_TLS_CERT=$RUNNER_TEMP/hookstride-loopback.crt"
+            echo "HOOKSTRIDE_CI_TLS_KEY=$RUNNER_TEMP/hookstride-loopback.key"
+            echo "NODE_EXTRA_CA_CERTS=$RUNNER_TEMP/hookstride-loopback.crt"
+          } >> "$GITHUB_ENV"
       - name: Build Next.js for production-mode integration
         timeout-minutes: 10
         working-directory: frontend
@@ -79,11 +84,11 @@ jobs:
           set -euo pipefail
           uv run python tests/e2e_devserver.py > "$RUNNER_TEMP/hookstride-ci-backend.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/hookstride-ci-backend.pid"
-          for attempt in $(seq 1 45); do
+          for _ in $(seq 1 45); do
             if curl --silent --fail http://127.0.0.1:8765/health/ >/dev/null; then
               node frontend/scripts/https-loopback-proxy.mjs 8766 8765 > "$RUNNER_TEMP/hookstride-ci-tls.log" 2>&1 &
               echo $! > "$RUNNER_TEMP/hookstride-ci-tls.pid"
-              for tls_attempt in $(seq 1 20); do
+              for _ in $(seq 1 20); do
                 if curl --silent --fail --cacert "$HOOKSTRIDE_CI_TLS_CERT" https://127.0.0.1:8766/health/ >/dev/null; then
                   exit 0
                 fi

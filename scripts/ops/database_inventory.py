@@ -48,7 +48,7 @@ def inspect_projects(projects, selected):
         for container in containers:
             labels = container["Config"].get("Labels") or {}
             service = labels.get("com.docker.compose.service")
-            if service not in {"api", "worker", "beat"}:
+            if service not in {"api", "worker", "beat", "delivery-recovery", "migrate"}:
                 continue
             values = dict(
                 value.split("=", 1) for value in container["Config"].get("Env", []) if "=" in value
@@ -65,7 +65,7 @@ def inspect_projects(projects, selected):
             )
     current = [row for row in rows if row["project"] == selected]
     api = [row for row in current if row["service"] == "api"]
-    if len(api) != 1 or {row["service"] for row in current} != {"api", "worker", "beat"}:
+    if len(api) != 1 or not {"api", "worker", "beat"} <= {row["service"] for row in current}:
         raise ValueError("Expected the selected API, worker and beat before maintenance.")
     target = api[0]["target"]
     consistent = all(row["target"] == target for row in current)

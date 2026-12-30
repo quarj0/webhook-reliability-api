@@ -81,30 +81,30 @@ export const VIEW_META: Record<OpsView, { title: string; endpoint: string }> = {
   overview: { title: "Platform overview", endpoint: "GET /api/overview" },
   delivery: {
     title: "Delivery & polling diagnostics",
-    endpoint: "GET /internal/operator/delivery/",
+    endpoint: "GET /api/delivery · legacy runtime",
   },
   workspaces: {
     title: "Workspaces & tenants",
-    endpoint: "GET /internal/operator/workspaces/",
+    endpoint: "Legacy console · customer inventory",
   },
   billing: {
     title: "Billing & refunds",
-    endpoint: "GET /internal/operator/billing/",
+    endpoint: "GET /api/overview (aggregate only)",
   },
   support: {
     title: "Support inbox",
-    endpoint: "GET /internal/operator/support/",
+    endpoint: "Legacy console · support inbox",
   },
   incidents: {
     title: "Incidents & maintenance",
-    endpoint: "GET /internal/operator/incidents/",
+    endpoint: "Not connected",
   },
   audit: {
     title: "Operator audit log",
-    endpoint: "GET /internal/operator/audit/",
+    endpoint: "Legacy console · audit log",
   },
   system: {
     title: "Service health & backups",
-    endpoint: "GET /status/ + R2 marker",
+    endpoint: "GET /api/overview · R2 marker",
   },
 };

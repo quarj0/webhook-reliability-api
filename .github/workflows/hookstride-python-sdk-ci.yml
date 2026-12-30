@@ -1,0 +1,44 @@
+name: Hookstride Python SDK checks
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hookstride-package-sdk_python-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]
+    steps:
+      - name: Verify disposable GitHub-hosted runner
+        working-directory: ${{ github.workspace }}
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build package and verify the offline consumer
+        working-directory: sdk/python
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -r -- "$tmp"' EXIT
+          python -m pip wheel --disable-pip-version-check --no-deps . -w "$tmp/wheel"
+          python -m pip install --disable-pip-version-check --no-index --no-deps \
+            --target "$tmp/consumer" "$tmp"/wheel/*.whl
+          PYTHONPATH="$tmp/consumer" python -m unittest discover -s tests -v
+          PYTHONPATH="$tmp/consumer" python -c \
+            'from importlib.resources import files; assert files("hookstride").joinpath("py.typed").is_file()'

@@ -7,6 +7,7 @@ from django.test import TestCase, override_settings
 
 from apps.controlplane.base import _issue_control_token
 from apps.controlplane.models import AccountMembership
+from apps.ingress.models import IncomingSource, new_source_secret
 from apps.security.mfa import _totp, check_code, start_enrollment
 from apps.security.passwordless import verified_user
 from apps.webhooks.models import APIKey, Project
@@ -76,3 +77,75 @@ class CustomSourceSecretSecurityTests(TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("signing_secret", response.json())
+
+    def test_v2_source_rename_is_metadata_only(self):
+        source = IncomingSource.objects.create(
+            project=self.project, name="Original", provider="custom",
+            routing="rules", signing_secret=new_source_secret(),
+        )
+        secret_before = source.signing_secret
+        url = f"/control/v2/projects/{self.project.id}/incoming/sources/{source.pk}/"
+        result = self.client.patch(
+            url, '{"name":"  Renamed source  "}', content_type="application/json",
+            **self.control_auth,
+        )
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertEqual(result.json(), {"id": str(source.pk), "name": "Renamed source"})
+        source.refresh_from_db()
+        self.assertEqual(source.name, "Renamed source")
+        self.assertEqual(source.signing_secret, secret_before)
+        self.assertEqual(source.provider, "custom")
+        self.assertEqual(source.routing, "rules")
+        self.assertTrue(source.is_active)
+        self.assertNotIn("signing_secret", result.json())
+
+        for invalid in ({}, {"name": ""}, {"name": "x" * 121},
+                        {"name": "No change", "deduplication": False},
+                        {"name": "No change", "is_active": False}):
+            with self.subTest(invalid=invalid):
+                response = self.client.patch(
+                    url, json.dumps(invalid), content_type="application/json",
+                    **self.control_auth,
+                )
+                self.assertEqual(response.status_code, 400, response.content)
+        source.refresh_from_db()
+        self.assertEqual(source.name, "Renamed source")
+
+    def test_v2_source_rename_requires_membership_and_write_role(self):
+        source = IncomingSource.objects.create(
+            project=self.project, name="Original", provider="custom",
+            routing="rules", signing_secret=new_source_secret(),
+        )
+        other_user = verified_user(
+            email="other-source-owner@example.com", workspace_name="Other Workspace"
+        )
+        other_account = AccountMembership.objects.get(user=other_user).account
+        other_project = Project.objects.create(
+            account=other_account, name="Other project", slug="other"
+        )
+        foreign_source = IncomingSource.objects.create(
+            project=other_project, name="Foreign", provider="custom",
+            routing="rules", signing_secret=new_source_secret(),
+        )
+        base = f"/control/v2/projects/{self.project.id}/incoming/sources/"
+        payload = '{"name":"Unauthorized"}'
+        for url in (
+            base + f"{foreign_source.pk}/",
+            f"/control/v2/projects/{other_project.id}/incoming/sources/{foreign_source.pk}/",
+        ):
+            response = self.client.patch(
+                url, payload, content_type="application/json", **self.control_auth,
+            )
+            self.assertEqual(response.status_code, 404, response.content)
+        AccountMembership.objects.filter(user=self.user, account=self.project.account).update(
+            role=AccountMembership.Role.VIEWER,
+        )
+        response = self.client.patch(
+            base + f"{source.pk}/", payload, content_type="application/json",
+            **self.control_auth,
+        )
+        self.assertEqual(response.status_code, 403, response.content)
+        source.refresh_from_db()
+        foreign_source.refresh_from_db()
+        self.assertEqual(source.name, "Original")
+        self.assertEqual(foreign_source.name, "Foreign")

@@ -9,7 +9,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from apps.alerts.models import FailureAlertPreference
+from apps.alerts.models import FailureAlertPreference, FailureAlertRateWindow
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription, UserMFA
 from apps.ingress.models import EndpointDeliveryContract, IncomingSource, ReferenceBinding
 from apps.support.billing_context import usage_snapshot
@@ -157,6 +157,9 @@ class SupportUserActionTests(TestCase):
             },
             False,
         )
+        self.assertEqual(self.post("preview", body).status_code, 403)
+        self.project.is_active = False
+        self.project.save(update_fields=["is_active"])
         approved = self.approve(body)
         self.assertEqual(self.post("confirm", approved).status_code, 200)
         created = Project.objects.get(slug="first-support")
@@ -182,6 +185,8 @@ class SupportUserActionTests(TestCase):
         self.assertEqual(self.project.slug, "project")
 
     def test_binding_and_delivery_format_preserve_existing_authentication(self):
+        self.sub.plan_code = "team"
+        self.sub.save(update_fields=["plan_code"])
         source = IncomingSource.objects.create(
             project=self.project,
             name="Ref",
@@ -341,13 +346,30 @@ class SupportUserActionTests(TestCase):
         from types import SimpleNamespace
 
         body = self.body("team.invite", {"email": "new@example.test", "role": "developer"})
+        self.assertEqual(self.post("preview", body).status_code, 403)
+        self.sub.plan_code = "team"
+        self.sub.save(update_fields=["plan_code"])
+        invitation = SimpleNamespace(
+            pk=uuid.uuid4(), expires_at=timezone.now() + timedelta(days=7),
+        )
         with patch(
-            "apps.workspaces.api_views.send_invitation",
-            return_value=SimpleNamespace(pk=uuid.uuid4()),
+            "apps.workspaces.api_views.send_invitation", return_value=invitation,
         ) as send:
             approved = self.approve(body)
             send.assert_not_called()
-            self.assertEqual(self.post("confirm", approved).status_code, 200)
+            response = self.post("confirm", approved)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Cache-Control"], "private, no-store")
+            self.assertEqual(response.data, {
+                "success": True,
+                "result": {
+                    "id": str(invitation.pk),
+                    "workspace_id": str(self.account.pk),
+                    "expires_at": invitation.expires_at,
+                    "sent": True,
+                    "email_dispatch": "provider_accepted",
+                },
+            })
             send.assert_called_once()
             self.assertEqual(send.call_args.kwargs["account"], self.account)
             self.assertEqual(send.call_args.kwargs["invited_by"], self.user)
@@ -369,7 +391,8 @@ class SupportUserActionTests(TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 response = self.post("confirm", approved)
             self.assertEqual(response.status_code, 200, response.data)
-            send.assert_called_once_with(str(self.project.pk), str(self.user.pk))
+            counter = FailureAlertRateWindow.objects.get(project=self.project)
+            send.assert_called_once_with(str(self.project.pk), str(self.user.pk), counter.pk)
         self.member.role = "admin"
         self.member.save(update_fields=["role"])
         self.assertEqual(
