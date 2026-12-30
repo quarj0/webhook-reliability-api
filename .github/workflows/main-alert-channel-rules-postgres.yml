@@ -73,8 +73,9 @@ jobs:
           from xml.etree import ElementTree
           cases=ElementTree.parse(sys.argv[1]).findall(".//testcase")
           scoped=[x for x in cases if "test_main_alert_channel_actor_scope" in x.attrib["classname"]]
-          assert len(scoped)==3 and all(len(x)==0 for x in cases)
+          assert len(scoped)==4 and all(len(x)==0 for x in cases)
           assert sum("late_owner_demotion" in x.attrib["name"] for x in scoped)==2
+          assert any("late_original_token_revocation" in x.attrib["name"] for x in scoped)
           assert any("preserve_historical_writer" in x.attrib["name"] for x in scoped)
           assert any("independent_channel_rules_delete_and_restore" in x.attrib["name"] for x in cases)
           PY

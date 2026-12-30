@@ -10,7 +10,12 @@ from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.access import (
+    get_project_membership,
+    lock_project_control_actor,
+    reauthenticate_control_actor,
+    require_role,
+)
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 
@@ -187,6 +192,9 @@ class ProjectFailureAlertTestView(ControlPlaneAuthenticatedView):
         ):
             return Response({"detail": "Email delivery is not configured."}, status=503)
         with transaction.atomic():
+            project = lock_project_control_actor(
+                request, project, minimum_role=AccountMembership.Role.OWNER,
+            )
             # Recheck opt-in under the same preference lock as failure admission.
             current = FailureAlertPreference.objects.select_for_update().select_related(
                 "owner", "project__account",
@@ -215,6 +223,7 @@ class ProjectFailureAlertTestView(ControlPlaneAuthenticatedView):
                     )},
                     status=status.HTTP_429_TOO_MANY_REQUESTS,
                 )
+            reauthenticate_control_actor(request)
             ordinal = used + 1
             counter.test_reserved = True
             counter.test_email_count = ordinal

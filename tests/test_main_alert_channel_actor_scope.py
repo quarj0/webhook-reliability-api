@@ -8,11 +8,17 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection, transaction
 from django.db.migrations.executor import MigrationExecutor
+from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.alerts import fanout_settings
-from apps.alerts.models import ProjectAlertChannel, ProjectAlertChannelMode
+from apps.alerts import api, fanout_settings
+from apps.alerts.models import (
+    FailureAlertPreference,
+    FailureAlertRateWindow,
+    ProjectAlertChannel,
+    ProjectAlertChannelMode,
+)
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.webhooks.models import Account, Project
 
@@ -135,3 +141,83 @@ def test_alert_nullable_rules_preserve_historical_writer(scope):
             ("alerts", "0017_join_recovery_and_main_histories")} <= set(
         executor.loader.applied_migrations
     )
+
+
+@pytest.mark.django_db(transaction=True)
+@override_settings(RESEND_API_KEY="fixture-only", AUTH_EMAIL_FROM="fixture@example.test")
+def test_alert_test_rejects_late_original_token_revocation(scope):
+    project, _, token, client, channel = scope
+    FailureAlertPreference.objects.create(project=project, owner=channel.owner, enabled=True)
+    path = f"/control/v2/projects/{project.pk}/alerts/test/"
+
+    def revoke():
+        ControlToken.objects.filter(pk=token.pk).update(is_active=False, revoked_at=timezone.now())
+
+    with patch("apps.alerts.api.send_test_failure_alert.delay") as enqueue:
+        if connection.vendor != "postgresql":
+            original = api.lock_project_control_actor
+
+            def stale(request, current, **kwargs):
+                revoke()
+                return original(request, current, **kwargs)
+
+            with patch.object(api, "lock_project_control_actor", side_effect=stale):
+                result = client.post(path, {}, format="json")
+            assert result.status_code == 401
+        else:
+            locked, release, ready = Event(), Event(), Event()
+            faults, pids, outcomes = [], [], []
+
+            def holder():
+                try:
+                    with transaction.atomic():
+                        Account.objects.select_for_update(no_key=True).get(pk=project.account_id)
+                        locked.set()
+                        if not release.wait(8):
+                            raise AssertionError("fixture release deadline")
+                        revoke()
+                except Exception as exc:
+                    faults.append(type(exc).__name__)
+                finally:
+                    close_old_connections()
+
+            def mutate():
+                try:
+                    connection.ensure_connection()
+                    pids.append(connection.connection.info.backend_pid)
+                    ready.set()
+                    outcomes.append(client.post(path, {}, format="json"))
+                except Exception as exc:
+                    faults.append(type(exc).__name__)
+                finally:
+                    close_old_connections()
+
+            hold, attempt = Thread(target=holder), Thread(target=mutate)
+            hold.start()
+            try:
+                assert locked.wait(5)
+                attempt.start()
+                assert ready.wait(5)
+                deadline = monotonic() + 5
+                waiting = False
+                while monotonic() < deadline:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT wait_event_type='Lock' FROM pg_stat_activity WHERE pid=%s",
+                            [pids[0]],
+                        )
+                        waiting = cursor.fetchone() == (True,)
+                    if waiting:
+                        break
+                    sleep(0.025)
+                assert waiting, "actual PostgreSQL workspace lock wait was not observed"
+            finally:
+                release.set()
+                hold.join(8)
+                if attempt.ident is not None:
+                    attempt.join(8)
+            assert not hold.is_alive() and not attempt.is_alive() and not faults
+            assert len(outcomes) == 1 and outcomes[0].status_code == 401
+            assert not ControlToken.objects.get(pk=token.pk).is_active
+        enqueue.assert_not_called()
+    assert not FailureAlertRateWindow.objects.filter(project=project).exists()
