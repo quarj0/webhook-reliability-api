@@ -25,7 +25,7 @@ export async function GET(
     );
   try {
     const response = await boundedBackendRead(signal => djangoFetch(
-      `/control/v1/projects/${projectId}/events/${eventId}/`,
+      `/control/v2/projects/${projectId}/events/${eventId}/`,
       { signal },
       token,
     ), async result => parseEventDetail(await result.json(), eventId), 5000);

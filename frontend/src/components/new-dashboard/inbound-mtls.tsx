@@ -1,0 +1,126 @@
+"use client";
+import { DashboardDate } from "../dashboard-date";
+
+import { useEffect,useRef,useState,type FormEvent } from "react";
+import { Copy, Check, ShieldCheck } from "lucide-react";
+import { parseInboundReadiness, publicLeafOnly, parseInboundCredential,parseInboundIssue,parseInboundMTLS,type InboundMTLSStatus,type InboundMTLSMetadata } from "@/lib/inbound-mtls";
+
+const secondary="rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-200 disabled:opacity-50";
+const primary="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-50";
+const field="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-xs text-zinc-100";
+
+function reauthenticate(status:number){
+  if(status!==401)return false;
+  // Clear scoped state and any one-time credential before authenticating again.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.assign("/login");return true;
+}
+
+export function InboundMTLS({projectId}:{projectId:string}){
+  const [status,setStatus]=useState<InboundMTLSStatus|null>(null);
+  const [secret,setSecret]=useState("");
+  const [copied,setCopied]=useState(false);
+  const [refresh,setRefresh]=useState(0);
+  const [busy,setBusy]=useState(true);
+  const [error,setError]=useState("");
+  const [confirmation,setConfirmation]=useState<string|null>(null);
+  const pending=useRef(false),alive=useRef(false);
+  const path=`/api/projects/${projectId}/mtls/inbound`;
+  useEffect(()=>{
+    alive.current=true;const controller=new AbortController();
+    fetch(path,{cache:"no-store",credentials:"same-origin",signal:controller.signal})
+      .then(async response=>{
+        if(!controller.signal.aborted&&reauthenticate(response.status))return;
+        const next=response.ok?parseInboundMTLS(await response.json(),projectId):null;
+        if(!controller.signal.aborted){setStatus(next);setError(next?"":"Inbound client credential settings are unavailable.");}
+      }).catch(()=>{if(!controller.signal.aborted)setError("Inbound client credential settings are unavailable.");})
+      .finally(()=>{if(!controller.signal.aborted)setBusy(false);});
+    return()=>{alive.current=false;controller.abort();};
+  },[path,projectId,refresh]);
+
+  const [check, recheck] = useState(0);
+  const [proof, setProof] = useState<ReturnType<typeof parseInboundReadiness> | undefined>();
+  useEffect(() => {
+    if (!status?.entitled) return;
+    const controller = new AbortController();
+    setProof(undefined);
+    fetch(path+"?readiness=1", {cache:"no-store", credentials:"same-origin", signal:controller.signal})
+      .then(async response => response.ok ? parseInboundReadiness(await response.json()) : null)
+      .then(result => { if (!controller.signal.aborted) setProof(result); })
+      .catch(() => { if (!controller.signal.aborted) setProof(null); });
+    return () => controller.abort();
+  }, [path, status, check]);
+
+  async function mutate(method:"POST"|"DELETE",data?:{name:string;certificate_pem:string;expires_days:number},id?:string){
+    if(pending.current||secret)return;pending.current=true;setBusy(true);setError("");
+    try{
+      const response=await fetch(path+(method==="DELETE"?`/credentials/${id}`:""),{
+        method,cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(10000),
+        ...(data?{headers:{"Content-Type":"application/json"},body:JSON.stringify(data)}:{})
+      });
+      if(!alive.current||reauthenticate(response.status))return;
+      const raw=response.ok?await response.json():null;
+      if(!alive.current)return;
+      const issue=method==="POST"?parseInboundIssue(raw):null;
+      const revoked=method==="DELETE"?parseInboundCredential(raw):null;
+      if(issue&&status&&!status.credentials.some(row=>row.id===issue.credential.id)){
+        setSecret(issue.token);setCopied(false);
+        setStatus(prev=>prev?{...prev,credentials:[issue.credential,...prev.credentials]}:null);
+      }else if(revoked&&revoked.id===id&&revoked.revoked_at){
+        setStatus(prev=>prev?{...prev,credentials:prev.credentials.map(c=>c.id===id?revoked:c)}:null);
+      }else{
+        setStatus(null);setError(response.status===403?"Sign in with your authenticator and confirm your workspace’s mTLS entitlement.":"Credential change could not be confirmed. Reopen API Keys & Security to verify status.");
+      }
+    }catch{if(alive.current){setStatus(null);setError("Credential change could not be confirmed. Reopen API Keys & Security to verify status.");}}
+    finally{pending.current=false;if(alive.current){setBusy(false);setConfirmation(null);}}
+  }
+  function prepare(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();if(!status?.entitled||busy||secret)return;
+    const form=event.currentTarget;
+    const data=new FormData(form);
+    const cert=form.elements.namedItem("certificate_pem") as HTMLTextAreaElement;
+    if(!publicLeafOnly(cert.value)){
+      cert.value="";setError("Paste only one public client certificate. Keep your private key on your device.");return;
+    }
+    const payload={name:String(data.get("name")??""),certificate_pem:cert.value,expires_days:Number(data.get("expires_days"))};
+    cert.value="";void mutate("POST",payload);
+  }
+  const revoke=(credential:InboundMTLSMetadata)=>setConfirmation(credential.id);
+  return <section className="rounded-xl border border-zinc-800 bg-[#111113] p-4 space-y-4" aria-label="Inbound mutual TLS">
+    <div className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-indigo-300"/><h3 className="text-sm font-semibold text-zinc-100">Inbound client authentication (mTLS)</h3></div>
+    <p className="text-xs text-zinc-400">Prepare a client-authentication certificate and separate send-only credential for a dedicated mutual TLS endpoint. This does not activate the listener. Never upload the client private key here.</p>
+    {status&&<>
+      {status.entitled&&<div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+        <span role="status">{proof===undefined?"Checking listener…":!proof?.edge_attested?
+          "Listener readiness could not be verified.":!proof.project_projected?
+          "Listener verified. Project settings have not synced yet.":
+          "Listener verified and project synced. Delivery has not been tested."}</span>
+        <button type="button" className={secondary} disabled={busy||proof===undefined}
+          onClick={()=>recheck(n=>n+1)}>Check readiness</button>
+      </div>}
+      {!status.entitled&&<p className="text-xs text-zinc-400">An active Flex, Team or eligible Custom plan is required to prepare new client credentials.</p>}
+      {status.credentials.length===0&&<p className="text-xs text-zinc-400">No inbound client credentials prepared.</p>}
+      {status.credentials.map(credential=><div key={credential.id} className="rounded-lg border border-zinc-800 p-3 space-y-2">
+        <p className="text-xs text-zinc-100 font-medium">{credential.name} · {credential.revoked_at?"Revoked":new Date(credential.expires_at)<=new Date()?"Expired":proof?.edge_attested&&proof.project_projected&&proof.credentials.some(c=>c.id===credential.id&&c.projected)?"Synced":"Prepared"}</p>
+        <p className="font-mono text-xs text-zinc-400">{credential.masked_key}</p>
+        <p className="text-xs break-all text-zinc-400">Certificate SHA-256: {credential.certificate_fingerprint}</p>
+        <p className="text-xs text-zinc-400">Expires <DashboardDate value={credential.expires_at}/></p>
+        {!credential.revoked_at&&<div className="flex gap-2 justify-end">
+          {confirmation===credential.id?<><button type="button" disabled={busy||!!secret} className={secondary} onClick={()=>setConfirmation(null)}>Cancel</button><button type="button" disabled={busy||!!secret} className={secondary} onClick={()=>void mutate("DELETE",undefined,credential.id)}>Confirm revocation</button></>:<button type="button" disabled={busy||!!secret} className={secondary} onClick={()=>revoke(credential)}>Revoke credential</button>}
+        </div>}
+      </div>)}
+      {status.entitled&&<form onSubmit={prepare} className="space-y-3">
+        <label className="block text-xs text-zinc-400 space-y-1">Credential name<input name="name" maxLength={100} required className={field} disabled={busy||!!secret}/></label>
+        <label className="block text-xs text-zinc-400 space-y-1">Public client-authentication leaf certificate (PEM)<textarea name="certificate_pem" required maxLength={65536} rows={3} spellCheck={false} autoComplete="off" className={field} disabled={busy||!!secret}/></label>
+        <label className="block text-xs text-zinc-400 space-y-1">Expires in days<input name="expires_days" type="number" min={1} max={365} defaultValue={90} required className={field} disabled={busy||!!secret}/></label>
+        <button className={primary} type="submit" disabled={busy||!!secret}>Prepare inbound credential</button>
+      </form>}
+    </>}
+    {secret&&<div role="dialog" aria-modal="true" aria-label="One-time inbound credential" className="rounded-lg border border-indigo-700 bg-indigo-950/20 p-3 space-y-3">
+      <p className="text-xs text-zinc-100">Copy this send-only token now. It cannot be revealed again. Check that the credential is synced before use.</p>
+      <code className="break-all text-xs text-zinc-100">{secret}</code>
+      <div className="flex gap-2 justify-end"><button className={secondary} type="button" onClick={()=>void navigator.clipboard.writeText(secret).then(()=>setCopied(true)).catch(()=>setCopied(false))}>{copied?<Check className="w-3 h-3"/>:<Copy className="w-3 h-3"/>} {copied?"Copied":"Copy token"}</button><button className={secondary} type="button" onClick={()=>{setSecret("");setCopied(false);}}>Done</button></div>
+    </div>}
+    {busy&&<p className="text-xs text-zinc-400"><span role="status" aria-label="Checking credentials" className="block h-4 w-48 rounded bg-zinc-800 motion-safe:animate-pulse"/></p>}{error&&<p role="alert" className="text-xs text-rose-300">{error} {!status&&!busy&&<button type="button" className="text-indigo-300 underline" onClick={()=>{setBusy(true);setError("");setRefresh(n=>n+1);}}>Check again</button>}</p>}
+  </section>;
+}

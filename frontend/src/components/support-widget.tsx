@@ -1,15 +1,14 @@
 "use client";
 
-import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
 import {
-  ArrowUp,
   Check,
-  Maximize2,
-  Minimize2,
   History,
-  MessageCircle,
+  MessageSquare,
+  ShieldAlert,
   Plus,
   Trash2,
   X,
@@ -18,28 +17,23 @@ import {
   SupportMarkdown,
   safeSupportHref,
 } from "@/components/support-markdown";
-import { SupportDestinationSetup } from "@/components/support-destination-setup";
-import { SupportProjectActions } from "@/components/support-project-actions";
 import { SupportProjectPicker } from "@/components/support-project-picker";
 import { HumanSupportThread } from "@/components/human-support-thread";
+import { isPublicAccountId } from "@/lib/account-profile";
+import { accountSupportHeader, accountSupportValue, clearAccountHandoff, readAccountHandoff, rememberAccountHandoff } from "@/lib/dashboard-support-scope";
+import { HUMAN_HANDOFF_MESSAGE, confirmsHumanHandoff, declinesOrDescribesHandoff, explicitHumanRequest, extractHandoffContext, formatHandoffContext, handoffHref, handoffTicketId, handoffTopic, parseQueuedHandoff, stageSupportHandoff, readPublicHandoff, rememberPublicHandoff, clearPublicHandoff, type HandoffContext, type HandoffTopic, type QueuedHandoff } from "@/lib/support-handoff";
+
+type Handoff = { scope: string; topic: HandoffTopic; context: HandoffContext };
+type AutoHandoff = ({ scope: string; requestId: string; stage: "queuing" | "verify" | "retry" | "unavailable" } |
+  { scope: string; requestId: string; stage: "queued"; receipt: QueuedHandoff }) & { offer?: Handoff };
+
 
 type Reference = { title: string; url: string };
 type HistoryItem = { conversation: string; title: string; updated_at: string };
-type SupportAction =
-  | "destination"
-  | "destination_edit"
-  | "project_actions"
-  | "ticket"
-  | "select_project";
+type SupportAction = "ticket" | "select_project";
 
 function isSupportAction(value: unknown): value is SupportAction {
-  return (
-    value === "destination" ||
-    value === "destination_edit" ||
-    value === "project_actions" ||
-    value === "ticket" ||
-    value === "select_project"
-  );
+  return value === "ticket" || value === "select_project";
 }
 type Message = {
   id: string;
@@ -50,8 +44,11 @@ type Message = {
   action?: SupportAction;
 };
 
-
-const NUDGE_KEY = "hookstride:support:nudge-dismissed";
+const QUICK_PROMPTS = [
+  "Understand credit exhaustion",
+  "Verify HMAC-SHA256 signature",
+  "Replay DLQ event safely",
+] as const;
 
 function parseEvent(
   raw: string,
@@ -79,13 +76,33 @@ function parseEvent(
 
 export function SupportWidget() {
   const pathname = usePathname();
-  const projectOnPage = pathname?.match(
+  return pathname === "/dashboard" || pathname?.startsWith("/dashboard/") || pathname === "/dashboard-test" || pathname?.startsWith("/dashboard-test/")
+    ? null
+    : <LiveSupportWidget />;
+}
+
+export function DashboardSupportWidget({ accountId }: { accountId: string | null }) {
+  if (!isPublicAccountId(accountId)) return null;
+  return <LiveSupportWidget key={accountId} dashboardAccountId={accountId} />;
+}
+
+function LiveSupportWidget({ dashboardAccountId }: { dashboardAccountId?: string } = {}) {
+  const accountOnly = dashboardAccountId !== undefined;
+  const requestSupport = useCallback((path: string, options?: RequestInit) => {
+    if (!accountOnly) return fetch(path, options);
+    const headers = new Headers(options?.headers);
+    headers.set(accountSupportHeader, accountSupportValue);
+    return fetch(path, { ...options, headers });
+  }, [accountOnly]);
+  const pathname = usePathname();
+  const projectOnPage = accountOnly ? undefined : pathname?.match(
     /^\/dashboard\/projects\/([a-f0-9-]{36})(?:\/|$)/i,
   )?.[1];
   const [linkedProject, setLinkedProject] = useState<string | undefined>();
   // A project-scoped documentation link can keep Support in context. This
   // client-side value never grants permission: the API revalidates membership.
   useEffect(() => {
+    if (accountOnly) return;
     const candidate = new URLSearchParams(window.location.search).get(
       "support_project_id",
     );
@@ -93,14 +110,15 @@ export function SupportWidget() {
     setLinkedProject(
       candidate && /^[a-f0-9-]{36}$/i.test(candidate) ? candidate : undefined,
     );
-  }, [pathname]);
+  }, [pathname, accountOnly]);
   const [selectedProject, setSelectedProject] = useState<string | undefined>();
   const savedProjectVersionRef = useRef(0);
   // Do not start a public conversation while validating a saved project.
   const [savedProjectStatus, setSavedProjectStatus] = useState<
     "loading" | "ready" | "error"
-  >("loading");
+  >(accountOnly ? "ready" : "loading");
   useEffect(() => {
+    if (accountOnly) return;
     const key = "hookstride:support:selected-project";
     const saved = sessionStorage.getItem(key);
     const restoreVersion = savedProjectVersionRef.current;
@@ -154,76 +172,102 @@ export function SupportWidget() {
         }
       });
     return () => controller.abort();
-  }, []);
-  const projectId = projectOnPage || linkedProject || selectedProject;
-  const scope = projectId || "public";
+  }, [accountOnly]);
+  const projectId = accountOnly ? undefined : projectOnPage || linkedProject || selectedProject;
+  const scope = accountOnly ? "account:" + dashboardAccountId : projectId || "public";
   const [open, setOpen] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const [nudgePath, setNudgePath] = useState<string | null>(null);
-  // Clear the visible greeting when leaving its page; the session flag remains.
-  if (nudgePath !== null && nudgePath !== pathname) setNudgePath(null);
+  const [hasOpened, setHasOpened] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
+  const ticketTitleRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (showTicket) ticketTitleRef.current?.focus();
+  }, [showTicket]);
   const [ticketError, setTicketError] = useState("");
+  const [handoff, setHandoff] = useState<Handoff | null>(null);
+  const [conversationLimit, setConversationLimit] = useState(false);
+  const contextualHandoff = handoff?.scope === scope ? handoff : null;
+  const [autoHandoff, setAutoHandoff] = useState<AutoHandoff | null>(null);
+  const activeAutoHandoff = autoHandoff?.scope === scope ? autoHandoff : null;
+  const [handoffStorageError, setHandoffStorageError] = useState(false);
+  const handoffFlight = useRef<string | null>(null);
+  const handoffRequest = useRef<{ id: string; scope: string; conversation?: string; projectId?: string; topic?: HandoffTopic; eventId?: string } | null>(null);
+  const activeTicketState = activeAutoHandoff?.stage === "queued" &&
+    (activeAutoHandoff.receipt.status === "open" || activeAutoHandoff.receipt.status === "in_progress");
+  const [ticketDraft, setTicketDraft] = useState("");
   const [ticketContext, setTicketContext] = useState<{ conversation: string; projectId?: string } | null>(null);
-  const [inboxAvailable, setInboxAvailable] = useState(false);
-  const [humanTicket, setHumanTicket] = useState<string | null>(null);
-  const [unreadSupport, setUnreadSupport] = useState(0);
+  const [inboxProbeComplete, setInboxProbeComplete] = useState(false);
+  const [linkedHumanTicket, setHumanTicket] = useState<string | null>(null);
+  // A valid authenticated unread response doubles as a compatibility probe.
+  // Older backends can still accept regular support tickets, but have no inbox.
+  const [unreadCount, setUnreadCount] = useState<number | null>(null);
+  const [acceptsInboxTickets, setAcceptsInboxTickets] = useState(false);
+  const humanSupportAvailable = unreadCount !== null;
+  const humanTicket = humanSupportAvailable ? linkedHumanTicket : null;
+  const unreadSupport = unreadCount ?? 0;
   const dashboardPage = Boolean(pathname?.startsWith("/dashboard"));
-  // Offer assistance on public product pages as well as the dashboard, but not
-  // during sign-in, verification, checkout, or account recovery flows.
-  const greetingPage = Boolean(pathname && (dashboardPage || pathname === "/" || /^\/(?:pricing|integrations|docs|how-it-works|compare|use-cases|guides|tools)(?:\/|$)/.test(pathname)));
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let controller: AbortController | undefined;
     const refresh = async () => {
       if (cancelled) return;
-      if ((dashboardPage || open) && !document.hidden) {
+      if (((dashboardPage && !accountOnly) || open) && !document.hidden) {
         controller = new AbortController();
         try {
-          const response = await fetch("/api/support/human?unread=1", {cache: "no-store", signal: controller.signal});
-          if (!cancelled) {
-            if (response.ok) {
-              const data = (await response.json()) as {unread_count?: number};
-              if (!cancelled) {
-                const count = data.unread_count;
-                const valid = typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
-                setInboxAvailable(valid);
-                setUnreadSupport(valid ? count : 0);
-              }
-            } else if ([401, 403, 404, 410].includes(response.status)) {
-              setInboxAvailable(false);
-              setUnreadSupport(0);
+          const response = await fetch("/api/support/human?unread=1", {
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          if (response.ok) {
+            const data = (await response.json().catch(() => null)) as {
+              unread_count?: unknown;
+              inbox_version?: unknown;
+              accepts_inbox_tickets?: unknown;
+            } | null;
+            const count = data?.unread_count;
+            if (!cancelled) {
+              // The older signed account endpoint returns only unread_count.
+              // Its authenticated tickets endpoint saves signed tickets in-app.
+              // An explicit version/capability response is never treated as legacy.
+              const legacyAccountInbox = accountOnly && data !== null &&
+                !Object.hasOwn(data, "inbox_version") && !Object.hasOwn(data, "accepts_inbox_tickets");
+              const modernInbox = data?.inbox_version === 1 && typeof data.accepts_inbox_tickets === "boolean";
+              const valid = (legacyAccountInbox || modernInbox) &&
+                typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
+              setUnreadCount(valid ? count : null);
+              setAcceptsInboxTickets(valid && (legacyAccountInbox || data?.accepts_inbox_tickets === true));
+              if (!valid) setHumanTicket(null);
+            }
+          } else if (!cancelled) {
+            if ([401, 403, 404, 410].includes(response.status)) {
+              setAcceptsInboxTickets(false);
+              // Authorization or the inbox endpoint was removed; close the thread.
+              setUnreadCount(null);
               setHumanTicket(null);
+              setAutoHandoff(previous => previous?.stage === "queued" ? null : previous);
             }
           }
-        } catch { /* Keep the last known count on a temporary network failure. */ }
+        } catch {
+          // A still-verified inbox can retry without silently changing delivery channel.
+        } finally {
+          if (!cancelled) setInboxProbeComplete(true);
+        }
       }
       if (!cancelled) timer = setTimeout(refresh, 30000);
     };
-    if (dashboardPage || open) void refresh();
+    if ((dashboardPage && !accountOnly) || open) void refresh();
     else {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear private badge outside the authenticated dashboard.
-      setUnreadSupport(0);
+      setUnreadCount(null);
     }
     return () => { cancelled = true; controller?.abort(); clearTimeout(timer); };
-  }, [dashboardPage, open, pathname]);
-  const [showDestination, setShowDestination] = useState(false);
-  const [showActions, setShowActions] = useState(false);
-  const [activeActionProject, setActiveActionProject] = useState<
-    string | undefined
-  >();
-  const [projectAction, setProjectAction] = useState<
-    "destination.update" | undefined
-  >();
-  const [suggestNetFromCom, setSuggestNetFromCom] = useState(false);
+  }, [accountOnly, dashboardPage, open, pathname]);
   const [showProjectPicker, setShowProjectPicker] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState("");
   const [historyDeleting, setHistoryDeleting] = useState(false);
-  const [actionOpening, setActionOpening] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversation, setConversation] = useState("");
   const [question, setQuestion] = useState("");
@@ -232,21 +276,15 @@ export function SupportWidget() {
   const supportSending = useRef(false);
   const [unsentHumanMessage, setUnsentHumanMessage] = useState("");
   const [ticketReference, setTicketReference] = useState("");
+  const [guestTicket, setGuestTicket] = useState("");
   const bottom = useRef<HTMLDivElement | null>(null);
   const widgetRef = useRef<HTMLDivElement | null>(null);
-  // Lock the panel before credential-producing requests start; the modal
-  // cannot protect a secret that has not yet arrived in the browser.
-  const credentialGuardRef = useRef(false);
-  const [credentialGuardActive, setCredentialGuardActive] = useState(false);
-  // Delay changing the action view until one-time credentials are acknowledged.
+  const supportTitleRef = useRef<HTMLHeadingElement | null>(null);
+  const supportToggleRef = useRef<HTMLButtonElement | null>(null);
   const appliedScopeRef = useRef<string | null>(null);
-  function setCredentialGuard(locked: boolean) {
-    credentialGuardRef.current = locked;
-    setCredentialGuardActive(locked);
-  }
+  const pendingMessageSequence = useRef(0);
   const historyRequestVersion = useRef(0);
   const historyListVersion = useRef(0);
-  const actionOpeningVersion = useRef(0);
   const liveScope = useRef(scope);
   useLayoutEffect(() => {
     liveScope.current = scope;
@@ -257,7 +295,7 @@ export function SupportWidget() {
     const hasOneTimeCredential = () =>
       Boolean(document.querySelector("dialog.hs-secret-dialog[open]"));
     const dismissOutside = (event: PointerEvent) => {
-      if (credentialGuardRef.current || hasOneTimeCredential()) return;
+      if (hasOneTimeCredential()) return;
       if (
         widgetRef.current &&
         !event.composedPath().includes(widgetRef.current)
@@ -266,12 +304,11 @@ export function SupportWidget() {
       }
     };
     const dismissEscape = (event: KeyboardEvent) => {
-      if (
-        event.key === "Escape" &&
-        !credentialGuardRef.current &&
-        !hasOneTimeCredential()
-      )
+      if (event.key === "Escape" && !event.defaultPrevented && !hasOneTimeCredential()) {
+        const focusWasInWidget = widgetRef.current?.contains(document.activeElement);
         setOpen(false);
+        if (focusWasInWidget) requestAnimationFrame(() => supportToggleRef.current?.focus());
+      }
     };
     document.addEventListener("pointerdown", dismissOutside);
     document.addEventListener("keydown", dismissEscape);
@@ -282,13 +319,22 @@ export function SupportWidget() {
   }, [open]);
 
   useEffect(() => {
-    if (credentialGuardActive || appliedScopeRef.current === scope) return;
+    if (open) supportTitleRef.current?.focus({ preventScroll: true });
+  }, [open]);
+
+  useEffect(() => {
+    if ((accountOnly && !hasOpened) || appliedScopeRef.current === scope) return;
     appliedScopeRef.current = scope;
     let cancelled = false;
     const requestVersion = ++historyRequestVersion.current;
     // Invalidate history-list responses from another project before resetting UI.
     historyListVersion.current++;
     setShowHistory(false);
+    setHandoff(null);
+    setConversationLimit(false);
+    setTicketDraft("");
+    setTicketContext(null);
+    setShowTicket(false);
     setHistoryItems([]);
     setHistoryError("");
     setHistoryLoading(false);
@@ -297,19 +343,22 @@ export function SupportWidget() {
     const fresh =
       sessionStorage.getItem("hookstride:support:new:" + scope) === "1";
     const saved = fresh ? "" : (sessionStorage.getItem(key) ?? "");
-    setHumanTicket(null);
+    // Account history only lists active handoffs. A previously verified ID
+    // is a lookup hint for the scoped inbox, including after staff close it.
+    const restoredTicketId = dashboardAccountId === undefined
+      ? undefined : readAccountHandoff(dashboardAccountId)?.ticketId;
+    setHumanTicket(restoredTicketId ?? null);
+    const pending = dashboardAccountId === undefined ? readPublicHandoff(scope, projectId) : null;
+    if (pending) setAutoHandoff({ scope, requestId: pending.id, stage: "retry" });
     setConversation(saved);
     setMessages([]);
-    // Human support remains available while AI project context changes.
-    setShowDestination(false);
-    setShowActions(false);
-    setActiveActionProject(undefined);
+    // A person-to-person request is independent of the project used for AI help.
     setShowProjectPicker(false);
     const query = new URLSearchParams();
     if (saved) query.set("conversation", saved);
     else if (projectId) query.set("project_id", projectId);
     if (fresh) return;
-    fetch("/api/support/ai?" + query.toString(), { cache: "no-store" })
+    requestSupport("/api/support/ai?" + query.toString(), { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) {
           const gone = [401, 403, 404].includes(response.status);
@@ -328,7 +377,7 @@ export function SupportWidget() {
             sessionStorage.setItem(key, data.conversation);
           }
           setMessages(Array.isArray(data.messages) ? data.messages : []);
-          if (data.human_ticket_id) setHumanTicket(data.human_ticket_id);
+          if (!restoredTicketId && data.human_ticket_id) setHumanTicket(data.human_ticket_id);
         }
       })
       .catch((error: unknown) => {
@@ -346,140 +395,48 @@ export function SupportWidget() {
     return () => {
       cancelled = true;
     };
-  }, [scope, projectId, credentialGuardActive]);
-
-  useEffect(() => {
-    if (!greetingPage || !pathname || open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY)) return;
-    let timer: number;
-    const offerGreeting = () => {
-      if (sessionStorage.getItem(NUDGE_KEY)) return;
-      // Do not consume the session's greeting while it would be hidden.
-      if (document.visibilityState !== "visible" || document.querySelector("[data-cookie-notice]")) {
-        timer = window.setTimeout(offerGreeting, 1000);
-        return;
-      }
-      sessionStorage.setItem(NUDGE_KEY, "1");
-      setNudgePath(pathname);
-    };
-    timer = window.setTimeout(offerGreeting, 15000);
-    return () => window.clearTimeout(timer);
-  }, [greetingPage, pathname, open, messages.length]);
-
-  function dismissNudge() {
-    sessionStorage.setItem(NUDGE_KEY, "1");
-    setNudgePath(null);
-  }
-
-  async function openProjectActions(
-    initialAction?: "destination.update",
-    suggestion = false,
-  ) {
-    if (!projectId || busy || ticketBusy || historyDeleting || actionOpening)
-      return;
-    const requestScope = liveScope.current;
-    const requestVersion = ++actionOpeningVersion.current;
-    setActionOpening(true);
-    try {
-      const response = await fetch(
-        "/api/support/project-actions?project_id=" +
-          encodeURIComponent(projectId),
-        { cache: "no-store" },
-      );
-      if (!response.ok) {
-        const body = (await response.json().catch(() => ({}))) as {
-          detail?: string;
-        };
-        throw new Error(
-          response.status === 404
-            ? "Project assistance isn't available on this environment yet."
-            : body.detail || "Project assistance is unavailable.",
-        );
-      }
-      if (
-        requestScope !== liveScope.current ||
-        requestVersion !== actionOpeningVersion.current ||
-        credentialGuardRef.current
-      )
-        return;
-      setShowTicket(false);
-      setShowDestination(false);
-      setProjectAction(initialAction);
-      setSuggestNetFromCom(suggestion);
-      setActiveActionProject(projectId);
-      setShowActions(true);
-    } catch (error) {
-      if (
-        requestScope === liveScope.current &&
-        requestVersion === actionOpeningVersion.current
-      ) {
-        toast.error(
-          error instanceof Error
-            ? error.message
-            : "Project assistance is unavailable.",
-        );
-      }
-    } finally {
-      if (requestVersion === actionOpeningVersion.current)
-        setActionOpening(false);
-    }
-  }
-
-  function cancelActionLookup() {
-    actionOpeningVersion.current++;
-    setActionOpening(false);
-  }
+  }, [scope, projectId, accountOnly, dashboardAccountId, hasOpened, requestSupport]);
 
   function openSupport() {
-    dismissNudge();
+    if (accountOnly) setHasOpened(true);
     setOpen(true);
   }
 
-  function openHumanTicket() {
-    cancelActionLookup();
+  function openHumanTicket(offer: Handoff) {
+    setTicketDraft(formatHandoffContext(offer.context));
     setTicketReference("");
+    setGuestTicket("");
     setUnsentHumanMessage("");
     setTicketError("");
     setTicketContext(conversation && savedProjectStatus === "ready" ? { conversation, projectId } : null);
     setShowHistory(false);
     setShowProjectPicker(false);
-    setShowActions(false);
-    setShowDestination(false);
     setShowTicket(true);
   }
 
-  function openDestinationForm() {
-    if (!projectId || busy || ticketBusy || historyDeleting) return;
-    cancelActionLookup();
-    setShowTicket(false);
-    setShowProjectPicker(false);
-    setShowActions(false);
-    setActiveActionProject(projectId);
-    setShowDestination(true);
-  }
+  const openHumanComposer = useEffectEvent(() => {
+    openSupport();
+    setHandoff({ scope, topic: "other", context: {} });
+  });
+  useEffect(() => {
+    const handle = () => openHumanComposer();
+    window.addEventListener("hookstride:open-human-support", handle);
+    return () => window.removeEventListener("hookstride:open-human-support", handle);
+  }, []);
 
-  function openSuggestedAction(action: SupportAction, requestText = "") {
-    if (action === "select_project" && savedProjectStatus === "ready")
+  function openSuggestedAction(action: SupportAction) {
+    if (!accountOnly && action === "select_project" && savedProjectStatus === "ready")
       setShowProjectPicker(true);
-    if (action === "ticket") openHumanTicket();
-    if (action === "destination") openDestinationForm();
-    if (action === "project_actions") void openProjectActions();
-    if (action === "destination_edit") {
-      const suggestsNet =
-        /\.net\b/i.test(requestText) &&
-        /\.com\b/i.test(requestText) &&
-        /\b(?:instead|insted|replace|change|switch|use)\b/i.test(requestText);
-      void openProjectActions("destination.update", suggestsNet);
-    }
   }
 
   function startNewChat() {
-    if (busy || ticketBusy || historyDeleting || savedProjectStatus !== "ready")
+    if (busy || ticketBusy || historyDeleting || handoffFlight.current || activeAutoHandoff?.stage === "retry" || savedProjectStatus !== "ready")
       return;
     resetConversation();
   }
 
   function resetConversation() {
-    cancelActionLookup();
+
     // Invalidate any pending history response, so a previous conversation
     // cannot reappear after the user deliberately starts a new chat.
     historyRequestVersion.current++;
@@ -490,12 +447,21 @@ export function SupportWidget() {
     setShowHistory(false);
     setConversation("");
     setMessages([]);
+    setHandoff(null);
+    setConversationLimit(false);
+    // A failed response may still represent a committed ticket. Preserve the
+    // same retry identity until a canonical receipt is known.
+    if (activeAutoHandoff?.stage !== "retry" && !handoffFlight.current) {
+      setAutoHandoff(null);
+      handoffRequest.current = null;
+    }
+    setTicketDraft("");
     setQuestion("");
     setShowTicket(false);
-    setShowDestination(false);
-    setShowActions(false);
+
     setShowProjectPicker(false);
     setTicketReference("");
+    setGuestTicket("");
   }
 
   async function deleteHistory(item?: HistoryItem, clearAll = false) {
@@ -503,7 +469,7 @@ export function SupportWidget() {
       busy ||
       ticketBusy ||
       historyDeleting ||
-      credentialGuardRef.current ||
+
       savedProjectStatus !== "ready"
     )
       return;
@@ -517,7 +483,7 @@ export function SupportWidget() {
       )
     )
       return;
-    cancelActionLookup();
+
     historyRequestVersion.current++;
     const version = ++historyListVersion.current;
     const deletionScope = scope;
@@ -525,7 +491,7 @@ export function SupportWidget() {
     setHistoryDeleting(true);
     setHistoryError("");
     try {
-      const response = await fetch("/api/support/ai", {
+      const response = await requestSupport("/api/support/ai", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -547,7 +513,7 @@ export function SupportWidget() {
       // active token still exists rather than comparing opaque token encodings.
       if (active && !activeDeleted) {
         try {
-          const current = await fetch(
+          const current = await requestSupport(
             "/api/support/ai?conversation=" + encodeURIComponent(active),
             { cache: "no-store" },
           );
@@ -591,15 +557,16 @@ export function SupportWidget() {
   async function openHistory() {
     if (busy || ticketBusy || historyDeleting || savedProjectStatus !== "ready")
       return;
-    cancelActionLookup();
+
     const requestVersion = ++historyListVersion.current;
+    setHandoff(null);
     setShowHistory(true);
     setHistoryLoading(true);
     setHistoryError("");
     try {
       const query = new URLSearchParams({ history: "1" });
       if (projectId) query.set("project_id", projectId);
-      const response = await fetch("/api/support/ai?" + query.toString(), {
+      const response = await requestSupport("/api/support/ai?" + query.toString(), {
         cache: "no-store",
       });
       if (!response.ok) throw new Error("Could not load history.");
@@ -622,13 +589,14 @@ export function SupportWidget() {
   }
 
   async function selectHistory(item: HistoryItem) {
+    setConversationLimit(false);
     if (busy || ticketBusy || historyDeleting) return;
     const requestVersion = ++historyRequestVersion.current;
     historyListVersion.current++;
     setHistoryLoading(true);
     setHistoryError("");
     try {
-      const response = await fetch(
+      const response = await requestSupport(
         "/api/support/ai?conversation=" + encodeURIComponent(item.conversation),
         { cache: "no-store" },
       );
@@ -667,8 +635,129 @@ export function SupportWidget() {
     await sendQuestion(question);
   }
 
-  async function sendQuestion(value: string) {
-    const message = value.trim();
+  async function queueHumanHandoff(attemptId: string, requestScope: string, newOffer?: Handoff) {
+    if (handoffFlight.current || liveScope.current !== requestScope) return;
+    const offer = newOffer ?? activeAutoHandoff?.offer;
+    let requestId = attemptId;
+    let freshPublicAttempt = false;
+    if (dashboardAccountId !== undefined) {
+      const saved = readAccountHandoff(dashboardAccountId);
+      const bound = saved ?? {id:attemptId, conversation:conversation || undefined, topic:offer?.topic === "other" ? undefined : offer?.topic};
+      // Every replay must use the same request ID AND signed conversation.
+      // Retain it even across route/mode navigation and until the ticket is closed.
+      if (!saved && !rememberAccountHandoff(dashboardAccountId, bound)) {
+        setHandoffStorageError(true);
+        return;
+      }
+      setHandoffStorageError(false);
+      requestId = bound.id;
+      handoffRequest.current = {...bound, scope:requestScope};
+    } else {
+      const saved = readPublicHandoff(requestScope, projectId);
+      freshPublicAttempt = saved === null;
+      const eventId = projectId && offer?.context.eventId && handoffTicketId.test(offer.context.eventId)
+        ? offer.context.eventId : undefined;
+      const bound = saved ?? { id: requestId, conversation: conversation || undefined, projectId,
+        topic: offer?.topic === "other" ? undefined : offer?.topic, eventId };
+      if (!saved && !rememberPublicHandoff(requestScope, bound)) {
+        setHandoffStorageError(true);
+        return;
+      }
+      setHandoffStorageError(false);
+      requestId = bound.id;
+      handoffRequest.current = { ...bound, scope: requestScope };
+    }
+    const requestContext = handoffRequest.current;
+    if (!requestContext) return;
+    handoffFlight.current = requestId;
+    setAutoHandoff({ scope: requestScope, requestId, stage: "queuing", offer });
+    try {
+      const response = await requestSupport("/api/support/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: HUMAN_HANDOFF_MESSAGE, handoff_request_id: requestId,
+          ...(requestContext.conversation ? { conversation: requestContext.conversation } : {}),
+          ...(requestContext.projectId ? { project_id: requestContext.projectId } : {}),
+          ...(requestContext.topic ? { handoff_topic: requestContext.topic } : {}),
+          ...(requestContext.eventId ? { event_id: requestContext.eventId } : {}),
+        }),
+      });
+      if (liveScope.current !== requestScope) return;
+      if (response.status === 401) {
+        // A fresh guest request rejected at the BFF before forwarding cannot
+        // have created a ticket. Do not bind a later verified identity to its
+        // guest conversation. Preserve truly uncertain earlier submissions.
+        if (freshPublicAttempt &&
+            response.headers.get("x-hookstride-handoff-rejected") === "authentication") {
+          clearPublicHandoff(requestScope, requestContext.projectId, requestId);
+        }
+        setAutoHandoff({ scope: requestScope, requestId, stage: "verify", offer });
+        return;
+      }
+      if (accountOnly && (response.status === 403 || response.status === 410)) {
+        setAutoHandoff({ scope: requestScope, requestId, stage: "unavailable", offer });
+        return;
+      }
+      if (!response.ok || !response.body) throw new Error("Queue receipt unavailable");
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let committedConversation: string | undefined;
+      try {
+        while (liveScope.current === requestScope) {
+          const chunk = await reader.read();
+          if (liveScope.current !== requestScope || chunk.done) break;
+          buffer = (buffer + decoder.decode(chunk.value, { stream: true })).replace(/\r\n/g, "\n");
+          if (buffer.length > 65_536) break;
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() ?? "";
+          for (const frame of frames) {
+            const message = parseEvent(frame);
+            if (message?.event === "start" && typeof message.data.conversation === "string" &&
+                message.data.conversation.length <= 500) {
+              committedConversation = message.data.conversation;
+            }
+            if (message?.event !== "action") continue;
+            const receipt = parseQueuedHandoff(message.data);
+            if (receipt) {
+              if (dashboardAccountId !== undefined) {
+                const bound = readAccountHandoff(dashboardAccountId);
+                if (bound?.id === requestId) {
+                  if (receipt.status === "resolved" || receipt.status === "closed") clearAccountHandoff(dashboardAccountId, requestId);
+                  else rememberAccountHandoff(dashboardAccountId, { ...bound, ticketId: receipt.ticket_id });
+                }
+              } else if (committedConversation) {
+                // Persist the server's conversation only after a committed receipt.
+                // Until then retain the original request identity across reload.
+                try {
+                  sessionStorage.setItem("hookstride:support:" + requestScope, committedConversation);
+                  sessionStorage.removeItem("hookstride:support:new:" + requestScope);
+                  setConversation(committedConversation);
+                  clearPublicHandoff(requestScope, requestContext.projectId, requestId);
+                } catch { /* Retain the retry record if history cannot be saved. */ }
+              }
+              setAutoHandoff({ scope: requestScope, requestId, stage: "queued", receipt, offer });
+              // A committed receipt can open the real inbox thread; its scoped
+              // polling reflects staff assignment without claiming an agent joined.
+              setHumanTicket(receipt.ticket_id);
+              return;
+            }
+          }
+        }
+        throw new Error("Queue receipt unavailable");
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+    } catch {
+      if (liveScope.current === requestScope) setAutoHandoff({ scope: requestScope, requestId, stage: "retry", offer });
+    } finally {
+      if (handoffFlight.current === requestId) handoffFlight.current = null;
+    }
+  }
+
+  async function sendQuestion(text: string) {
+    const message = text.trim();
     if (
       busy ||
       savedProjectStatus !== "ready" ||
@@ -677,7 +766,42 @@ export function SupportWidget() {
     )
       return;
     const requestScope = scope;
-    const id = "pending-" + Date.now();
+    const initialTopic = handoffTopic(message);
+    const offerHandoff = (topic: HandoffTopic) =>
+      setHandoff({ scope: requestScope, topic, context: extractHandoffContext(message, topic) });
+    // Only a visible current offer authorizes a generic confirmation. A stale
+    // verification or uncertain receipt can be resumed only by an explicit request
+    // or the dedicated Retry button, never by unrelated follow-up prose.
+    const declinedHandoff = declinesOrDescribesHandoff(message);
+    const confirmedOffer = !declinedHandoff && confirmsHumanHandoff(message) && Boolean(contextualHandoff);
+    const explicitRequest = explicitHumanRequest(message);
+    setHandoff(null);
+    if (declinedHandoff && activeAutoHandoff?.stage === "verify") {
+      // Preserve any durable uncertain receipt for deliberate recovery, but do
+      // not keep asking a user to verify after they decline human support.
+      setAutoHandoff(null);
+    }
+    if (explicitRequest || confirmedOffer) {
+      setQuestion("");
+      if (!activeAutoHandoff || activeAutoHandoff.stage === "verify" || activeAutoHandoff.stage === "retry" ||
+          (activeAutoHandoff.stage === "queued" && !activeTicketState)) {
+        const attempt = activeAutoHandoff?.stage === "verify" || activeAutoHandoff?.stage === "retry" ?
+          activeAutoHandoff.requestId : crypto.randomUUID();
+        const topic = initialTopic ?? contextualHandoff?.topic ?? "other";
+        const offer = contextualHandoff ?? activeAutoHandoff?.offer ?? {
+          scope: requestScope, topic, context: extractHandoffContext(message, topic),
+        };
+        await queueHumanHandoff(attempt, requestScope, offer);
+      }
+      return;
+    }
+    if (activeTicketState || activeAutoHandoff?.stage === "queuing") return;
+    if (initialTopic) {
+      offerHandoff(initialTopic);
+      setQuestion("");
+      return;
+    }
+    const id = "pending-" + ++pendingMessageSequence.current;
     // A slow restoration response must not overwrite the new conversation.
     historyRequestVersion.current++;
     setBusy(true);
@@ -688,7 +812,7 @@ export function SupportWidget() {
       { id, role: "assistant", content: "" },
     ]);
     try {
-      const response = await fetch("/api/support/ai", {
+      const response = await requestSupport("/api/support/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -704,9 +828,35 @@ export function SupportWidget() {
       if (!response.ok || !response.body) {
         const problem = (await response.json().catch(() => ({}))) as {
           detail?: string;
+          message?: unknown;
+          human_ticket_id?: string;
         };
-        if (response.status === 409) setHumanTicket("");
-        throw new Error(problem.detail || "Support could not answer.");
+        if (response.status === 409 &&
+            typeof problem.human_ticket_id === "string" && handoffTicketId.test(problem.human_ticket_id)) {
+          setMessages(previous => previous.filter(item => item.id !== id && item.id !== "user-" + id));
+          if (humanSupportAvailable) {
+            setUnsentHumanMessage(message);
+            setHumanTicket(problem.human_ticket_id);
+          } else {
+            setQuestion(message);
+            toast.error("Your message hasn’t been sent. Open your support inbox once it’s available.");
+          }
+          return;
+        }
+        if (response.status === 400 && (
+          problem.detail === "Please remove credentials, verification codes and other secrets." ||
+          (Array.isArray(problem.message) &&
+            problem.message.includes("Please remove credentials, verification codes and other secrets.")))) {
+          // The backend rejected before storing or sending this message to the AI.
+          // Remove its optimistic bubble instead of displaying a pasted secret.
+          setMessages(previous => previous.map(item => item.id === "user-" + id
+            ? { ...item, content: "[Message omitted for credential safety]" } : item));
+          throw new Error("For your security, please remove API keys, signing secrets, passwords or verification codes and try again. If you pasted a real credential, rotate or revoke it through the appropriate account controls.");
+        }
+        if (response.status === 429 && problem.detail === "Start a new support conversation.") {
+          setConversationLimit(true);
+        }
+        throw new Error(problem.detail || "We couldn’t answer your question. Please try again or contact our support team.");
       }
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -723,8 +873,7 @@ export function SupportWidget() {
           return;
         }
         if (read.done) break;
-        buffer += decoder
-          .decode(read.value, { stream: true })
+        buffer = (buffer + decoder.decode(read.value, { stream: true }))
           .replace(/\r\n/g, "\n");
         const frames = buffer.split("\n\n");
         buffer = frames.pop() ?? "";
@@ -758,6 +907,12 @@ export function SupportWidget() {
             }
           } else if (name === "action" && isSupportAction(data.kind)) {
             const action = data.kind;
+            if (action === "ticket") {
+              // The server emits this action only for a reviewed escalation.
+              // Generic asks (e.g. payment disputes) also need a visible offer.
+              if (!declinedHandoff) offerHandoff(handoffTopic(message, true) ?? "other");
+              continue;
+            }
             setMessages((previous) =>
               previous.map((item) =>
                 item.id === id ? { ...item, action } : item,
@@ -795,7 +950,9 @@ export function SupportWidget() {
         error instanceof Error ? error.message : "Support could not answer.";
       setMessages((previous) =>
         previous.map((item) =>
-          item.id === id ? { ...item, content: item.content || detail } : item,
+          item.id === id
+            ? { ...item, content: detail, references: [], action: undefined }
+            : item,
         ),
       );
       toast.error(detail);
@@ -807,7 +964,7 @@ export function SupportWidget() {
   async function feedback(messageId: string, helpful: boolean) {
     if (!conversation) return;
     try {
-      const response = await fetch("/api/support/feedback", {
+      const response = await requestSupport("/api/support/feedback", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ conversation, message_id: messageId, helpful }),
@@ -828,27 +985,34 @@ export function SupportWidget() {
 
   async function createTicket(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (supportSending.current) return;
+    if (supportSending.current || !inboxProbeComplete) return;
+    if (accountOnly && !(acceptsInboxTickets && humanSupportAvailable)) {
+      setTicketError("The signed-in inbox could not be confirmed. Reopen support to check it again.");
+      return;
+    }
     supportSending.current = true;
     setTicketError("");
     setTicketBusy(true);
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
     const attachment = fields.attach === "on" ? ticketContext : null;
+    const inboxRequested = acceptsInboxTickets && humanSupportAvailable;
     delete fields.attach;
     // Authenticated members use their verified email when this field is blank.
     const replyEmail = String(fields.email || "").trim();
     if (replyEmail) fields.email = replyEmail;
     else delete fields.email;
     try {
-      const response = await fetch("/api/support/tickets", {
+      const response = await requestSupport("/api/support/tickets", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...fields,
           subject: "Support conversation",
-          category: "other",
+          category: contextualHandoff?.topic === "integration" ? "technical" : contextualHandoff?.topic ?? "other",
           description: String(fields.description ?? "").trim(),
+          ...(inboxRequested ? { inbox_version: 1 } : {}),
+          ...(!inboxRequested && !attachment?.projectId && replyEmail ? { guest_portal: true } : {}),
           ...(attachment ? { conversation: attachment.conversation } : {}),
           ...(attachment?.projectId ? { project_id: attachment.projectId } : {}),
         }),
@@ -857,53 +1021,64 @@ export function SupportWidget() {
         detail?: string;
         reference?: string;
         ticket_id?: string;
+        guest_ticket_id?: string;
         in_app?: boolean;
       };
       if (!response.ok || !data.reference) {
-        throw new Error(data.detail || "Could not send your message.");
+        throw new Error(data.detail || "We couldn’t send your message. Please try again.");
       }
       setTicketReference(data.reference);
-      if (data.in_app && data.ticket_id) {
+      const locator = data.guest_ticket_id;
+      setGuestTicket(
+        typeof locator === "string" &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(locator)
+          ? locator : "",
+      );
+      if (inboxRequested && data.in_app === true && typeof data.ticket_id === "string") {
         setUnsentHumanMessage(response.status === 200 ? String(fields.description ?? "").trim() : "");
         setShowTicket(false);
         setHumanTicket(data.ticket_id);
       }
       if (response.status !== 200) toast.success("Message sent to support");
     } catch (error) {
-      setTicketError(error instanceof Error ? error.message : "Could not send your message.");
+      setTicketError(error instanceof Error ? error.message : "Could not send your message. Please try again.");
     } finally {
       supportSending.current = false;
       setTicketBusy(false);
     }
   }
 
+
+  const supportActions = (
+    <div className="hs-support-quick-actions" role="group" aria-label="More support options">
+      {humanSupportAvailable && (
+        <button
+          type="button"
+          disabled={busy || ticketBusy || historyDeleting}
+          onClick={() => setHumanTicket("")}
+        >
+          My support tickets{unreadSupport > 0 ? " (" + unreadSupport + " new)" : ""}
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <div className="hs-support" data-scope={scope} ref={widgetRef}>
-      {greetingPage && !open && nudgePath === pathname && nudgePath !== null && messages.length === 0 && (
-        <div className="hs-support-nudge" role="status" aria-label="Support suggestion">
-          <button type="button" className="hs-support-nudge-dismiss" aria-label="Dismiss support suggestion" onClick={dismissNudge}>
-            <X size={15} aria-hidden="true" />
-          </button>
-          <div className="hs-support-nudge-brand"><MessageCircle size={16} aria-hidden="true" /> Hookstride Support</div>
-          <p>Hi! I&apos;m your Hookstride assistant.</p>
-          <button type="button" className="hs-support-nudge-action" onClick={openSupport}>Do you need help?</button>
-        </div>
-      )}
       {open && (
         <section
           className="hs-support-panel"
-          data-expanded={expanded}
           id="hs-support-panel"
           role="dialog"
-          aria-label="Hookstride Support"
+          aria-labelledby="hs-support-title"
         >
           <header className="hs-support-header">
-            <div>
-              <strong>Hookstride Support</strong>
-              <span>AI and human support</span>
+            <div className="hs-support-heading">
+              <h2 className="hs-support-title" id="hs-support-title" ref={supportTitleRef} tabIndex={-1}>Hookstride Support</h2>
+
             </div>
             <div className="hs-support-header-actions">
-              {humanTicket === null && !showTicket && !showDestination && !showActions && (
+              {humanTicket === null && !showTicket && (
                 <button
                   type="button"
                   className="hs-support-new-chat"
@@ -924,28 +1099,26 @@ export function SupportWidget() {
                   }
                 >
                   <History size={15} aria-hidden="true" />
-                  <span className="hs-support-sr-only">{showHistory ? "Back" : "History"}</span>
+
                 </button>
               )}
               {humanTicket === null && !showTicket &&
-                !showDestination &&
-                !showActions &&
+
                 (conversation || messages.length > 0) && (
                   <button
                     type="button"
                     className="hs-support-new-chat"
                     onClick={startNewChat}
-                    disabled={busy || ticketBusy || historyDeleting}
+                    disabled={busy || ticketBusy || historyDeleting || activeAutoHandoff?.stage === "retry" || activeAutoHandoff?.stage === "queuing"}
                     aria-label="New chat"
                     title="Start a new conversation"
                   >
                     <Plus size={15} aria-hidden="true" />
-                    <span className="hs-support-sr-only">New chat</span>
+
                   </button>
                 )}
               {humanTicket === null && !showTicket &&
-                !showDestination &&
-                !showActions &&
+
                 conversation && (
                   <button
                     type="button"
@@ -957,13 +1130,11 @@ export function SupportWidget() {
                     <Trash2 size={15} aria-hidden="true" />
                   </button>
                 )}
-              <button type="button" onClick={() => setExpanded((value) => !value)} aria-label={expanded ? "Restore support size" : "Expand support"} title={expanded ? "Restore size" : "Expand"}>
-                {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-              </button>
               <button
                 type="button"
                 onClick={() => {
-                  if (!credentialGuardRef.current) setOpen(false);
+                  setOpen(false);
+                  requestAnimationFrame(() => supportToggleRef.current?.focus());
                 }}
                 aria-label="Close support"
               >
@@ -976,7 +1147,24 @@ export function SupportWidget() {
               key={humanTicket}
               initialTicket={humanTicket}
               initialDraft={humanTicket ? unsentHumanMessage : ""}
-              onBack={() => { setUnsentHumanMessage(""); setHumanTicket(null); }}
+              canReturn={!activeTicketState || activeAutoHandoff?.stage !== "queued" || activeAutoHandoff.receipt.ticket_id !== humanTicket}
+              onStatus={({ id, status, assigned }) => {
+                if (status !== "open" && status !== "in_progress" && status !== "resolved" && status !== "closed") return;
+                if (dashboardAccountId !== undefined && (status === "resolved" || status === "closed")) {
+                  const bound = readAccountHandoff(dashboardAccountId);
+                  if (bound?.ticketId === id) clearAccountHandoff(dashboardAccountId, bound.id);
+                }
+                setAutoHandoff(previous => previous?.scope === scope && previous.stage === "queued" &&
+                  previous.receipt.ticket_id === id &&
+                  (previous.receipt.status !== status || previous.receipt.assigned !== assigned)
+                  ? { ...previous, receipt: { ...previous.receipt, status, assigned } }
+                  : previous);
+              }}
+              onBack={() => {
+                setUnsentHumanMessage("");
+                setHumanTicket(null);
+                if (activeAutoHandoff?.stage === "queued" && !activeTicketState) resetConversation();
+              }}
             />
           ) : showHistory ? (
             <div
@@ -987,9 +1175,11 @@ export function SupportWidget() {
               {historyError && <p role="alert">{historyError}</p>}
               {!historyLoading &&
                 !historyError &&
-                historyItems.length === 0 && (
-                  <p>No previous conversations for this project.</p>
-                )}
+                historyItems.length === 0 && (<>
+                  <p>{accountOnly ? "No previous conversations for this account." : "No previous conversations for this project."}</p>
+                  <button type="button" className="hs-support-back" onClick={startNewChat}
+                    disabled={busy || ticketBusy || historyDeleting || activeAutoHandoff?.stage === "retry" || activeAutoHandoff?.stage === "queuing"}>Start a new conversation</button>
+                </>)}
               {historyItems.length > 0 && (
                 <button
                   type="button"
@@ -1038,9 +1228,9 @@ export function SupportWidget() {
                   </div>
                 ))}
             </div>
-          ) : showProjectPicker ? (
+          ) : !accountOnly && showProjectPicker ? (
             <SupportProjectPicker
-              onGuardChange={setCredentialGuard}
+
               onBack={() => setShowProjectPicker(false)}
               onSelect={(id) => {
                 // The explicit selection wins over an outstanding restoration.
@@ -1062,25 +1252,7 @@ export function SupportWidget() {
                 setQuestion((current) => current || lastQuestion);
               }}
             />
-          ) : showActions && (activeActionProject || projectId) ? (
-            <SupportProjectActions
-              projectId={(activeActionProject || projectId)!}
-              initialAction={projectAction}
-              suggestNetFromCom={suggestNetFromCom}
-              onCredentialGuardChange={setCredentialGuard}
-              onBack={() => {
-                if (!credentialGuardRef.current) setShowActions(false);
-              }}
-            />
-          ) : showDestination && (activeActionProject || projectId) ? (
-            <SupportDestinationSetup
-              projectId={(activeActionProject || projectId)!}
-              onCredentialGuardChange={setCredentialGuard}
-              onBack={() => {
-                if (!credentialGuardRef.current) setShowDestination(false);
-              }}
-            />
-          ) : showTicket ? (
+          ) : showTicket && contextualHandoff ? (
             <div className="hs-support-ticket-view">
               <button
                 type="button"
@@ -1097,7 +1269,13 @@ export function SupportWidget() {
                   <p>
                     Reference: <strong>{ticketReference}</strong>
                   </p>
-                  <p>We&apos;ll review it and respond by email.</p>
+                  {guestTicket ? (
+                    <Link className="underline" href={"/support/ticket?guest_ticket=" + encodeURIComponent(guestTicket)}>
+                      Verify your email to follow the conversation
+                    </Link>
+                  ) : (
+                    <p>Keep your reference number for follow-up. No agent has joined this chat.</p>
+                  )}
                 </div>
               ) : (
                 <form
@@ -1105,31 +1283,40 @@ export function SupportWidget() {
                   onSubmit={createTicket}
                   aria-busy={ticketBusy}
                 >
-                  <h3>Contact a person</h3>
-                  <p>{inboxAvailable ? "Our team will reply here when available." : "Send us a message and our team can reply by email."}</p>
+                  <h3 ref={ticketTitleRef} tabIndex={-1}>Contact a person</h3>
+                  {inboxProbeComplete && (
+                    acceptsInboxTickets && humanSupportAvailable
+                      ? <p>Our team will reply here when available.</p>
+                      : <p>{accountOnly ? "The signed-in inbox is currently unavailable." : "Our team can reply by email. Enter your email if you’re not signed in."}</p>
+                  )}
                   <p>
-                    Describe the issue without including credentials, recovery
-                    codes or event payloads.
+                    Tell our team what happened and what you expected. Leave out
+                    credentials, recovery codes and private event payloads.
                   </p>
                   {ticketContext && (
                     <label className="hs-support-checkbox">
-                      <input type="checkbox" name="attach" defaultChecked />
+                      <input type="checkbox" name="attach" />
                       <span>Attach this conversation for the support agent to review.</span>
                     </label>
                   )}
-                  {!inboxAvailable && <label>
-                    Reply email (required for visitors)
+                  {!accountOnly && !(acceptsInboxTickets && humanSupportAvailable) && <label>
+                    Reply email
                     <input
                       name="email"
                       type="email"
                       maxLength={254}
                       placeholder="you@example.com"
+                      aria-describedby="hs-support-reply-email-hint"
                     />
+                    <small id="hs-support-reply-email-hint">{humanSupportAvailable
+                      ? "Leave blank to use your verified email."
+                      : "Enter your email if you’re not signed in."}</small>
                   </label>}
                   <label>
                     Your message
                     <textarea
                       name="description"
+                      defaultValue={ticketDraft}
                       minLength={15}
                       maxLength={4000}
                       rows={5}
@@ -1137,11 +1324,12 @@ export function SupportWidget() {
                       placeholder="Tell us what happened."
                     />
                   </label>
+                  {!inboxProbeComplete && <p role="status">Connecting to support…</p>}
                   {ticketError && <p className="hs-support-form-error" role="alert">{ticketError}</p>}
                   <button
                     type="submit"
                     className="hs-support-primary"
-                    disabled={ticketBusy}
+                    disabled={ticketBusy || !inboxProbeComplete || (accountOnly && !(acceptsInboxTickets && humanSupportAvailable))}
                   >
                     {ticketBusy ? "Sending…" : "Send to support"}
                   </button>
@@ -1150,69 +1338,55 @@ export function SupportWidget() {
             </div>
           ) : (
             <>
-              <div className="hs-support-messages" aria-live="polite">
-                {messages.length === 0 && (
-                  <div className="hs-support-empty">
-                    <h3>How can we help?</h3>
-                    <p className="hs-support-welcome">Hi! I can help with Hookstride, troubleshooting, billing, and connecting you with our team.</p>
-                    <div className="hs-support-suggestions" aria-label="Suggested questions">
-                      {["How do I get started?", "Why did my webhook fail?", "How does pricing work?", "Which integrations are supported?"].map((prompt) => (
-                        <button type="button" key={prompt} disabled={busy || savedProjectStatus !== "ready" || Boolean(question.trim())} onClick={() => void sendQuestion(prompt)}>{prompt}</button>
+              <div className="hs-support-messages" role="log" aria-label="Support conversation" aria-live="polite">
+                {!conversation && messages.length === 0 && !busy && !activeAutoHandoff && !contextualHandoff && (
+                  <>
+                    <div className="hs-support-message hs-support-assistant">
+                      <span>Hookstride Support</span>
+                      <div className="hs-support-bubble">
+                        <p>Hi! I’m Hookstride’s support assistant. How can I help you today? If you’d prefer to speak with someone from our team, just let me know.</p>
+                      </div>
+                    </div>
+                    <p className="hs-support-private-reminder"><ShieldAlert size={14} aria-hidden="true" />Never share API keys, signing secrets or OTP codes.</p>
+                    <div className="hs-support-prompt-chips">
+                      {QUICK_PROMPTS.map((prompt) => (
+                        <button key={prompt} type="button" disabled={busy || ticketBusy || savedProjectStatus !== "ready"} onClick={() => void sendQuestion(prompt)}>{prompt}</button>
                       ))}
                     </div>
-                    <p className="hs-support-private-note">
-                      Never share API keys, signing secrets or recovery codes.
-                    </p>
-                  </div>
+                  </>
                 )}
-                {messages.map((message, index) => (
+                {messages.map((message) => (
                   <div
                     key={message.id}
                     className={"hs-support-message hs-support-" + message.role}
                   >
                     <span>
-                      {message.role === "assistant" ? "Support" : "You"}
+                      {message.role === "assistant" ? "Hookstride Support" : "You"}
                     </span>
                     {message.role === "assistant" ? (
                       <div className="hs-support-bubble">
                         <SupportMarkdown
-                          content={message.content || (busy ? "Thinking…" : "")}
+                          content={message.content || (busy ? "Preparing your response…" : "")}
                         />
                       </div>
                     ) : (
                       <p>{message.content}</p>
                     )}
-                    {message.role === "assistant" && message.action && (
+                    {!accountOnly && message.role === "assistant" && message.action === "select_project" && (
                       <div className="hs-support-quick-actions">
                         <button
                           type="button"
                           className="hs-support-primary"
                           onClick={() =>
-                            openSuggestedAction(
-                              message.action!,
-                              messages
-                                .slice(0, index)
-                                .reverse()
-                                .find((item) => item.role === "user")
-                                ?.content || "",
-                            )
+                            openSuggestedAction(message.action!)
                           }
                           disabled={
                             busy ||
                             ticketBusy ||
-                            historyDeleting ||
-                            actionOpening
+                            historyDeleting
                           }
                         >
-                          {message.action === "destination"
-                            ? "Review destination setup →"
-                            : message.action === "destination_edit"
-                              ? "Edit receiving endpoint →"
-                              : message.action === "project_actions"
-                                ? "Open project assistance →"
-                                : message.action === "select_project"
-                                  ? "Choose a project →"
-                                  : "Contact a person →"}
+                          Choose a project →
                         </button>
                       </div>
                     )}
@@ -1238,7 +1412,7 @@ export function SupportWidget() {
                       !message.id.startsWith("pending-") &&
                       conversation && (
                         <div className="hs-support-feedback">
-                          <span>Helpful?</span>
+                          <span>Was this helpful?</span>
                           <button
                             type="button"
                             aria-label="Helpful answer"
@@ -1259,6 +1433,75 @@ export function SupportWidget() {
                       )}
                   </div>
                 ))}
+                {conversationLimit && (
+                  <div className="hs-support-safety hs-support-contextual-handoff" aria-label="Conversation limit">
+                    <p>This conversation has reached its message limit. Start a new conversation to keep asking questions.</p>
+                    <button type="button" onClick={startNewChat}
+                      disabled={busy || ticketBusy || historyDeleting || activeAutoHandoff?.stage === "retry" || activeAutoHandoff?.stage === "queuing"}>
+                      Start a new conversation
+                    </button>
+                  </div>
+                )}
+                {activeAutoHandoff && (
+                  <div className="hs-support-safety hs-support-contextual-handoff" aria-label="Human support status">
+                    {activeAutoHandoff.stage === "queuing" && <p role="status">Requesting human support…</p>}
+                    {activeAutoHandoff.stage === "verify" && (
+                      <>
+                        <p>Sign in to verify your account before we can queue a human support request.</p>
+                        <div className="hs-support-quick-actions">
+                          <Link href="/login">Sign in to verify →</Link>
+                          <Link href={handoffHref(activeAutoHandoff.offer?.topic ?? "other")} onNavigate={() => {
+                            if (activeAutoHandoff.offer) stageSupportHandoff(activeAutoHandoff.offer.topic, activeAutoHandoff.offer.context);
+                            setOpen(false);
+                          }}>Open support contact form →</Link>
+                        </div>
+                      </>
+                    )}
+                    {activeAutoHandoff.stage === "unavailable" && <p role="status">This request could not be verified. Check My support tickets before creating another ticket.</p>}
+                    {activeAutoHandoff.stage === "retry" && (
+                      <>
+                        <p>We couldn’t confirm whether your request was queued. Retrying won’t create a second ticket.</p>
+                        <button type="button" onClick={() => void queueHumanHandoff(activeAutoHandoff.requestId, activeAutoHandoff.scope)}>Retry handoff</button>
+                      </>
+                    )}
+                    {activeAutoHandoff.stage === "queued" && (
+                      <>
+                        <p role="status">{!activeTicketState
+                          ? "Ticket " + activeAutoHandoff.receipt.reference + " is " + activeAutoHandoff.receipt.status + "."
+                          : activeAutoHandoff.receipt.assigned
+                            ? "A support agent has been assigned to ticket " + activeAutoHandoff.receipt.reference + "."
+                            : "Ticket " + activeAutoHandoff.receipt.reference + " is queued for a member of our support team. No agent has joined this chat yet."}</p>
+                        {humanSupportAvailable && <button type="button"
+                          onClick={() => setHumanTicket(activeAutoHandoff.receipt.ticket_id)}>Open queued ticket</button>}
+                      </>
+                    )}
+                  </div>
+                )}
+                {contextualHandoff && (
+                  <div className="hs-support-safety hs-support-contextual-handoff" aria-label="Support ticket offer">
+                    <p>{contextualHandoff.topic === "account"
+                      ? "Our team can help you start account recovery. You’ll need to verify ownership."
+                      : contextualHandoff.topic === "integration"
+                        ? "Our team can investigate a delivery issue that’s still happening."
+                        : contextualHandoff.topic === "billing"
+                          ? "Our team can review your payment or billing question."
+                          : "You can send a message to a member of our support team."}</p>
+                    <div className="hs-support-quick-actions">
+                      <Link href={handoffHref(contextualHandoff.topic)} onNavigate={() => {
+                        stageSupportHandoff(contextualHandoff.topic, contextualHandoff.context);
+                        setOpen(false);
+                      }}>Open support ticket form →</Link>
+                      <button type="button" disabled={busy || ticketBusy || historyDeleting}
+                        onClick={() => void sendQuestion("Submit the request now")}>
+                        Request a person
+                      </button>
+                      {inboxProbeComplete && <button type="button" disabled={ticketBusy || historyDeleting}
+                        onClick={() => openHumanTicket(contextualHandoff)}>
+                        Write ticket here
+                      </button>}
+                    </div>
+                  </div>
+                )}
                 <div ref={bottom} />
               </div>
               {savedProjectStatus === "loading" && (
@@ -1266,7 +1509,7 @@ export function SupportWidget() {
               )}
               {savedProjectStatus === "error" && (
                 <div role="alert">
-                  Could not verify your saved project.
+                  We couldn’t verify your saved project.
                   <button
                     type="button"
                     onClick={() => {
@@ -1282,86 +1525,70 @@ export function SupportWidget() {
                   </button>
                 </div>
               )}
-              <form className="hs-support-composer" onSubmit={send}>
-                <label
-                  htmlFor="hs-support-question"
-                  className="hs-support-sr-only"
-                >
-                  Your support question
-                </label>
-                <textarea
-                  id="hs-support-question"
-                  value={question}
-                  rows={2}
-                  maxLength={1200}
-                  disabled={savedProjectStatus !== "ready"}
-                  placeholder="Ask anything…"
-                  onChange={(e) => setQuestion(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      e.currentTarget.form?.requestSubmit();
-                    }
-                  }}
-                />
-                <button
-                  type="submit"
-                  disabled={
-                    busy ||
-                    savedProjectStatus !== "ready" ||
-                    question.trim().length < 1
-                  }
-                  aria-label="Send question"
-                >
-                  <ArrowUp size={19} />
-                </button>
-              </form>
-              <div className="hs-support-quick-actions">
-                <button type="button" disabled={busy || ticketBusy} onClick={() => setHumanTicket("")}>My support tickets{unreadSupport > 0 ? " (" + unreadSupport + " new)" : ""}</button>
-                {projectId && (
-                  <button
-                    type="button"
-                    disabled={actionOpening}
-                    onClick={() => void openProjectActions()}
+              <div className="hs-support-footer">
+                {handoffStorageError && <p role="alert">Could not preserve a safe retry in this browser. No request was sent.</p>}
+                <form className="hs-support-composer" onSubmit={send}>
+                  <label
+                    htmlFor="hs-support-question"
+                    className="hs-support-sr-only"
                   >
-                    {actionOpening
-                      ? "Checking project assistance…"
-                      : "Project assistance"}
+                    Your support question
+                  </label>
+                  <textarea
+                    id="hs-support-question"
+                    value={question}
+                    rows={1}
+                    maxLength={1200}
+                    disabled={savedProjectStatus !== "ready" || activeTicketState || activeAutoHandoff?.stage === "queuing"}
+                    placeholder="Ask a question…"
+                    onChange={(e) => setQuestion(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        e.currentTarget.form?.requestSubmit();
+                      }
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={
+                      busy ||
+                      activeTicketState ||
+                      activeAutoHandoff?.stage === "queuing" ||
+                      savedProjectStatus !== "ready" ||
+                      question.trim().length < 1
+                    }
+                    aria-label="Send question"
+                  >
+                    Send
                   </button>
-                )}
-                {projectId && (
-                  <button type="button" onClick={openDestinationForm}>
-                    + Add destination
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="hs-support-escalate"
-                  onClick={openHumanTicket}
-                >
-                  Talk to a human
-                </button>
+                </form>
+                {supportActions}
               </div>
-              <p className="hs-support-disclaimer">AI can make mistakes. Contact our team when needed.</p>
             </>
+          )}
+          {humanTicket === null && !showTicket && (showHistory || showProjectPicker) && (
+            <div className="hs-support-footer hs-support-footer-actions">{supportActions}</div>
           )}
         </section>
       )}
       <button
         type="button"
         className="hs-support-toggle"
+        ref={supportToggleRef}
+        hidden={open}
         aria-label={open ? "Close Hookstride Support" : "Open Hookstride Support"}
         aria-haspopup="dialog"
         aria-controls={open ? "hs-support-panel" : undefined}
         aria-expanded={open}
         onClick={() => {
           if (open) {
-            if (!credentialGuardRef.current) setOpen(false);
+            setOpen(false);
           } else openSupport();
         }}
       >
-        {open ? <X size={19} /> : <MessageCircle size={19} />}
-        <span className="hs-support-sr-only">{open ? "Close" : "Support"}</span>
+        <MessageSquare size={16} aria-hidden="true" />
+        <span>{open ? "Close" : "Support"}</span>
         {!open && unreadSupport > 0 && <span aria-label={unreadSupport + " tickets with new replies"} className="hs-support-unread">{unreadSupport > 99 ? "99+" : unreadSupport}</span>}
       </button>
     </div>

@@ -32,7 +32,9 @@ async function proxy(request: NextRequest, write: boolean) {
       const input = data as Record<string, unknown>;
       const action = input.action ?? "message";
       const version = typeof input.version === "string" && input.version.length <= 40;
-      if (action === "read" && typeof input.message_id === "string" && /^[1-9]\d{0,18}$/.test(input.message_id)) {
+      if (action === "presence" && Object.keys(input).length === 1) {
+        body = JSON.stringify({action});
+      } else if (action === "read" && typeof input.message_id === "string" && /^[1-9]\d{0,18}$/.test(input.message_id)) {
         body = JSON.stringify({action, message_id: input.message_id});
       } else if (action === "reopen" && version) {
         body = JSON.stringify({action, version: input.version});
@@ -44,7 +46,7 @@ async function proxy(request: NextRequest, write: boolean) {
         body = JSON.stringify({action, message: input.message, version: input.version});
       } else return error("Invalid support action.", 400);
     }
-    const path = "/control/v1/support/human/" + (id ? id + "/" : "") + (write ? "" : unread ? "?unread=1" : "?page=" + page);
+    const path = "/control/v2/support/human/" + (id ? id + "/" : "") + (write ? "" : unread ? "?unread=1" : "?page=" + page);
     const response = await djangoFetch(path, write ? {method:"POST", body} : {}, token);
     return NextResponse.json(await readResponse(response), {status: response.status, headers});
   } catch {

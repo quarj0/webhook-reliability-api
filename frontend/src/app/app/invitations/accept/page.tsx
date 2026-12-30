@@ -25,7 +25,7 @@ function InvitationFrame({
       <section className="hs-invite-card" aria-labelledby="invite-title">
         <div className="hs-invite-brand">
           <Image src="/mark.svg" width={30} height={30} alt="" />
-          Hookstride
+          Hookstride<span className="text-[#ff8b65]">.</span>
         </div>
         <div className="hs-invite-body">
           <div className="hs-invite-icon" aria-hidden="true">

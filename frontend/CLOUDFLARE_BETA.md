@@ -53,31 +53,40 @@ The `deploy:dev:vinext` preflight now prints the Cloudflare Git branch and abbre
    - `HOOKSTRIDE_SESSION_SECRET`: **required** secret, at least 32 random characters.
      The Worker explicitly declares it with `bindings.secret()`; keep its value
      only in Cloudflare, never in Git. Set it before deployment.
+   - `HOOKSTRIDE_LOGIN_METADATA_SECRET`: independent paired runtime secret
+     (at least 32 random characters). Set the identical value in the development
+     Django API environment and the `hookstride-dev` Worker. No Git build
+     variable or dashboard/plan toggle is needed; current `cf` deploy retains
+     the encrypted optional binding automatically. IP observations stay unknown
+     until the matching secret is installed and a fresh session is issued.
    - `NEXT_PUBLIC_LEGACY_DASHBOARD_URL`: optional legacy fallback.
    - `HOOKSTRIDE_PUBLIC_API_ORIGIN` and `HOOKSTRIDE_BACKEND_ORIGIN` are
      source-controlled text bindings; do not override them with production values.
-   - The beta site is for UI and email/MFA testing. **Google OAuth is
-     disabled on this development Worker**, so
-     `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` are
-     **not needed** there. Their encrypted bindings remain required on
-     production `main` only.
+   - Google sign-in on beta requires a **separate development Google OAuth
+     web client**. Store its `GOOGLE_OAUTH_CLIENT_ID` and
+     `GOOGLE_OAUTH_CLIENT_SECRET` as encrypted runtime secrets on
+     `hookstride-dev` and configure the matching pair in the development
+     Django API. Do not reuse the production client or its secrets.
+     The dev build does not require these optional bindings; the deployment
+     tool preserves encrypted runtime secrets. Without the pair, the Google
+     entry point fails closed and email-code sign-in remains available.
    - Keep `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` as the non-secret text binding
-     `https://hookstride-dev.quarjoba.workers.dev`. Its exact value helps
-     Google sign-in stay disabled and prevents staging pages from being
-     indexed; do not remove it just to silence a strict-deploy warning.
+     `https://hookstride-dev.quarjoba.workers.dev`. Its exact value selects
+     the dev-only OAuth callback and prevents staging from being indexed;
+     do not remove it to silence a strict-deploy warning.
    - Any additional variables your backend integration requires; use
      `frontend/.env.example` as the checklist.
-7. In **Cloudflare Workers & Pages → hookstride-dev → Settings →
-   Variables and Secrets**, remove the two old **Text** placeholders
-   `GOOGLE_OAUTH_CLIENT_ID` (`somthing`) and
-   `GOOGLE_OAUTH_CLIENT_SECRET` (`n/a`). Do not replace them with fake
-   or production credentials. Leave `HOOKSTRIDE_SESSION_SECRET` unchanged.
-   Confirm `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` exists as **Text** with the
-   exact beta frontend URL above. The source-controlled Worker binding
-   must match the remote Dashboard configuration for a strict deployment.
-8. **No Google OAuth client or callback configuration is required for beta.**
-   Email-code sign-in and MFA remain available through the separate Django
-   development backend. Production retains its existing Google login.
+7. If Google OAuth is commissioned in development, register the exact
+   authorized redirect URI
+   `https://hookstride-dev.quarjoba.workers.dev/api/auth/google/callback`
+   with the development Google web client. If the consent screen is in
+   testing mode, allow only the intended QA accounts. Do not copy production
+   credentials or add unrelated redirect origins. Remove any old plaintext
+   placeholders instead of treating them as a valid client.
+8. Verify both sides: Google should redirect to its account selection with
+   the development callback, and Django must verify the ID-token audience
+   against the same development client. Verify a disposable existing QA
+   account and MFA separately; a redirect alone does not prove complete login.
 9. Verify the development API origin before deployment:
    `https://api-dev.hookstride.com/health/`. If your actual backend still
    uses `api-dev.hookstride.voteeasy.net`, reconcile the source-controlled
@@ -140,7 +149,7 @@ backend or enable inbound webhook processing.
 ## Diagnosing HTTP 503 on email signup
 
 The frontend's `/api/auth/start` route calls the Django
-`/control/v1/auth/email/start/` endpoint. If the Next.js handler cannot
+`/control/v2/auth/email/start/` endpoint. If the Next.js handler cannot
 read its backend binding or `fetch` throws before receiving an HTTP response,
 the browser receives `AUTH_BACKEND_UNREACHABLE` with HTTP 503. Inspect
 `hookstride-dev` Worker logs for the `[hookstride] email-code start proxy failure`

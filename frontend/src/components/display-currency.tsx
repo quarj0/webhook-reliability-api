@@ -30,7 +30,7 @@ const CurrencyContext = createContext<{
 } | null>(null);
 const STORAGE_KEY = "hookstride:display-currency:v1";
 
-export function DisplayCurrencyProvider({ children, usdList = false }: { children: ReactNode; usdList?: boolean }) {
+export function DisplayCurrencyProvider({ children, usdList = false, requireRates = false }: { children: ReactNode; usdList?: boolean; requireRates?: boolean }) {
   const [currency, setCurrency] = useState<DisplayCurrency>(
     DEFAULT_DISPLAY_CURRENCY,
   );
@@ -62,7 +62,7 @@ export function DisplayCurrencyProvider({ children, usdList = false }: { childre
   }, []);
   useEffect(() => {
     // Only settlement prices can be displayed without exchange rates.
-    if (!preferenceLoaded || currency === (usdList ? "USD" : SETTLEMENT_CURRENCY) || requested.current)
+    if (!preferenceLoaded || (!requireRates && currency === (usdList ? "USD" : SETTLEMENT_CURRENCY)) || requested.current)
       return;
     requested.current = true;
     void fetch("/api/display-currency")
@@ -83,7 +83,7 @@ export function DisplayCurrencyProvider({ children, usdList = false }: { childre
       .catch(() => {
         if (mounted.current) setFailed(true);
       });
-  }, [currency, preferenceLoaded, usdList]);
+  }, [currency, preferenceLoaded, usdList, requireRates]);
   function choose(value: DisplayCurrency) {
     setCurrency(value);
     try {
@@ -105,7 +105,7 @@ export function useDisplayCurrency() {
   if (!value) throw new Error("Display currency provider missing");
   return value;
 }
-export function CurrencyControls({ usdList = false, compact = false }: { usdList?: boolean; compact?: boolean } = {}) {
+export function CurrencyControls({ usdList = false }: { usdList?: boolean } = {}) {
   const { currency, choose, rates, loaded } = useDisplayCurrency();
   const name = useId();
   const labelId = useId();
@@ -152,12 +152,11 @@ export function CurrencyControls({ usdList = false, compact = false }: { usdList
       <details className="currency-info">
         <summary>About currency conversion</summary>
         <p>
-          {!compact && !usdList && <>Converted USD and EUR prices are estimates. GHS plans are charged in Ghanaian cedis. </>}
-          Your bank converts the charge into your card’s currency. Its exchange rate and fees may differ.
+          Your bank converts the charge into your card’s currency. Its exchange
+          rate and fees may differ.
         </p>
         {currency === base ? (
           <p>
-            {!compact && !usdList && <>Prices are shown in Ghanaian cedis, the currency you are charged in.{" "}</>}
             Choose {usdList ? "GHS" : "USD"} or EUR to see estimated equivalents.
           </p>
         ) : rates ? (
@@ -193,12 +192,10 @@ export function DisplayPrice({
   amount,
   settlementCurrency = SETTLEMENT_CURRENCY,
   usdList = false,
-  compact = false,
 }: {
   amount: number;
   settlementCurrency?: string;
   usdList?: boolean;
-  compact?: boolean;
 }) {
   const { currency, rates } = useDisplayCurrency();
   const display = usdList
@@ -210,7 +207,6 @@ export function DisplayPrice({
         {display.estimated ? "≈ " : ""}
         {formatMoney(display.currency, display.amount)}
       </span>
-      {display.estimated && !compact && !usdList && <small>Estimated · charged {formatMoney(settlementCurrency, amount)}</small>}
     </span>
   );
 }

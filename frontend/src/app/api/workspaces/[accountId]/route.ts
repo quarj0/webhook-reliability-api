@@ -12,7 +12,7 @@ async function mutate(request: NextRequest, context: { params: Promise<{ account
   const key = request.method === "PATCH" ? "name" : "confirmation_name";
   if (typeof input?.[key] !== "string" || input[key].length > 120 || !input[key]) return NextResponse.json({detail:"Enter a valid workspace name."},{status:400});
   try {
-    const response = await djangoFetch("/control/v1/workspaces/" + accountId + "/", {method:request.method,body:JSON.stringify({[key]:input[key]})}, token);
+    const response = await djangoFetch("/control/v2/workspaces/" + accountId + "/", {method:request.method,body:JSON.stringify({[key]:input[key]})}, token);
     if (response.status === 204) return new NextResponse(null,{status:204});
     const result = await response.json().catch(() => ({detail:"Workspace service unavailable."}));
     return NextResponse.json(result,{status:response.status});

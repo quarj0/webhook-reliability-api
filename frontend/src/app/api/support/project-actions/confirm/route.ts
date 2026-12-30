@@ -49,7 +49,7 @@ export async function POST(request: NextRequest) {
   }
   try {
     const response = await djangoFetch(
-      "/control/v1/support/project-actions/confirm/",
+      "/control/v2/support/project-actions/confirm/",
       { method: "POST", body },
       token,
     );

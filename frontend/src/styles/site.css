@@ -775,11 +775,6 @@ a:focus-visible {
 #pricing .pricing-grid .pricing-plan-allowance { margin: 0 0 6px; }
 #pricing .pricing-grid .pricing-plan-terms { margin: 0; color: var(--muted); }
 #pricing .pricing-grid .pricing-plan-inherits { margin: 16px 0 0; }
-#pricing .pricing-grid .pricing-plan-action {
-  display: block;
-  border-block-start: 1px solid var(--line);
-  padding-block: 14px 0;
-}
 #pricing .pricing-grid .pricing-price {
   flex-wrap: nowrap;
   align-items: center;
@@ -815,10 +810,31 @@ a:focus-visible {
   color: var(--muted);
   font-size: 13px;
 }
-#pricing .currency-controls {
+#pricing .currency-controls,
+.policy-offer-amounts .currency-controls {
   margin-bottom: 8px;
 }
 .pricing-catalog-note { margin-bottom: 18px; }
+.policy-offer-amounts .display-price { display: inline; }
+.pricing-plan-limits {
+  margin: auto 0 4px;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.45;
+}
+/* Give all spare card height to the space above the limits. A second auto
+   margin on the CTA otherwise shares that space and staggers the dividers. */
+.pricing-grid .feature > .pricing-plan-limits + .text-link { margin-top: 0; }
+.pricing-plan-limits > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 3px 0;
+}
+.pricing-plan-limits dt { color: var(--muted); }
+.pricing-plan-limits dt::first-letter { text-transform: uppercase; }
+.pricing-plan-limits dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 .pricing-footnote {
   font-size: 12px;
   color: #5e6f79;
@@ -1111,61 +1127,5 @@ a:focus-visible {
   }
   .public-site .site-nav a {
     font-size: 11px;
-  }
-}
-
-/* Public pricing resource limits. */
-#pricing .pricing-plan-limits {
-  margin: auto 0 4px;
-  padding: 8px 0 0;
-  border-top: 1px solid var(--line);
-  font-size: 13px;
-  line-height: 1.45;
-}
-/* Give all spare card height to the space above the limits. A second auto
-   margin on the CTA otherwise shares that space and staggers the dividers. */
-#pricing .pricing-grid .feature > .pricing-plan-limits + .text-link { margin-top: 0; }
-#pricing .pricing-plan-limits > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  padding: 3px 0;
-}
-#pricing .pricing-plan-limits dt { color: var(--muted); }
-#pricing .pricing-plan-limits dt::first-letter { text-transform: uppercase; }
-#pricing .pricing-plan-limits dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
-
-/* Public hero rotation: every message participates in sizing the stack. */
-.hero-headline-stack {
-  display: grid;
-  min-width: 0;
-}
-.hero-headline-slide {
-  grid-area: 1 / 1;
-  min-width: 0;
-  align-self: center;
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(8px);
-  transition: opacity 300ms ease, transform 300ms ease, visibility 300ms;
-}
-.hero-headline-slide[data-active="true"] {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
-}
-@media (prefers-reduced-motion: reduce) {
-  .hero-headline-slide {
-    transition: none;
-    transform: none;
-    opacity: 0;
-    visibility: hidden;
-  }
-  .hero-headline-slide:first-child {
-    opacity: 1;
-    visibility: visible;
-  }
-  .hero-headline-slide:not(:first-child) {
-    display: none;
   }
 }

@@ -1,0 +1,94 @@
+name: Frontend release acceptance
+on:
+  # Never enqueue fork or pull-request code on the persistent runner.
+  push:
+    branches: ['**']
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-release-acceptance.yml'
+permissions:
+  contents: read
+concurrency:
+  # Deduplicate only within a branch. GitHub concurrency keeps just one
+  # pending run per group, so a shared group silently cancels other PRs.
+  group: hookstride-isolated-frontend-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  isolated-frontend:
+    if: github.event_name == 'push' && github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: ubuntu-24.04
+    env:
+      HOOKSTRIDE_E2E_PORT: '3213'
+    timeout-minutes: 50
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+        with:
+          version: 11.28.7
+          run_install: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run build
+      - run: pnpm run build:vinext
+      - name: Verify fixed backend request authority
+        run: node --experimental-strip-types tests/backend-origin/check.mjs
+      - name: Verify canonical public documentation contracts
+        run: node tests/docs-api-contract/check.mjs
+      - name: Verify project-scoped native source provisioning
+        run: node tests/native-source-setup/check.mjs
+      - name: Verify exact scoped event key adapter
+        working-directory: frontend
+        run: node tests/scoped-event-keys/check.mjs
+      - name: Verify login-session metadata and visitor IP attestation
+        working-directory: frontend
+        run: |
+          node --experimental-strip-types tests/login-session-metadata/check.mjs
+          node --experimental-strip-types tests/login-session-metadata/check.mjs --without-secret
+      - name: Verify optional metadata secret retention by pinned Cloudflare deployment tool
+        run: node --experimental-strip-types tests/login-session-metadata/secret-retention.mjs
+      - name: Verify polling destination and credential adapter
+        working-directory: frontend
+        run: node tests/polling-destinations/check.mjs
+      - name: Verify Testing-only dashboard HTTP adapter
+        run: node tests/testing-workspace-api/check.mjs
+      - name: Verify Testing resource and signed simulation HTTP adapter
+        run: node tests/testing-workspace-resources/check.mjs
+      - name: Verify backup passkey recovery BFF boundaries
+        run: node tests/backup-passkey/check.mjs
+      - name: Verify scoped routing lifecycle and raw preview adapter
+        run: node tests/routing/check.mjs
+      - name: Verify CLI device authorization and management token relay
+        run: node tests/cli-device/check.mjs
+      - name: Verify scoped HTTP client certificate relay
+        run: node tests/destination-mtls/check.mjs
+      - name: Verify scoped delivery SSE relay and revocation
+        run: node tests/delivery-stream/check.mjs
+      - name: Verify actual authenticated manual replay BFF
+        working-directory: frontend
+        run: node tests/manual-replay/check.mjs
+      - name: Verify exact account email change BFF
+        run: node tests/account-email-change/check.mjs
+      - name: Verify local forwarding deadlines and scoped availability
+        run: |
+          node --test tests/runtime/local-preview.test.mjs
+          node --experimental-strip-types tests/local-preview/check.mjs
+      - name: Install Chromium for replacement dashboard tests
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Verify replacement dashboard in desktop and mobile browsers
+        run: pnpm exec playwright test --config=playwright.replacement.config.ts
+      - name: Keep public design screenshots for review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: public-source-design
+          path: frontend/test-results/public-source-design/*.png
+          if-no-files-found: ignore
+          retention-days: 7

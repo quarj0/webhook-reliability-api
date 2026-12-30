@@ -826,52 +826,7 @@ html[data-theme="dark"] select {
   color-scheme: dark;
 }
 
-/* Common, keyboard-accessible toggle; docs keep the existing icon-btn. */
-:where(.public-site, .auth-page, .console-shell) .theme-toggle,
-.mfa-theme-control .theme-toggle {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 38px;
-  height: 38px;
-  padding: 0;
-  border: 1px solid #b8cbd0;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.65);
-  color: #203d4d;
-  font-size: 19px;
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    background 0.15s,
-    border-color 0.15s;
-}
-:where(.public-site, .auth-page, .console-shell) .theme-toggle:hover,
-.mfa-theme-control .theme-toggle:hover {
-  border-color: #168576;
-  background: #e9f6f1;
-}
-:where(.public-site, .auth-page, .console-shell) .theme-toggle:focus-visible,
-.mfa-theme-control .theme-toggle:focus-visible {
-  outline: 3px solid var(--coral);
-  outline-offset: 3px;
-}
-html[data-theme="dark"]
-  :where(.public-site, .auth-page, .console-shell)
-  .theme-toggle,
-html[data-theme="dark"] .mfa-theme-control .theme-toggle {
-  background: #203644;
-  color: #e2eff2;
-  border-color: #476274;
-}
-html[data-theme="dark"]
-  :where(.public-site, .auth-page, .console-shell)
-  .theme-toggle:hover,
-html[data-theme="dark"] .mfa-theme-control .theme-toggle:hover {
-  background: #2d4b59;
-}
-
-/* The login/register logo stays present, alongside an unobtrusive toggle. */
+/* The login/register logo stays present without a theme selector. */
 .auth-header {
   position: relative;
   z-index: 1;
@@ -892,17 +847,10 @@ html[data-theme="dark"] .mfa-theme-control .theme-toggle:hover {
     margin: 22px;
   }
 }
-.mfa-theme-control {
-  position: fixed;
-  top: 17px;
-  right: 20px;
-  z-index: 30;
-}
-
 /* Marketing, pricing, help pages, documentation links and public footer. */
 html[data-theme="dark"] .public-site {
-  background: #101b27;
-  color: #d0e0e5;
+  background: #09090b;
+  color: #f4f4f5;
 }
 html[data-theme="dark"] .public-site .site-header {
   background: rgba(22, 37, 51, 0.97);
@@ -1126,11 +1074,6 @@ html[data-theme="dark"] .console-shell .activity-row:hover {
 }
 html[data-theme="dark"] .console-shell .console-footer {
   border-color: #354958;
-}
-@media (prefers-reduced-motion: reduce) {
-  :where(.public-site, .auth-page, .console-shell) .theme-toggle {
-    transition: none;
-  }
 }
 
 /* Original CTA and console button contrast should remain readable in dark mode. */
@@ -3602,8 +3545,15 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
 @media (max-width: 650px) { .delivery-setup-widget { padding: 12px; margin-bottom: 12px; } }
 
 /* Contrast for public preview metadata and dashboard controls on light surfaces. */
-html:not([data-theme="dark"]) .console-shell .workspace-field :is(input, textarea)::placeholder { color: #526873; opacity: 1; }
-html[data-theme="dark"] .console-shell .workspace-field :is(input, textarea)::placeholder { color: #a5bbc6; opacity: 1; }
+html:not([data-theme="dark"]) .public-site :is(.preview-kicker, .preview-event small, .preview-caption) { color: #526873; }
+html:not([data-theme="dark"]) .public-site .preview-live { color: #286b5c; }
+html:not([data-theme="dark"]) .public-site .hero h1 em { color: #a6442e; }
+html:not([data-theme="dark"]) .public-site :is(.feature-symbol, .section-intro code) { color: #a6442e; }
+html:not([data-theme="dark"]) .public-site .status-pill { color: #11613f; }
+html[data-theme="dark"] .public-site .section-intro code { background: #3c302b; color: #ffb199; }
+html[data-theme="dark"] .public-site .feature-symbol { color: #ffb199; }
+html:not([data-theme="dark"]) :is(.console-shell .workspace-field, .auth-page .auth-card, .public-site .contact-form) :is(input, textarea)::placeholder { color: #526873; opacity: 1; }
+html[data-theme="dark"] :is(.console-shell .workspace-field, .auth-page .auth-card, .public-site .contact-form) :is(input, textarea)::placeholder { color: #a5bbc6; opacity: 1; }
 
 
 /* A compact, consistent copy control for values and code in both themes. */
@@ -3621,3 +3571,160 @@ button.hs-copy-icon:focus-visible{outline:2px solid var(--console-focus,#168777)
 button.hs-copy-icon[data-copied="true"]{color:var(--console-accent,#168777)}
 .hs-copy-row{display:flex;align-items:center;gap:8px;min-width:0}
 .hs-copy-row code,.hs-copy-value{min-width:0;overflow-wrap:anywhere;word-break:break-word;user-select:all}
+
+/* Native, keyboard-accessible public navigation below the desktop breakpoint. */
+.public-shell .public-header-cta { color: #172532; }
+.public-mobile-nav { position: relative; color: #f4f4f5; }
+.public-mobile-nav summary {
+  display: grid; place-items: center;
+  inline-size: 44px; block-size: 44px;
+  border: 1px solid #3f3f46; border-radius: 8px;
+  cursor: pointer; list-style: none;
+}
+.public-mobile-nav summary::-webkit-details-marker { display: none; }
+.public-mobile-nav nav {
+  position: absolute; z-index: 1; inset-block-start: calc(100% + 8px); inset-inline-end: 0;
+  inline-size: min(180px, calc(100vw - 32px));
+  display: grid; padding: 5px;
+  background: #111114; color: #f4f4f5;
+  border: 1px solid #3f3f46; border-radius: 9px;
+}
+.public-mobile-nav a { padding: .625rem .75rem; border-radius: 5px; font-size: .875rem; }
+.public-mobile-nav a:hover { background: #29292e; }
+.public-mobile-nav :is(summary, a):focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (prefers-color-scheme: light) {
+  .public-mobile-nav { color: #172532; }
+  .public-mobile-nav nav { background: #fff; color: #172532; }
+  .public-mobile-nav :is(summary, nav) { border-color: #b2aaa1; }
+  .public-mobile-nav a:hover { background: #f0eeeb; }
+}
+
+/* At 320px the fixed brand and actions must fit together, even if the
+   system fallback font or tracking makes the source buttons wider. */
+@media (max-width: 639px) {
+  .public-shell .public-header-sign-in { display: none; }
+}
+@media (max-width: 359px) {
+  .public-shell .public-header-inner { gap: 8px; padding-inline: 12px; }
+  .public-shell .public-header-brand { gap: 6px; font-size: 13px; }
+  .public-shell .public-header-actions { gap: 6px; }
+  .public-shell .public-header-cta { padding-inline: 9px; font-size: 12px; white-space: nowrap; }
+  .public-shell .public-header-cta span { display: none; }
+}
+
+/* Pair the lifecycle canvas with the foreground even if legacy console
+   preferences or a stale browser storage entry differ from the system. */
+.public-shell .public-lifecycle { background: #09090b; }
+:is(.public-shell, .docs-redesign, .mfa-page) { color-scheme: dark; }
+@media (prefers-color-scheme: dark) {
+html .public-site.public-shell {
+  background-color: #09090b;
+  color: #f4f4f5;
+}
+/* The unlayered site link reset otherwise overrides Tailwind foregrounds. */
+:where(.public-shell, .docs-redesign, .mfa-page) :is(a, button)[class~="bg-orange-500"] {
+  color: #09090b;
+}
+:where(.public-shell, .docs-redesign, .mfa-page) [class~="text-zinc-500"] {
+  color: #8e8e99;
+}
+:where(.public-shell, .docs-redesign, .mfa-page) [class~="placeholder:text-zinc-500"]::placeholder {
+  color: #8e8e99;
+  opacity: 1;
+}
+}
+@media (prefers-color-scheme: light) {
+.public-shell .public-lifecycle { background: #f0eeeb; }
+:is(.public-site.public-shell, .docs-app.docs-redesign, .mfa-page) {
+  background-color: #f7f6f4;
+  background-image:
+    radial-gradient(ellipse at 8% 0%, rgba(255, 139, 101, 0.11), transparent 34rem),
+    radial-gradient(ellipse at 96% 16%, rgba(110, 213, 192, 0.09), transparent 38rem),
+    linear-gradient(145deg, #faf8f6 0%, #f4f6f4 52%, #f7f5f2 100%);
+  color: #172532;
+  color-scheme: light;
+}
+.public-site.public-shell > :is(header, footer),
+.docs-app.docs-redesign :is(header, footer) {
+  background-color: rgba(247, 246, 244, 0.96);
+  border-color: #dedbd6;
+}
+:where(.public-shell, .docs-redesign, .mfa-page) :is(
+  [class~="bg-[#09090b]"], [class~="bg-[#0c0c0f]"], [class~="bg-[#0c0c0e]"],
+  [class~="bg-[#0d0d10]"], [class~="bg-zinc-900"]
+) { background-color: #f0eeeb; }
+:where(.public-shell, .docs-redesign, .mfa-page) :is(
+  [class~="bg-[#111113]"], [class~="bg-[#111114]"], [class~="bg-[#111114]/70"],
+  [class~="bg-[#141418]"], [class~="bg-[#141419]"], [class~="bg-zinc-800"]
+) { background-color: #fff; }
+:where(.public-shell, .docs-redesign, .mfa-page) :is([class~="text-zinc-50"], [class~="text-zinc-100"]),
+:where(.public-shell, .docs-redesign) [class~="[&_h2]:text-zinc-50"] h2,
+:where(.public-shell, .docs-redesign) [class~="[&_h3]:text-zinc-100"] h3 {
+  color: #172532;
+}
+:where(.public-shell, .docs-redesign, .mfa-page) :is([class~="text-zinc-200"], [class~="text-zinc-300"]) {
+  color: #34434b;
+}
+:where(.public-shell, .docs-redesign, .mfa-page) [class~="text-zinc-400"] { color: #52616a; }
+:where(.public-shell, .docs-redesign, .mfa-page) [class~="text-zinc-500"] { color: #566369; }
+:where(.public-shell, .docs-redesign, .mfa-page) :is(
+  [class~="border-zinc-800"], [class~="border-zinc-800/80"], [class~="border-zinc-800/70"],
+  [class~="border-zinc-800/90"], [class~="border-zinc-700"]
+) { border-color: #dedbd6; }
+:where(.public-shell, .docs-redesign, .mfa-page) [class~="hover:bg-zinc-900"]:hover {
+  background-color: #e8e5e1;
+}
+:where(.public-shell, .docs-redesign) [class~="opacity-40"] { opacity: .85; }
+:where(.public-shell, .docs-redesign) [class~="opacity-60"] { opacity: .9; }
+:where(.public-shell, .docs-redesign, .mfa-page) :is(
+  [class~="text-orange-200"], [class~="text-orange-300"], [class~="text-orange-400"], [class~="text-orange-500"]
+),
+:where(.public-shell, .docs-redesign) [class~="[&_a]:text-orange-400"] a {
+  color: #9b452f;
+}
+:where(.public-shell, .docs-redesign, .mfa-page) :is(
+  [class~="text-indigo-300"], [class~="text-indigo-400"]
+) { color: #4840a5; }
+:where(.public-shell, .docs-redesign, .mfa-page) :is(
+  [class~="text-emerald-300"], [class~="text-emerald-400"], [class~="text-green-300"], [class~="text-green-400"]
+) { color: #176548; }
+:where(.public-shell, .docs-redesign, .mfa-page) :is(
+  [class~="text-sky-300"], [class~="text-sky-400"], [class~="text-blue-300"], [class~="text-blue-400"]
+) { color: #155b8a; }
+:where(.public-shell, .docs-redesign, .mfa-page) :is(
+  [class~="text-amber-300"], [class~="text-amber-400"], [class~="text-yellow-300"], [class~="text-yellow-400"]
+) { color: #80520d; }
+:where(.public-shell, .docs-redesign, .mfa-page) :is(
+  [class~="text-rose-300"], [class~="text-rose-400"], [class~="text-red-300"], [class~="text-red-400"]
+) { color: #a52f37; }
+:where(.public-shell, .docs-redesign, .mfa-page) :is(a, button)[class~="bg-orange-500"] {
+  background-color: #9b452f;
+  color: #fff;
+}
+:where(.public-shell, .docs-redesign, .mfa-page) :is(a, button)[class~="bg-orange-500"]:hover {
+  background-color: #873b27;
+}
+:where(.public-shell, .docs-redesign, .mfa-page) :is(input, textarea)::placeholder {
+  color: #566369;
+  opacity: 1;
+}
+}
+
+/* New public components use the system palette, not the legacy docs/sidebar colors. */
+@media (prefers-color-scheme: light) {
+  .docs-redesign .nav-endpoint { color: #52616a; }
+  .docs-redesign .nav-endpoint:hover { color: #172532; background: #e8e5e1; }
+  :where(.public-shell, .docs-redesign, .mfa-page) [class~="bg-zinc-900/80"] { background-color: #f0eeeb; }
+  :where(.public-shell, .docs-redesign, .mfa-page) [class~="text-zinc-600"] { color: #52616a; }
+  :where(.public-shell, .docs-redesign, .mfa-page) [class~="hover:text-zinc-100"]:hover,
+  :where(.public-shell, .docs-redesign, .mfa-page) [class~="hover:text-zinc-200"]:hover,
+  :where(.public-shell, .docs-redesign, .mfa-page) [class~="hover:text-zinc-50"]:hover { color: #172532; }
+}
+@media (prefers-color-scheme: dark) {
+  .docs-redesign .muted { color: #a5bbc6; }
+}
+.public-shell a.underline { text-decoration: underline; }
+:is(.public-shell,.docs-redesign) :is(pre, [tabindex="0"]):focus-visible {
+  outline: 2px solid var(--coral);
+  outline-offset: 2px;
+}

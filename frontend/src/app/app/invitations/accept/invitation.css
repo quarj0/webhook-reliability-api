@@ -16,7 +16,9 @@
   background: var(--invite-canvas);
   color: var(--invite-title);
 }
-html[data-theme="dark"] .hs-invite-page {
+@media (prefers-color-scheme: dark) {
+.hs-invite-page {
+  color-scheme: dark;
   --invite-canvas: #101820;
   --invite-card: #17222d;
   --invite-border: #314251;
@@ -27,6 +29,7 @@ html[data-theme="dark"] .hs-invite-page {
   --invite-on-accent: #112821;
   --invite-error-surface: #49312d;
   --invite-error: #ffc5ad;
+}
 }
 .hs-invite-card {
   width: min(100%, 460px);

@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { billingProject } from "@/lib/dashboard-billing-return";
 import { parseDeliveryContract } from "@/lib/delivery-contract";
 import { readIngressCapacity } from "@/lib/ingress-capacity";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
+import { parseWorkspaceTeam } from "@/lib/workspace-team";
 
 const uuid = "[a-f0-9-]{36}";
 const allowed = [
@@ -23,11 +25,11 @@ const allowed = [
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/resend/$", "i"),
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/revoke/$", "i"),
   /^workspaces\/invitations\/accept\/$/,
-  new RegExp("^projects/" + uuid + "/billing/(checkout|flex-checkout|verify|usd-quote|usd-checkout)/$", "i"),
+  new RegExp("^projects/" + uuid + "/billing/(checkout|flex-checkout|verify|usd-quote|usd-checkout|pricing-preview|pricing-preview/verify|workspace-downgrade)/$", "i"),
   new RegExp(
     "^projects/" +
       uuid +
-      "/incoming/(sources|routes|condition-routes|bindings|registration-keys)/$",
+      "/incoming/(sources|routes|bindings|registration-keys)/$",
     "i",
   ),
   new RegExp(
@@ -82,10 +84,10 @@ async function writeJson(
   }
   try {
     const response = await djangoFetch(
-      "/control/v1/" + route,
+      "/control/v2/" + route,
       {
         method,
-        ...(method === "POST" && (route === "projects/" || route === "workspaces/") ? {headers: {"X-Hookstride-Initial-Key": "1"}} : {}),
+        ...(method === "POST" && route === "projects/" ? {headers: {"X-Hookstride-Initial-Key": "1"}} : {}),
         body: JSON.stringify(payload),
       },
       token,
@@ -102,29 +104,29 @@ async function writeJson(
   }
 }
 
-// Renewal cancellation is the only DELETE operation exposed by this proxy.
+// Only the two authoritative renewal cancellation routes support DELETE here.
 export async function DELETE(
-  request: NextRequest,
-  context: { params: Promise<{ parts: string[] }> },
+  request: NextRequest, context: ControlRouteContext,
 ) {
-  if (!validRequestOrigin(request)) {
-    return NextResponse.json({ detail: "Invalid origin." }, { status: 403 });
-  }
+  const reply = (data: unknown, status: number) => NextResponse.json(data, {
+    status, headers: { "Cache-Control": "private, no-store" },
+  });
+  if (!validRequestOrigin(request)) return reply({ detail: "Invalid origin." }, 403);
   const { parts } = await context.params;
-  const route = parts.join("/") + "/";
-  if (!new RegExp("^projects/" + uuid + "/billing/(?:renewal|workspace-team-renewal)/$", "i").test(route)) {
-    return NextResponse.json({ detail: "Unsupported operation." }, { status: 404 });
+  const project = billingProject(parts[1]);
+  if (parts.length !== 4 || parts[0] !== "projects" || !project ||
+      parts[2] !== "billing" || !["renewal", "workspace-team-renewal"].includes(parts[3])) {
+    return reply({ detail: "Unsupported operation." }, 404);
   }
   const token = await sessionToken();
-  if (!token) return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
+  if (!token) return reply({ detail: "Not authenticated." }, 401);
   try {
-    const response = await djangoFetch("/control/v1/" + route, { method: "DELETE" }, token);
-    return NextResponse.json(await readResponse(response), {
-      status: response.status === 204 ? 200 : response.status,
-      headers: { "Cache-Control": "no-store" },
-    });
+    const response = await djangoFetch(`/control/v2/projects/${project}/billing/${parts[3]}/`, {
+      method: "DELETE", signal: AbortSignal.timeout(7000),
+    }, token);
+    return reply(await readResponse(response), response.status === 204 ? 200 : response.status);
   } catch {
-    return NextResponse.json({ detail: "Operation unavailable." }, { status: 503 });
+    return reply({ detail: "Renewal cancellation could not be confirmed." }, 503);
   }
 }
 
@@ -137,15 +139,40 @@ export async function GET(
   const reply = (data: unknown, status: number) => NextResponse.json(data, {
     status, headers: { "Cache-Control": "private, no-store" },
   });
+  if (parts.length === 3 && parts[0] === "workspaces" && validId(parts[1]) && parts[2] === "team") {
+    const token = await sessionToken();
+    if (!token) return reply({ detail: "Not authenticated." }, 401);
+    const id = parts[1].toLowerCase();
+    const result = await boundedBackendRead(
+      signal => djangoFetch("/control/v2/workspaces/" + id + "/team/", { signal }, token),
+      response => response.json(), 5000,
+    );
+    if (!result?.ok) return reply({ detail: "Workspace team unavailable." },
+      result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
+    const team = parseWorkspaceTeam(result.data, id);
+    return team ? reply(team, 200) : reply({ detail: "Workspace team unavailable." }, 503);
+  }
+  if (parts.length === 3 && parts[0] === "projects" && validId(parts[1]) && parts[2] === "billing") {
+    const token = await sessionToken();
+    if (!token) return reply({ detail: "Not authenticated." }, 401);
+    const project = parts[1].toLowerCase();
+    const result = await boundedBackendRead(
+      signal => djangoFetch(`/control/v2/projects/${project}/billing/`, { signal }, token),
+      response => response.json(), 6000,
+    );
+    if (!result?.ok) return reply({ detail: "Payment history and offers unavailable." },
+      result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
+    return reply(result.data, 200);
+  }
   if (parts.length === 4 && parts[0] === "projects" && validId(parts[1]) &&
-      parts[2] === "billing" && parts[3] === "usd-quote") {
+      parts[2] === "billing" && ["usd-quote", "audit-export", "commercial-entitlements"].includes(parts[3])) {
     const token = await sessionToken();
     if (!token) return reply({ detail: "Not authenticated." }, 401);
     const result = await boundedBackendRead(
-      signal => djangoFetch("/control/v1/" + parts.join("/") + "/", { signal }, token),
+      signal => djangoFetch("/control/v2/" + parts.join("/") + "/", { signal }, token),
       response => response.json(), 5000,
     );
-    if (!result?.ok) return reply({ detail: "USD checkout unavailable." },
+    if (!result?.ok) return reply({ detail: parts[3] === "commercial-entitlements" ? "Workspace terms unavailable." : parts[3] === "audit-export" ? "Audit export unavailable." : "USD checkout unavailable." },
       result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
     return reply(result.data, 200);
   }
@@ -155,7 +182,8 @@ export async function GET(
     const token = await sessionToken();
     if (!token) return reply({ detail: "Not authenticated." }, 401);
     const result = await boundedBackendRead(
-      signal => djangoFetch("/control/v1/" + parts.join("/") + "/", { signal }, token),
+      signal => djangoFetch("/control/v2/" + parts.join("/") + "/" +
+        (["sources", "routes"].includes(parts[3]) ? "?limit=1" : ""), { signal }, token),
       response => response.json(), 4000,
     );
     if (!result?.ok) return reply({ detail: "Capacity unavailable." },
@@ -168,7 +196,7 @@ export async function GET(
   const token = await sessionToken();
   if (!token) return reply({ detail: "Not authenticated." }, 401);
   const result = await boundedBackendRead(
-    signal => djangoFetch("/control/v1/" + parts.join("/") + "/", { signal }, token),
+    signal => djangoFetch("/control/v2/" + parts.join("/") + "/", { signal }, token),
     response => response.json(), 4000,
   );
   if (!result?.ok) return reply({ detail: "Delivery settings unavailable." },

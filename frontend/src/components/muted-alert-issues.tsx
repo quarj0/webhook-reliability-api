@@ -17,16 +17,18 @@ export function MutedAlertIssues({ projectId, initial }: {
     setInitialKey(incomingKey);
     setPage(initial);
   }
-  const [busy, setBusy] = useState(false);
+  const [resuming, setResuming] = useState<ReadonlySet<number>>(() => new Set());
+  const [loadingMore, setLoadingMore] = useState(false);
   const [status, setStatus] = useState("");
-  const pending = useRef(false);
+  const loadingMoreLock = useRef(false);
+  const resumingLock = useRef(new Set<number>());
   const root = "/api/projects/" + projectId + "/alerts/issues/mutes";
 
   async function loadMore() {
     const before = page.next_before;
-    if (pending.current || before === null) return;
-    pending.current = true;
-    setBusy(true);
+    if (loadingMoreLock.current || before === null) return;
+    loadingMoreLock.current = true;
+    setLoadingMore(true);
     setStatus("");
     try {
       const result = await boundedBackendRead(
@@ -40,15 +42,15 @@ export function MutedAlertIssues({ projectId, initial }: {
       }
       setPage(previous => ({ results: [...previous.results, ...next.results], next_before: next.next_before }));
     } finally {
-      pending.current = false;
-      setBusy(false);
+      loadingMoreLock.current = false;
+      setLoadingMore(false);
     }
   }
 
   async function resume(id: number) {
-    if (pending.current) return;
-    pending.current = true;
-    setBusy(true);
+    if (resumingLock.current.has(id)) return;
+    resumingLock.current.add(id);
+    setResuming(new Set(resumingLock.current));
     setStatus("");
     try {
       const result = await boundedBackendRead(
@@ -64,13 +66,13 @@ export function MutedAlertIssues({ projectId, initial }: {
       setStatus("Notifications resumed for this issue.");
       router.refresh();
     } finally {
-      pending.current = false;
-      setBusy(false);
+      resumingLock.current.delete(id);
+      setResuming(new Set(resumingLock.current));
     }
   }
 
   return (
-    <section className="integration-card" aria-label="Muted issues" aria-busy={busy}>
+    <section className="integration-card" aria-label="Muted issues" aria-busy={loadingMore || resuming.size > 0}>
       <div className="hs-alert-section">
         <h2>Muted issues</h2>
         {!page.results.length && <p className="muted">No ignored or snoozed issues.</p>}
@@ -85,14 +87,14 @@ export function MutedAlertIssues({ projectId, initial }: {
                     "Ignored"}
                 </p>
               </div>
-              <button type="button" className="workspace-button workspace-button-alt" disabled={busy}
+              <button type="button" className="workspace-button workspace-button-alt" disabled={resuming.has(item.id)}
                 aria-label={"Resume alerts for " + item.destination_name + ", HTTP " + item.http_status}
                 onClick={() => void resume(item.id)}>Resume alerts</button>
             </li>
           ))}
         </ul>}
         {page.next_before !== null && <button type="button" className="workspace-button workspace-button-alt"
-          disabled={busy} onClick={() => void loadMore()}>Load more</button>}
+          disabled={loadingMore} onClick={() => void loadMore()}>Load more</button>}
         {status && <p className="muted" role="status">{status}</p>}
       </div>
     </section>

@@ -11,6 +11,7 @@ const allowed = new Set([
   "origin",
   "source_id",
   "http_status",
+  "http_class",
   "from_date",
   "to_date",
   "export_type",
@@ -43,7 +44,7 @@ export async function GET(
   query.set("export_type", fmt);
   try {
     const response = await djangoFetch(
-      "/control/v1/projects/" +
+      "/control/v2/projects/" +
         projectId +
         "/events/export/?" +
         query.toString(),

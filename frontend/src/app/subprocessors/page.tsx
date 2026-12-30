@@ -6,7 +6,7 @@ import { LegalSection, LegalShell } from "@/components/legal-shell";
 
 export const metadata: Metadata = publicMetadata(
   "Service Providers and Subprocessors",
-  "See the categories of service providers that may process personal data for Hookstride and how to request more information.",
+  "The categories of services that may process personal data for Hookstride and how to request further details.",
   "/subprocessors",
 );
 
@@ -15,7 +15,7 @@ export default function SubprocessorsPage() {
     <LegalShell
       title="Service Providers and Subprocessors"
       intro="How third-party processing supports Hookstride, and who receives information."
-      lastUpdated="8 November 2026"
+      lastUpdated="25 December 2026"
     >
       <p>
         We use service providers where necessary to operate Hookstride. Their
@@ -46,6 +46,7 @@ export default function SubprocessorsPage() {
             <strong>Customer support:</strong> processing requests and
             responding to service or account enquiries.
           </li>
+          <li><strong>Automated support inference:</strong> generating or summarizing responses using selected support messages and reference material.</li>
         </ul>
         <p>
           The relevant providers and data involved can differ by feature and
@@ -60,6 +61,10 @@ export default function SubprocessorsPage() {
           Hookstride delivers them. Those external applications and receiving
           endpoints are not automatically Hookstride subprocessors. Customers
           remain responsible for lawful disclosure and recipient security.
+          This also applies to customer-selected operational alert channels,
+          such as Slack or custom webhook receivers selected by the customer. Those
+          services receive the information needed for the selected alert and
+          may process it under their own terms.
         </p>
       </LegalSection>
       <LegalSection title="3. Data and international processing">

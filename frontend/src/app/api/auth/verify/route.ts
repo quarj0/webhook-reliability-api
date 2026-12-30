@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { publicAccountSummary } from "@/lib/account-profile";
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { attestLoginMetadata } from "@/lib/login-metadata";
+import { browserLoginHeaders } from "@/lib/login-metadata-values";
 import {
   cookieOptions,
   MFA_COOKIE,
@@ -37,9 +40,9 @@ export async function POST(request: NextRequest) {
     );
   }
   try {
-    const response = await djangoFetch("/control/v1/auth/email/verify/", {
+    const response = await djangoFetch("/control/v2/auth/email/verify/", {
       method: "POST",
-      headers: { "X-Hookstride-MFA-Flow": "next" },
+      headers: browserLoginHeaders(request, { "X-Hookstride-MFA-Flow": "next" }),
       body: JSON.stringify({ challenge: body.challenge, code: body.code }),
     });
     const data = (await readResponse(response)) as Verified;
@@ -75,7 +78,7 @@ export async function POST(request: NextRequest) {
       );
     }
     const result = NextResponse.json(
-      { user: data.user },
+      { user: publicAccountSummary(data.user) },
       { headers: { "Cache-Control": "no-store" } },
     );
     result.cookies.set(
@@ -83,6 +86,7 @@ export async function POST(request: NextRequest) {
       sealSessionToken(data.token, data.expires_at),
       cookieOptions(data.expires_at),
     );
+    await attestLoginMetadata(request, data.token);
     return result;
   } catch {
     return NextResponse.json(

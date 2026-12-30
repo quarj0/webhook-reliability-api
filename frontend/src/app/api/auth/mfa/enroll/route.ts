@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
       { status: 400 },
     );
   try {
-    const response = await djangoFetch("/control/v1/auth/mfa/enroll/", {
+    const response = await djangoFetch("/control/v2/auth/mfa/enroll/", {
       method: "POST",
       body: JSON.stringify({ challenge: pending.challenge }),
     });

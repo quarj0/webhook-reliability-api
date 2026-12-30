@@ -680,7 +680,6 @@
     gap: 15px;
   }
   /* Keep the steps and the full-width routing cards visually separate. */
-  #provider-credentials > .error-table-wrap + .info-card,
   #inbound-routing > :is(.steps, .info-card) + .info-card {
     margin-block-start: clamp(12px, 2vw, 20px);
   }
@@ -1485,10 +1484,9 @@
     border-radius: 12px;
     padding: 16px;
   }
-  .guide-framework summary {
+  .guide-framework .framework-heading {
     font-weight: 700;
     font-size: 14px;
-    cursor: pointer;
     color: var(--ink);
   }
   .guide-framework p {
@@ -1548,3 +1546,185 @@
 .docs-app .docs-copy-icon[data-copy-state="copied"] [data-copy-glyph="copy"],.docs-app .docs-copy-icon[data-copy-state="failed"] [data-copy-glyph="copy"] {display:none;}
 .docs-app .docs-copy-icon[data-copy-state="copied"] [data-copy-glyph="check"],.docs-app .docs-copy-icon[data-copy-state="failed"] [data-copy-glyph="error"] {display:inline;}
 .docs-app .docs-copy-icon:focus-visible {outline:2px solid currentColor;outline-offset:2px;}
+
+/* Reuse the source design palette for the retained canonical guide content. */
+.docs-app.docs-redesign,
+.docs-app.docs-redesign[data-theme="dark"] {
+  --paper: #09090b;
+  --panel: #111113;
+  --ink: #fafafa;
+  --text: #e4e4e7;
+  --muted: #a1a1aa;
+  --border: #27272a;
+  --accent: #fb923c;
+  --accent-soft: #431b0c;
+  --blue: #6ee7b7;
+  --code: #09090b;
+  --shadow: none;
+}
+.docs-app.docs-redesign[data-theme="dark"] {
+  background: #09090b;
+  color: #e4e4e7;
+}
+/* The current source layout owns the visible cards. Legacy class hooks survive
+ * inside the canonical guides or for the established copy/deep-link handlers. */
+.docs-app.docs-redesign .endpoint-overview {
+  margin-bottom: 0;
+}
+.docs-app.docs-redesign .endpoint-overview p {
+  font-size: .75rem;
+  line-height: 1.625;
+}
+.docs-app.docs-redesign .endpoint-detail {
+  padding: 1rem;
+}
+.docs-app.docs-redesign :is(#cli-console, #language-sdks, .docs-guide-content) .guide-code {
+  padding: .75rem;
+  font-size: .75rem;
+  line-height: 1.625;
+}
+.docs-app.docs-redesign :is(#cli-console, #language-sdks, .docs-guide-content) .guide-subheading {
+  font: inherit;
+  font-size: .75rem;
+  font-weight: 600;
+}
+.docs-app.docs-redesign .docs-guide-content :is(.info-card, .step) {
+  padding: 1rem;
+}
+.docs-app.docs-redesign .docs-guide-content .section-heading h2 {
+  font: inherit;
+  font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -.025em;
+}
+.docs-app.docs-redesign .docs-guide-content {
+  min-width: 0;
+}
+.docs-app.docs-redesign :is(.doc-section.docs-guide-content, #errors) {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  scroll-margin-top: 6rem;
+}
+.docs-app.docs-redesign :is(.info-card, .step, .endpoint-card) {
+  border-radius: .75rem;
+  box-shadow: none;
+}
+.docs-app.docs-redesign .endpoint-card > summary {
+  gap: .75rem;
+  padding: .75rem 1rem;
+}
+.docs-app.docs-redesign .endpoint-summary {
+  display: grid;
+  gap: .125rem;
+}
+.docs-app.docs-redesign .endpoint-summary small {
+  text-align: start;
+  min-width: 0;
+}
+.docs-app.docs-redesign .nav-endpoint {
+  margin: 0;
+  min-width: 0;
+}
+.docs-app.docs-redesign :is(.endpoint-group, .docs-guide-content [id]) {
+  scroll-margin-top: 6rem;
+}
+.docs-app.docs-redesign #destination-payload-format {
+  display: block;
+  position: relative;
+  top: -.5rem;
+}
+.docs-app.docs-redesign[data-theme="light"] {
+  --paper: #f7f6f4;
+  --panel: #fff;
+  --ink: #172532;
+  --text: #172532;
+  --muted: #52616a;
+  --border: #dedbd6;
+  --accent: #a94e35;
+  --accent-soft: #fbe8df;
+  --blue: #176548;
+  --code: #f0eeeb;
+}
+
+/* Apply the complete light palette before hydration and when OS theme changes.
+   The React attribute is retained for semantic state, not color correctness. */
+@media (prefers-color-scheme: light) {
+  .docs-app.docs-redesign,
+  .docs-app.docs-redesign[data-theme] {
+    --paper: #f7f6f4;
+    --panel: #fff;
+    --ink: #172532;
+    --text: #172532;
+    --muted: #52616a;
+    --border: #dedbd6;
+    --accent: #a94e35;
+    --accent-soft: #fbe8df;
+    --blue: #176548;
+    --code: #f0eeeb;
+    color: #172532;
+    background-color: #f7f6f4;
+  }
+  .docs-app.docs-redesign :is(.guide-code, .snippet-preview, .inline-code) {
+    color: #172532;
+  }
+  .docs-app.docs-redesign .nav-endpoint { color: #52616a; }
+  .docs-app.docs-redesign .nav-endpoint:hover { color: #172532; background: #e8e5e1; }
+}
+
+/* Copy controls occupy their own narrow column inside each code surface.
+ * The code remains horizontally scrollable at narrow widths, independently
+ * from the fixed control; icons never obscure the first or longest line. */
+.docs-app.docs-redesign .docs-copy-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 42px;
+  align-items: start;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  background: var(--code);
+}
+.docs-app.docs-redesign .docs-copy-box-guide {
+  margin: 13px 0 20px;
+}
+.docs-app.docs-redesign .docs-copy-box > pre {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: inherit;
+}
+.docs-app.docs-redesign .docs-copy-box > .docs-copy-inside {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  margin: 6px 6px 6px 0;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--blue);
+}
+.docs-app.docs-redesign .docs-copy-box > .docs-copy-inside:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--panel);
+}
+.docs-app.docs-redesign .docs-copy-box-json {
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+  background: var(--panel);
+}
+.docs-app.docs-redesign .docs-copy-box-snippet {
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+}
+.docs-app.docs-redesign .docs-copy-box-workbench {
+  border: 0;
+  border-radius: 0 0 .75rem .75rem;
+}
+.docs-app.docs-redesign .docs-copy-box-signature {
+  background: var(--panel);
+}

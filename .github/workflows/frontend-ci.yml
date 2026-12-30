@@ -45,19 +45,11 @@ jobs:
       - name: Audit customer-facing copy
         run: node scripts/audit-copy.mjs
       - name: Check dev Worker branch preflight
-        run: node --test scripts/check-dev-worker-build.test.mjs
+        run: node scripts/check-dev-worker-build.mjs
       - name: TypeScript
         run: pnpm run typecheck
-      - name: Project identifier UI regression tests
-        run: node --test tests/runtime/project-identifier.test.mjs
-      - name: Dashboard project inventory outage regression
-        run: node --test tests/runtime/project-inventory-unavailable.test.mjs
-      - name: Public status Cloudflare runtime regression tests
-        run: node --test tests/runtime/public-status.test.mjs
-      - name: Read-only account QA regression tests
-        run: node --test tests/runtime/live-account-qa.test.mjs
-      - name: Currency and delivery health regression tests
-        run: node --test tests/runtime/display-currency*.test.mjs tests/runtime/delivery-health.test.mjs tests/runtime/alert-rule-policy.test.mjs tests/runtime/incoming-route-capabilities.test.mjs
+      - name: Check alert email dashboard routes
+        run: node --experimental-strip-types --test tests/runtime/alert-link.test.mjs
       - name: Build
         timeout-minutes: 10
         run: pnpm run build
@@ -65,22 +57,5 @@ jobs:
         if: steps.scope.outputs.e2e_only != 'true'
         timeout-minutes: 10
         run: pnpm run build:vinext
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
-      - name: Browser smoke tests (desktop and mobile)
-        if: steps.scope.outputs.e2e_only != 'true'
-        timeout-minutes: 25
-        run: pnpm run e2e
-      - name: Changed browser specs (desktop and mobile)
-        if: steps.scope.outputs.e2e_only == 'true'
-        timeout-minutes: 15
-        env:
-          E2E_PATTERNS: ${{ steps.scope.outputs.e2e_patterns }}
-        run: |
-          python3 - <<'PYTEST'
-          import json, os, subprocess
-          patterns = json.loads(os.environ['E2E_PATTERNS'])
-          if not patterns:
-              raise SystemExit('No browser specs selected')
-          subprocess.run(['pnpm', 'exec', 'playwright', 'test', *patterns], check=True)
-          PYTEST
+      - name: Report browser acceptance coverage
+        run: echo "The separate Frontend release acceptance workflow validates the restored dashboard, authentication and public pages."

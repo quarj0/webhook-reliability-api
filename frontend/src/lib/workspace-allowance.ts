@@ -44,6 +44,23 @@ export function parseWorkspaceAllowance(value: unknown): WorkspaceAllowance | un
     result.workspace_go_events_reconciled = reconciled;
     result.workspace_go_events_reserved = reserved;
   }
+  if (Object.prototype.hasOwnProperty.call(v, "workspace_go_usage_observed_at")) {
+    if (v.workspace_go_usage_observed_at !== null && !time(v.workspace_go_usage_observed_at)) return undefined;
+    result.workspace_go_usage_observed_at = v.workspace_go_usage_observed_at as string | null;
+  }
+  if (Object.prototype.hasOwnProperty.call(v, "workspace_allowance_observation_version")) {
+    if (v.workspace_allowance_observation_version !== 1 ||
+        !(v.workspace_allowance_live === null || typeof v.workspace_allowance_live === "boolean") ||
+        !(v.workspace_allowance_observation_basis === null ||
+          (typeof v.workspace_allowance_observation_basis === "string" && /^[0-9a-f]{64}$/.test(v.workspace_allowance_observation_basis))) ||
+        !nullableCount(v.workspace_flex_credits_remaining) ||
+        (v.workspace_allowance_calendar_used !== undefined && !count(v.workspace_allowance_calendar_used))) return undefined;
+    result.workspace_allowance_observation_version = 1;
+    result.workspace_allowance_live = v.workspace_allowance_live;
+    result.workspace_allowance_observation_basis = v.workspace_allowance_observation_basis;
+    result.workspace_flex_credits_remaining = v.workspace_flex_credits_remaining;
+    if (count(v.workspace_allowance_calendar_used)) result.workspace_allowance_calendar_used = v.workspace_allowance_calendar_used;
+  }
   return result;
 }
 

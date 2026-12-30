@@ -23,7 +23,7 @@ async function forward(request: NextRequest, context: Context, write: boolean) {
     if (!input) return reply({detail:"Invalid channel configuration."},400);
   }
   const result = await boundedBackendRead(
-    signal => djangoFetch("/control/v1/projects/" + projectId + "/alerts/channel/", {
+    signal => djangoFetch("/control/v2/projects/" + projectId + "/alerts/channel/", {
       method: write ? "PUT" : "GET", signal, ...(input ? {body:JSON.stringify(input)} : {}),
     }, token), r => r.json(), write ? 10000 : 4000,
   );
