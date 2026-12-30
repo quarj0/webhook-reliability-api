@@ -14,7 +14,17 @@ from pathlib import Path
 from production_candidate_admission import GO_IMAGES, IMAGE
 
 ROLES = ("worker", "delivery-recovery", "beat")
-STOP_ORDER = tuple(reversed(ROLES))
+RECOVERY_ROLE = "delivery-recovery"
+
+
+def stop_order(roles):
+    # Drain other singletons first. Keep recovery sweeping until immediately
+    # before its replacement starts, without ever overlapping generations.
+    return (*[role for role in reversed(roles) if role != RECOVERY_ROLE], RECOVERY_ROLE)
+
+
+def start_order(roles):
+    return (RECOVERY_ROLE, *[role for role in roles if role != RECOVERY_ROLE])
 # Version 2 applies to an already commissioned fleet, not the initial ownership handoff.
 # Ordinary releases keep fixed-address infrastructure running. API replicas are
 # prepared alongside the serving generation; only singleton consumers drain.
@@ -182,16 +192,16 @@ def _restore(host, journal, plan):
         require(host.verify_retained(plan) is True, "Stable infrastructure changed")
         require(host.verify_previous_ingress(plan) is True, "Previous ingress is unavailable")
         host.restore_route(plan)
-        for role in reversed(SINGLETON_ROLES):
+        for role in stop_order(SINGLETON_ROLES):
             host.ensure_stopped(role, plan["new"][role])
-        for role in SINGLETON_ROLES:
+        for role in start_order(SINGLETON_ROLES):
             host.ensure_running(role, plan["old"][role], plan["new"][role])
         host.discard_candidate_ingress(plan)
     else:
         host.restore_route(plan)
-        for role in reversed(ROLES):
+        for role in stop_order(ROLES):
             host.ensure_stopped(role, plan["new"][role])
-        for role in ROLES:
+        for role in start_order(ROLES):
             host.ensure_running(role, plan["old"][role], plan["new"][role])
     require(host.verify_restored(plan) is True, "Rollback verification failed")
     journal.finish(plan, "rolled-back")
@@ -247,9 +257,9 @@ def apply(host, journal, plan, *, approved_revision):
                 roles = SINGLETON_ROLES
             else:
                 roles = ROLES
-            for role in reversed(roles):
+            for role in stop_order(roles):
                 host.ensure_stopped(role, plan["old"][role])
-            for role in roles:
+            for role in start_order(roles):
                 host.ensure_running(role, plan["new"][role], plan["old"][role])
             require(host.verify_new_services(plan) is True, "New service health failed")
             if plan_roles(plan) == RUNTIME_ROLES:
