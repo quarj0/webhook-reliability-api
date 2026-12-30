@@ -1,5 +1,22 @@
 [
   {
+    "id": "2026-12-30-delivery-recovery",
+    "date": "2026-12-30",
+    "category": "Improvement",
+    "title": "More resilient delivery recovery",
+    "summary": "Delivery handling was improved for slow receiver responses and concurrent destination updates.",
+    "highlights": [
+      "Recovery continues to distinguish pending work from terminal delivery failures.",
+      "Inspect delivery attempts before choosing a manual replay."
+    ],
+    "links": [
+      {
+        "label": "Delivery and recovery guides",
+        "href": "/docs"
+      }
+    ]
+  },
+  {
     "id": "2026-12-30-integration-directory",
     "date": "2026-12-30",
     "category": "Improvement",
@@ -93,6 +110,23 @@
       {
         "label": "Billing policy",
         "href": "/billing-policy"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-29-standard-signing",
+    "date": "2026-12-29",
+    "category": "New",
+    "title": "Standard Webhooks signing for eligible destinations",
+    "summary": "Supported HTTP destinations can use the Standard Webhooks signing protocol alongside Hookstride HMAC.",
+    "highlights": [
+      "Choose the signing protocol when creating a destination in an eligible project.",
+      "Use the matching verification guide in your receiver; changing a destination’s protocol requires a new destination."
+    ],
+    "links": [
+      {
+        "label": "Signature guidance",
+        "href": "/docs/sdks"
       }
     ]
   },
