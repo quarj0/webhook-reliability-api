@@ -131,7 +131,8 @@ class FullStackTests(unittest.TestCase):
     def test_order_and_terminal_recovery(self):
         self.assertEqual(self.run_apply(), "committed")
         expected = [("stop", self.plan["old"][r]) for r in ("beat", "worker", "delivery-recovery")]
-        expected += [("start", self.plan["new"][r]) for r in ("delivery-recovery", "worker", "beat")]
+        expected += [("start", self.plan["new"][r])
+                     for r in ("delivery-recovery", "worker", "beat")]
         expected += [("route", self.plan["new_slot"])]
         self.assertEqual(self.host.actions, expected)
         self.assertEqual(recover(self.host, self.journal), "committed")
