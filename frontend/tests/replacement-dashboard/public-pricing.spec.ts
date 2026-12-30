@@ -17,6 +17,7 @@ test("pricing uses integer bundles and one period, not multiple Team periods", (
 const example = { schema_version:1, currency:"GHS", free:{monthly_event_quota:1234}, flex:{credits_per_purchase:8000,amount_minor:3100}, team:{monthly_event_quota:99999,amount_minor:8812,period_days:30} };
 
 test("real catalog only, failed and malformed lookups never show preview terms", async ({page})=>{
+  await page.route("**/api/display-currency",route=>route.fulfill({json:{rates:{USD:0.1,EUR:0.09,updatedAt:new Date().toISOString()}}}));
   let count=0;
   await page.route("**/api/public-billing-catalog", route=>{
     count++;
@@ -32,7 +33,8 @@ test("real catalog only, failed and malformed lookups never show preview terms",
   for(const path of ["/pricing","/billing","/"]){
     if(path!=="/pricing") await page.goto(path);
     const cards=page.locator("#plan-comparison");
-    for(const value of ["GHS 88.12","1,234 events per month","GHS 31.00","8,000 credits per purchase","99,999 events per 30 days"]) await expect(cards).toContainText(value);
+    await expect(cards).not.toContainText("GHS");
+    for(const value of ["USD 8.81","1,234 events per month","USD 3.10","8,000 credits per purchase","99,999 events per 30 days"]) await expect(cards).toContainText(value);
     await expect(page.locator("[data-pricing-tier]")).toHaveCount(0);
   }
 });

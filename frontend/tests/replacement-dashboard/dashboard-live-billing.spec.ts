@@ -18,6 +18,7 @@ async function dashboardSession(context: BrowserContext, token = "whrctl_fixture
   const data = Buffer.concat([cipher.update(JSON.stringify({
     version: 1, token, expiresAt: Date.now() + 600_000,
   })), cipher.final()]);
+  await context.route("**/api/display-currency", route=>route.fulfill({json:{rates:{USD:0.1,EUR:0.09,updatedAt:new Date().toISOString()}}}));
   await context.addInitScript(() => localStorage.setItem("hookstride:display-currency:v1", "GHS"));
   await context.addCookies([{
     name: "hookstride_web_session", value: Buffer.concat([iv, cipher.getAuthTag(), data]).toString("base64url"),
@@ -103,7 +104,8 @@ test("signed owner sees backend offers and opens only confirmed mocked checkout"
   await expect(checkout).toBeEnabled();
   page.once("dialog", dialog => {
     expect(dialog.message()).toMatch(/Continue to Paystack/);
-    expect(dialog.message()).toMatch(/173/);
+    expect(dialog.message()).toMatch(/USD\s*17[.]30/);
+    expect(dialog.message()).not.toContain("GHS");
     void dialog.accept();
   });
   await checkout.click();
@@ -241,7 +243,8 @@ for (const viewport of [{width: 1366, height: 768}, {width: 390, height: 844}, {
     const purchase = plans.getByRole("button", {name: "Buy Flex credits"});
     await expect(purchase).toBeEnabled();
     page.once("dialog", dialog => {
-      expect(dialog.message()).toMatch(/59/);
+      expect(dialog.message()).toMatch(/USD\s*5[.]90/);
+      expect(dialog.message()).not.toContain("GHS");
       void dialog.accept();
     });
     await purchase.click();
@@ -268,7 +271,8 @@ test("signed HTTPS Billing uses the real BFF and scoped TLS upstream for a fixtu
     await expect(page.getByText("Billing BFF fixture project", {exact:false}).last()).toBeVisible();
     const plans = page.getByRole("region", {name: "Billing plans"});
     page.once("dialog", dialog => {
-      expect(dialog.message()).toMatch(/59|118/);
+      expect(dialog.message()).toMatch(/USD\s*(?:5[.]90|11[.]80)/);
+      expect(dialog.message()).not.toContain("GHS");
       void dialog.accept();
     });
     const receipt = page.waitForResponse(res =>

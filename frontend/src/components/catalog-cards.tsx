@@ -1,5 +1,7 @@
 "use client";
 
+import { DisplayCurrencyProvider, useDisplayCurrency } from "./display-currency";
+import { usdLabel } from "@/lib/display-currency";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -8,6 +10,11 @@ import { parsePublicBillingCatalog, requestsDevUsdList, type PublicBillingCatalo
 const Preview = dynamic(() => import("./public-pricing-redesign"));
 
 export function CatalogCards({ full = false }: { full?: boolean }) {
+  return <DisplayCurrencyProvider requireRates><Offers full={full} /></DisplayCurrencyProvider>;
+}
+
+function Offers({ full }: { full: boolean }) {
+  const { rates, loaded } = useDisplayCurrency();
   const [sandbox, setSandbox] = useState(false);
   const [catalog, setCatalog] = useState<PublicBillingCatalog | null>();
   const [revision, retry] = useState(0);
@@ -27,7 +34,7 @@ export function CatalogCards({ full = false }: { full?: boolean }) {
 
   const { free, flex, team, currency } = catalog;
   const number = (n: number) => n.toLocaleString("en-US");
-  const money = (minor: number) => currency + " " + (minor / 100).toFixed(2);
+  const money = (minor: number) => minor && !loaded ? "Loading USD…" : usdLabel(minor / 100, currency, rates);
   const offers = [
     ["Free", money(0), number(free.monthly_event_quota) + " events per month"],
     ["Flex", money(flex.amount_minor), number(flex.credits_per_purchase) + " credits per purchase"],
@@ -43,7 +50,7 @@ export function CatalogCards({ full = false }: { full?: boolean }) {
         </article>
       ))}
     </div>
-    <p className="text-sm text-zinc-400">Check your workspace offer and final amount before paying. Already funded deliveries continue when credits run out. New requests can be rejected. <Link className="underline" href="/billing-policy">Billing policies</Link></p>
+    <p className="text-sm text-zinc-400">Approximate USD prices use <a className="underline" href="https://www.exchangerate-api.com">ExchangeRate-API</a>. Paystack shows the final amount before payment. Already funded deliveries continue when credits run out. New requests can be rejected. <Link className="underline" href="/billing-policy">Billing policies</Link></p>
     <Link className="inline-block rounded-lg bg-orange-400 px-5 py-3 font-semibold text-black" href="/dashboard?mode=production&section=billing">View workspace billing →</Link>
     {sandbox && (full ? <Preview /> : <nav className="flex flex-wrap gap-4">
       <Link href="/pricing#flex-packs">Preview Flex packs</Link>

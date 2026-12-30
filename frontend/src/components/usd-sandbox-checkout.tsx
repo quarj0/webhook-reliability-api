@@ -161,7 +161,6 @@ export function useSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
         <h3 className="font-semibold text-zinc-100">Review checkout quote</h3>
         <p>{quote.offer.plan_code === "team" ? "Team · 30 days" : "Flex · " + quote.offer.credits_per_purchase.toLocaleString() + " credits"}</p>
         <p>USD price: <strong>{dollars(quote.offer)}</strong></p>
-        <p>Paystack charge: <strong>{formatMoney("GHS", quote.details.amount_minor / 100)}</strong></p>
         <p className="text-zinc-400">Paystack test mode. No real charge.</p>
         {quote.details.teamRenewalAvailable ? (
           <label className="flex items-start gap-2 rounded-lg border border-zinc-800 p-3">
@@ -169,9 +168,8 @@ export function useSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
               checked={consentQuote === quote.details.quote_id}
               onChange={e => setConsentQuote(e.target.checked ? quote.details.quote_id : null)} />
             <span>Automatically renew Team every 30 days using my verified reusable card.
-              {" "}I authorize {formatMoney("GHS", quote.details.amount_minor / 100)} per renewal until cancelled.
-              {" "}We recalculate the GHS amount from {dollars(quote.offer)} each period.
-              If either price changes, automatic renewal stops and I must confirm a new checkout.</span>
+              {" "}I authorize {dollars(quote.offer)} each period until I cancel.
+              If the plan price or payment amount changes, I must confirm a new checkout before renewal.</span>
           </label>
         ) : quote.offer.plan_code === "team" && (
           <p className="text-zinc-400">This checkout does not enable automatic renewal.</p>

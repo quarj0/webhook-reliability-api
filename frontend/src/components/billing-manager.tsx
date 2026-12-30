@@ -7,11 +7,10 @@ import { CustomPlan } from "./new-dashboard/custom-plan";
 import { StatusPill } from "@/components/new-dashboard/ui-primitives";
 import { useSandboxCheckout, useUsdCheckout } from "@/components/usd-sandbox-checkout";
 import {
-  CurrencySettlementNote,
   DisplayCurrencyProvider,
   useDisplayCurrency,
 } from "@/components/display-currency";
-import { formatMoney, paymentHistoryDisplay } from "@/lib/display-currency";
+import { usdLabel, paymentHistoryDisplay } from "@/lib/display-currency";
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { parseNotificationCredits } from "@/lib/notification-credits";
@@ -89,7 +88,7 @@ function HistoryAmount({item}: {item: Payment}) {
 
 export function BillingManager(props: BillingManagerProps) {
   return (
-    <DisplayCurrencyProvider requireRates={props.initial.records.some(item => item.currency === "GHS" && originalUsd(item) === null)}>
+    <DisplayCurrencyProvider requireRates>
       <BillingManagerContent {...props} />
     </DisplayCurrencyProvider>
   );
@@ -103,6 +102,8 @@ function BillingManagerContent({
   onRefresh,
   usdCheckout,
 }: BillingManagerProps) {
+  const { rates } = useDisplayCurrency();
+  const price = (currency: string, major: number) => usdLabel(major, currency, rates);
   const [busy, setBusy] = useState(false);
   const [quoteStale, setQuoteStale] = useState(false);
   const quoteVerified = initial.plan_quote_verification === true;
@@ -233,14 +234,14 @@ function BillingManagerContent({
     const quantity = isFlex ? flexBundles : 1;
     const totalMinor = Math.round(offer.amount_major * 100) * quantity;
     const credits = offer.credits_per_purchase * quantity;
-    const exact = formatMoney(offer.currency, totalMinor / 100);
+    const estimate = price(offer.currency, totalMinor / 100);
     const purchase = isFlex
       ? " for " + credits.toLocaleString("en-GB") + " prepaid event credits."
       : ".";
     if (!window.confirm(
-      "Continue to Paystack? The charge is " + exact + purchase +
+      "Continue to Paystack? Review the final amount before paying. Display price: " + estimate + purchase +
       (renew
-        ? " By opting in, you authorize " + exact + " every 30 days on an eligible reusable card until cancelled. You can cancel future renewals in Billing."
+        ? " By opting in, you authorize the amount shown at Paystack every 30 days on an eligible reusable card until cancelled. You can cancel future renewals in Billing."
         : isFlex ? " This is a one-time payment." : " This purchase does not enroll a new automatic renewal.") +
       " Your bank may apply its own exchange rate and fees.",
     )) return;
@@ -274,7 +275,7 @@ function BillingManagerContent({
     const offer = notificationCredits?.offer;
     if (!offer || busy || paidCheckoutPending.current || paidCheckoutUnknown) return;
     if (!window.confirm("Buy " + offer.quantity.toLocaleString() + " notification credits for " +
-      formatMoney(offer.currency, offer.amount_minor / 100) + "? This is a one-time purchase, not an event plan or automatic renewal.")) return;
+      price(offer.currency, offer.amount_minor / 100) + "? This is a one-time purchase, not an event plan or automatic renewal.")) return;
     paidCheckoutPending.current = true;
     setBusy(true);
     try {
@@ -473,11 +474,11 @@ function BillingManagerContent({
         teamAction={canOptIn && !renewalEnabled && initial.plans.team ? (
           <label className="flex items-start gap-2 text-xs text-zinc-400">
             <input type="checkbox" checked={optIn} disabled={busy} onChange={event => setOptIn(event.target.checked)} />
-            <span>Automatically renew every 30 days (optional). {formatMoney(initial.plans.team.currency, initial.plans.team.amount_major)} per renewal with an eligible card. Cancel anytime in Billing.</span>
+            <span>Automatically renew every 30 days at the amount confirmed at Paystack using an eligible card. Cancel anytime in Billing.</span>
           </label>
         ) : null}
         priceTools={usdCheckout.state === "legacy" && <div className="flex flex-wrap items-center gap-3 text-zinc-400">
-          <CurrencySettlementNote />
+          <span>Estimated USD prices use <a href="https://www.exchangerate-api.com" className="underline">ExchangeRate-API</a>. Review the final amount at Paystack.</span>
         </div>}
         providerNotice={<>
           {usdCheckout.state === "checking" && <p role="status">Checking checkout availability…</p>}
@@ -597,7 +598,7 @@ function BillingManagerContent({
             {!renewalConfigured && !canEnableAtCheckout && !workspaceTeam.payment_pending && (
               <p role="status" className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 text-xs text-zinc-300">
                 {workspaceTeam.renewal_price_changed
-                  ? "The Team price or GHS amount changed. No renewal charge was made. Select Team and confirm the new quote to continue."
+                  ? "The renewal amount changed. No renewal charge was made. Select Team and confirm the new quote to continue."
                   : usdCheckout.state === "sandbox"
                   ? "Your current payment will not renew automatically. To buy another 30 days, select Team again and choose Renew Team. This starts a new checkout. Eligible checkouts offer optional automatic renewal before payment."
                   : usdCheckout.state === "checking" ? "Checking automatic renewal availability…"
@@ -609,11 +610,11 @@ function BillingManagerContent({
             {!renewalConfigured && canEnableAtCheckout && renewalEnableOpen && (
               <div id="workspace-renewal-enable" className="rounded-lg border border-zinc-800 bg-[#09090b] p-3 space-y-2 text-xs text-zinc-300" role="region" aria-label="Enable Team automatic renewal">
                 <p className="font-semibold text-zinc-100">Enable Team automatic renewal</p>
-                {initial.plans.team && <p>Team {formatMoney(initial.plans.team.currency, initial.plans.team.amount_major)} per 30 days.</p>}
+                {initial.plans.team && <p>Team {price(initial.plans.team.currency, initial.plans.team.amount_major)} per 30 days.</p>}
                 <p>Automatic renewal requires explicit consent and a verified reusable card payment at an eligible Team checkout. Opening this panel does not initiate a payment or enable renewal.</p>
                 <label className="flex items-start gap-2">
                   <input type="checkbox" checked={renewalConsent} onChange={e=>setRenewalConsent(e.target.checked)} disabled={busy} />
-                  <span>I authorize the displayed Team price every 30 days on an eligible reusable card after the initial purchase, until cancelled.</span>
+                  <span>I authorize the Team amount confirmed at Paystack every 30 days on an eligible reusable card after the initial purchase, until cancelled.</span>
                 </label>
                 <button type="button" className="px-3 py-2 rounded-lg bg-indigo-600 text-white disabled:opacity-50" disabled={!renewalConsent || busy}
                   onClick={() => void checkout("team", true)}>Review Team checkout</button>
@@ -655,7 +656,7 @@ function BillingManagerContent({
             <p className="text-xs text-zinc-300"><strong className="font-mono text-zinc-100">{notificationCredits.balance.toLocaleString()}</strong> credits available</p>
             {notificationCredits.offer && <div>
               <button className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white disabled:opacity-50" disabled={busy || paidCheckoutUnknown} onClick={() => void buyNotificationCredits()}>
-                Buy {notificationCredits.offer.quantity.toLocaleString()} credits · {formatMoney(notificationCredits.offer.currency, notificationCredits.offer.amount_minor / 100)}
+                Buy {notificationCredits.offer.quantity.toLocaleString()} credits · {price(notificationCredits.offer.currency, notificationCredits.offer.amount_minor / 100)}
               </button>
             </div>}
             {paidCheckoutUnknown && <p role="alert" className="text-xs text-rose-300">Checkout unconfirmed. Review payment history and refresh before attempting another purchase.</p>}

@@ -216,7 +216,7 @@ function ApprovedOffers({base,project,selection,cents}:{base:string;project:stri
       <strong>{selection?"Custom checkout":"Approved Custom offer"} · {formatMoney("USD",o.usd_cents/100)} for 30 days</strong>
       <p>{o.event_units.toLocaleString()} events · {o.project_limit} projects · {o.retention_days} days of history</p>
       {review?.offer.id===o.id ? <>
-        <p>One payment of {formatMoney("GHS",review.amount/100)}. No automatic renewal.</p>
+        <p>One payment of {formatMoney("USD",review.offer.usd_cents/100)}. No automatic renewal.</p>
         <p className="text-zinc-400">By continuing, you agree to the <a className="underline" href="/billing-policy">Billing and Refund Policy</a> and <a className="underline" href="/terms">Terms of Service</a>.</p>
         <button type="button" className={button} disabled={pending||busy} onClick={confirm}>Confirm Custom checkout</button>
         <button type="button" className="ml-4 text-zinc-300" disabled={pending} onClick={()=>setReview(undefined)}>Cancel</button>
