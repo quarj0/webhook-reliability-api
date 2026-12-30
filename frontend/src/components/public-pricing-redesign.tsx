@@ -42,7 +42,7 @@ const TIERS = [
       "Inbound & outbound webhooks, signing, retries & manual DLQ replay",
       "Delivery Inspector, searchable logs & email failure alerts",
       "Local forwarding, 1 polling group and limited AI support",
-      "Credit exhaustion protection for up to 24 hours",
+      "No automatic postpaid overages",
     ],
   },
   {
@@ -138,7 +138,7 @@ const BILLING_FAQS = [
   },
   {
     q: "What happens when credits run out?",
-    a: "Funded deliveries continue. Eligible new events can hold up to 24 hours and resume on top-up; expired holds are not delivered or charged. Overflow returns a retryable response.",
+    a: "Already funded deliveries continue. New requests may be rejected when the allowance is exhausted. Add eligible credits or wait for the applicable allowance to reset before retrying.",
   },
 ];
 
