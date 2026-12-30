@@ -3,14 +3,23 @@
 'use client';
 
 import { replayRejection } from "@/lib/dashboard-manual-replay";
+import { useState } from "react";
 import { RotateCcw } from 'lucide-react';
 import { StatusPill } from './ui-primitives';
 import { PlanUpgradeNotice } from './plan-upgrade';
 export function DeadLetterQueueSection({
-  dlqEvents, autoReplayEnabledCount, endpoints, setActiveNav, handleBulkReplay,
+  eligibleIds = [], dlqEvents, autoReplayEnabledCount, endpoints, setActiveNav, handleBulkReplay,
   replayAccess, isSandboxEnv, setSelectedEventId, live, handleReplayEvent, deadLetterQueue,
   canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts, clearBulkResult,
 }) {
+  const [query, setQuery] = useState("");
+  const [code, setCode] = useState("");
+  const [checked, setChecked] = useState([]);
+  const visible = live ? dlqEvents.filter(ev =>
+    (!code || String(ev.httpCode) === code) && ev.id.toLowerCase().includes(query.trim().toLowerCase())) : dlqEvents;
+  const choices = visible.filter(ev => eligibleIds.includes(ev.id)).map(ev => ev.id);
+  const selection = choices.filter(id => !checked.length || checked.includes(id)).slice(0,25);
+  const count = pendingBulkRetry ? bulkCount : selection.length;
   return (
           <div className="space-y-4">
             {/* Auto-Replay Policy Summary Bar */}
@@ -42,12 +51,12 @@ export function DeadLetterQueueSection({
                 </button>
                 <button
                   type="button"
-                  onClick={handleBulkReplay}
-                  disabled={live ? !canLiveBulk : dlqEvents.length === 0 || !replayAccess.bulk || !isSandboxEnv}
+                  onClick={() => handleBulkReplay(selection)}
+                  disabled={live ? !canLiveBulk || !count : dlqEvents.length === 0 || !replayAccess.bulk || !isSandboxEnv}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  {live ? (pendingBulkRetry==="sending" ? "Submitting Bulk Replay" : pendingBulkRetry ? "Resume Bulk Replay" : "Bulk Replay Failed") + " (" + bulkCount + ")" : "Bulk Replay All (" + dlqEvents.length + ")"}
+                  {live ? (pendingBulkRetry==="sending" ? "Submitting Bulk Replay" : pendingBulkRetry ? "Resume Bulk Replay" : "Bulk Replay Failed") + " (" + count + ")" : "Bulk Replay All (" + dlqEvents.length + ")"}
                 </button>
               </div>
             </div>
@@ -69,6 +78,18 @@ export function DeadLetterQueueSection({
                 {deadLetterQueue.phase==="unavailable" && deadLetterQueue.page>1 &&
                   <button type="button" onClick={()=>deadLetterQueue.setPage(1)} className="border border-zinc-700 rounded px-2.5 py-1.5">First Page</button>}
               </div>
+            </div>}
+            {live && <div className="flex flex-wrap gap-2 items-center text-xs">
+              <input aria-label="Filter this page by event ID" placeholder="Event ID on this page" value={query}
+                onChange={e=>{setQuery(e.target.value);setChecked([])}} className="bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2"/>
+              <select aria-label="Filter this page by HTTP status" value={code} onChange={e=>{setCode(e.target.value);setChecked([])}}
+                className="bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2">
+                <option value="">All HTTP codes</option>
+                {[...new Set(dlqEvents.map(ev=>ev.httpCode).filter(Number.isInteger))].sort().map(n=><option key={n} value={n}>HTTP {n}</option>)}
+              </select>
+              <span>{visible.length} matching · {choices.length} eligible on this page</span>
+              {checked.length>0 && <button onClick={()=>setChecked([])}>Clear selection</button>}
+              {pendingBulkRetry && <p className="w-full text-zinc-400">Resume uses the original {count} event IDs, even if this page has changed. Filters only apply to new requests.</p>}
             </div>}
             {live && pendingBulkRetry==="pending" && <p role="status" className="text-xs text-amber-300">{acceptedTrackingUnavailable ?
               "Replay tracking could not be saved in this browser. Resume the same bulk replay request ID to avoid charging accepted items again, or explicitly clear browser tracking for this project. A new manual replay is metered." :
@@ -99,7 +120,7 @@ export function DeadLetterQueueSection({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-800/70 text-xs">
-                  {dlqEvents.map((ev) => {
+                  {visible.map((ev) => {
                     const ep = endpoints.find((d) => d.id === ev.destinationId);
                     const isAuto = replayAccess.automatic && !!ep?.autoReplay?.enabled;
                     return (
@@ -109,6 +130,10 @@ export function DeadLetterQueueSection({
                         className="hover:bg-zinc-900/50 cursor-pointer"
                       >
                         <td className="py-3 px-4">
+                          {live && <input type="checkbox" className="mr-2" aria-label={"Select event "+ev.id}
+                            disabled={!!pendingBulkRetry || !choices.includes(ev.id) || (!checked.includes(ev.id) && checked.length>=25)}
+                            checked={checked.includes(ev.id) && choices.includes(ev.id)}
+                            onClick={e=>e.stopPropagation()} onChange={e=>setChecked(e.target.checked ? [...checked,ev.id] : checked.filter(id=>id!==ev.id))}/>}
                           <StatusPill status={ev.status} />
                         </td>
                         <td className="py-3 px-4 font-mono">
