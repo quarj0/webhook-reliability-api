@@ -52,7 +52,7 @@ export function PublicIntegrationDirectory() {
             <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">Integration reference · {catalog.length} providers</span>
             <h1 className="text-3xl font-bold tracking-tight text-zinc-50 sm:text-4xl">Connect the tools you already use.</h1>
             <p className="text-sm leading-relaxed text-zinc-400">
-              Browse provider signature and setup references from payments and commerce to developer tools, messaging and infrastructure. This is a reference catalog, not a list of connections that are provisionable in every production project.
+              Browse provider signature and setup references from payments and commerce to developer tools, messaging and infrastructure. Configure supported incoming connections for Stripe, Paystack, GitHub and others only when available in your project. This is a reference catalog, not a list of connections that are provisionable in every production project.
             </p>
           </div>
           <Link href="/dashboard" className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-[#111113] px-4 py-2.5 text-xs font-medium text-zinc-100 hover:bg-zinc-900">
