@@ -37,7 +37,7 @@ const TIERS = [
     ],
     features: [
       "HMAC-SHA256 signing, secret rotation & project API keys; scoped access where available",
-      "Idempotent intake, automatic retries & manual DLQ replay",
+      "Idempotent intake, automatic retries & manual DLQ replay where supported",
       "Incoming signature verification and event routing where supported",
       "Delivery logs and retained attempt history",
       "Destination authentication and fan-out where supported",

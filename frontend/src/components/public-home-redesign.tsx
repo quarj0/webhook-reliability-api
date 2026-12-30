@@ -72,9 +72,9 @@ const LIFECYCLE_STAGES = [
     label: "4. DLQ / Replay",
     status: "Recovered",
     color: "text-emerald-400 border-emerald-500/40 bg-emerald-500/10",
-    title: "One-Click or Auto-Replay",
+    title: "Inspect failed deliveries and recover where supported",
     detail:
-      "Retained failed deliveries can be inspected and manually replayed. Automatic and bulk recovery depend on plan and runtime availability.",
+      "Retained failed deliveries can be inspected. Manual replay and automatic or bulk recovery depend on plan and runtime availability.",
     meta: "7–90 day retained history depending on plan",
   },
 ];
@@ -115,7 +115,7 @@ export default function HookstrideHomePage() {
             <p className="max-w-xl text-sm leading-relaxed text-zinc-400 sm:text-base">
               Send signed outbound events, verify incoming webhooks from Stripe,
               Paystack, and GitHub, and recover failed deliveries with automatic
-              retries and DLQ replay—without running your own queue workers.
+              retries and recovery options where supported—without running your own queue workers.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -220,7 +220,7 @@ export default function HookstrideHomePage() {
             </h2>
             <p className="text-sm text-zinc-400">
               Click any stage to inspect how Hookstride persists accepted events,
-              handles receiver failures, and gives you full replay control.
+              handles receiver failures, and provides recovery options where supported.
             </p>
           </div>
 
@@ -280,7 +280,7 @@ export default function HookstrideHomePage() {
             {
               icon: RotateCcw,
               title: "Built-In Resilience & Replay",
-              desc: "Automatic retries for eligible failures, retained failed deliveries and manual replay; Auto-Replay where available.",
+              desc: "Automatic retries for eligible failures and retained failed deliveries. Manual replay and Auto-Replay where supported.",
             },
             {
               icon: Terminal,

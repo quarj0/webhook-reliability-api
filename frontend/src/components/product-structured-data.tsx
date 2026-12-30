@@ -40,7 +40,7 @@ const product = {
         "Automatic retries",
         "Idempotent ingestion",
         "Delivery logs",
-        "Manual replay",
+        "Manual replay where supported",
         "API, CLI and dashboard",
       ],
     },

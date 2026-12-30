@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const siteDescription =
-  "Hookstride is a webhook delivery platform with signed requests, automatic retries, delivery logs, and manual replay. Send app events or route incoming webhooks.";
+  "Hookstride is a webhook delivery platform with signed requests, automatic retries, delivery logs, and manual replay where supported. Send app events or route incoming webhooks.";
 export const socialImage = {
   url: "/images/hookstride-social.png",
   width: 1200,
