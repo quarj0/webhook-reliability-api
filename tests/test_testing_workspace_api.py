@@ -257,3 +257,18 @@ def test_global_testing_same_plan_and_paid_workspace_capacity(workspace, setting
     membership.is_active = False
     membership.save(update_fields=["is_active"])
     assert second.get(project_url(another)).status_code == 404
+
+
+def test_production_contract_does_not_expand_testing(workspace):
+    from apps.billing.models import WorkspaceEnterpriseContract
+
+    now = timezone.now()
+    WorkspaceEnterpriseContract.objects.create(
+        workspace=workspace, reference="prod-only", project_limit=10,
+        valid_from=now, valid_until=now + timedelta(days=30),
+    )
+    owner, _, _ = client(workspace, AccountMembership.Role.OWNER)
+    url = project_url(workspace)
+    assert owner.get(url).data["limit"] == 1
+    assert owner.post(url, {"name": "One"}, format="json").status_code == 201
+    assert owner.post(url, {"name": "Two"}, format="json").status_code == 409

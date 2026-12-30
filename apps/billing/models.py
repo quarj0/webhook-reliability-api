@@ -101,6 +101,7 @@ class WorkspaceEnterpriseContract(models.Model):
     reference = models.CharField(max_length=160, unique=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.APPROVED)
     valid_from = models.DateTimeField()
+    project_limit = models.PositiveSmallIntegerField(null=True, blank=True)
     retention_days = models.PositiveSmallIntegerField(null=True, blank=True)
     valid_until = models.DateTimeField()
     approved_at = models.DateTimeField(default=timezone.now)
@@ -108,6 +109,10 @@ class WorkspaceEnterpriseContract(models.Model):
 
     class Meta:
         constraints = [
+            models.CheckConstraint(
+                condition=models.Q(project_limit__range=(10, 50)),
+                name="contract_project_limit_range",
+            ),
             models.CheckConstraint(
                 condition=models.Q(retention_days__range=(7, 360)),
                 name="contract_retention_range",
