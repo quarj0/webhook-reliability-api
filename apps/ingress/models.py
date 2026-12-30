@@ -44,7 +44,7 @@ class IncomingSource(models.Model):
     )
     signing_secret = models.CharField(max_length=1024)
     reference_path = models.CharField(max_length=160, blank=True, default="")
-    go_managed = models.BooleanField(default=False)
+    go_managed = models.BooleanField(default=False, db_default=False)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

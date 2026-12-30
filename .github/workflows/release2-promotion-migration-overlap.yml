@@ -1,0 +1,105 @@
+name: Release 2 composed overlap with actual legacy inserts
+# Review-only synthetic rehearsal. No main/backend-dev push or publication trigger.
+on:
+  push:
+    branches: [review/release2-commissioning-exact-refresh]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release2-promotion-composed-history-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  two-history-upgrade:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/review/release2-commissioning-exact-refresh'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - history: production-main
+            revision: 78ba77c7623fb81450b712bd817474b2a7e7926b
+          - history: backend-development
+            revision: cf133cccdcd8278d3551d2e9b8e05ba3dcc0a2f9
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: fixture_bootstrap
+          POSTGRES_PASSWORD: disposable-promotion-bootstrap
+          POSTGRES_DB: hookstride_promotion_fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U fixture_bootstrap -d hookstride_promotion_fixture"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      DJANGO_DEBUG: '1'
+      DJANGO_SETTINGS_MODULE: config.settings
+      HOOKSTRIDE_API_DEV: '0'
+      WEBHOOK_SIGNING_KEYS: '{"k1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
+      WEBHOOK_SIGNING_ACTIVE_KEY_ID: k1
+      WEBHOOK_INGRESS_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONPATH: .
+    steps:
+      - name: Verify disposable PostgreSQL 18.7 and non-superuser fixture
+        env:
+          FIXTURE_PORT: ${{ job.services.postgres.ports[5432] }}
+          FIXTURE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          [[ "$FIXTURE_PORT" =~ ^[0-9]+$ && "$FIXTURE_CONTAINER" =~ ^[a-f0-9]{64}$ ]]
+          test "$(docker exec "$FIXTURE_CONTAINER" psql -U fixture_bootstrap -d hookstride_promotion_fixture -At -c 'SHOW server_version_num')" = 180007
+          docker exec -i "$FIXTURE_CONTAINER" psql -U fixture_bootstrap -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE ci LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS
+              PASSWORD 'disposable-release2-promotion-fixture';
+          ALTER DATABASE hookstride_promotion_fixture OWNER TO ci;
+          SQL
+          echo "DATABASE_URL=postgresql://ci:disposable-release2-promotion-fixture@127.0.0.1:$FIXTURE_PORT/hookstride_promotion_fixture" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - name: Install candidate's frozen environment
+        run: uv sync --frozen --all-groups
+      - name: Prepare exact predecessor schema and real populated fixture
+        env:
+          HISTORIC_REVISION: ${{ matrix.revision }}
+        run: |
+          set -euo pipefail
+          [[ "$HISTORIC_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "$HISTORIC_REVISION^{commit}"
+          mkdir "$RUNNER_TEMP/history"
+          git archive "$HISTORIC_REVISION" apps config manage.py | tar -x -C "$RUNNER_TEMP/history"
+          cd "$RUNNER_TEMP/history"
+          "$GITHUB_WORKSPACE/.venv/bin/python" -B manage.py migrate --noinput
+          "$GITHUB_WORKSPACE/.venv/bin/python" -B "$GITHUB_WORKSPACE/scripts/ci/release2_promotion_history_fixture.py" seed "$RUNNER_TEMP/promotion-fixture.json"
+      - name: Upgrade exact candidate and verify model state
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          uv run --frozen python manage.py migrate --noinput
+          uv run --frozen python manage.py migrate --check --noinput
+          uv run --frozen python manage.py makemigrations --check --dry-run --noinput
+      - name: Confirm preservation and database constraints
+        run: |
+          set -euo pipefail
+          uv run --frozen python scripts/ci/release2_promotion_history_fixture.py verify "$RUNNER_TEMP/promotion-fixture.json"
+          uv run --frozen python manage.py migrate --noinput
+          uv run --frozen python scripts/ci/release2_promotion_history_fixture.py verify "$RUNNER_TEMP/promotion-fixture.json"
+      - name: Exercise actual old application inserts after both upgrades
+        run: |
+          set -euo pipefail
+          legacy=4552257e5bde3a27531fddf874589ad0f4b36532
+          git cat-file -e "$legacy^{commit}"
+          mkdir "$RUNNER_TEMP/legacy-inserts"
+          git archive "$legacy" apps config manage.py | tar -x -C "$RUNNER_TEMP/legacy-inserts"
+          cd "$RUNNER_TEMP/legacy-inserts"
+          "$GITHUB_WORKSPACE/.venv/bin/python" -B "$GITHUB_WORKSPACE/scripts/ci/release2_promotion_old_inserts.py" insert
+          cd "$GITHUB_WORKSPACE"
+          uv run --frozen python scripts/ci/release2_promotion_old_inserts.py verify
