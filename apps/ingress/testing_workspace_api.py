@@ -161,7 +161,7 @@ class TestingProjectListView(TestingWorkspaceView):
     def get(self, request, workspace_id):
         workspace, role = _workspace(request, workspace_id)
         projects = TestingWorkspaceProject.objects.filter(account=workspace).order_by("created_at")
-        limit = workspace_project_allowance(workspace.pk).limit
+        limit = workspace_project_allowance(workspace.pk, environment="testing").limit
         return Response(
             {
                 "projects": [_project_json(project, role) for project in projects],
@@ -177,7 +177,7 @@ class TestingProjectListView(TestingWorkspaceView):
         serializer.is_valid(raise_exception=True)
         name = serializer.validated_data["name"]
         projects = TestingWorkspaceProject.objects.filter(account=workspace)
-        limit = workspace_project_allowance(workspace.pk).limit
+        limit = workspace_project_allowance(workspace.pk, environment="testing").limit
         if projects.filter(name=name).exists() or (limit is not None and projects.count() >= limit):
             return Response({"detail": "Testing project name or limit unavailable."}, status=409)
         project = projects.create(account=workspace, name=name)
