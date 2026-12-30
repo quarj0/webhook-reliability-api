@@ -868,7 +868,9 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
         ):
             raise ValidationError({"event_pattern": "Use * or shopify.event for Shopify routing."})
         if source.go_managed and data.get("match_path"):
-            raise ValidationError({"match_path": "This source currently supports matching event types."})
+            raise ValidationError({
+                "match_path": "This source currently supports matching event types.",
+            })
         try:
             with transaction.atomic():
                 from apps.ingress.source_lifecycle import _authorize_locked

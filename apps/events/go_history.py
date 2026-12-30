@@ -76,7 +76,9 @@ class AnalyticsWindowTooLarge(APIException):
 
 class GoHistoryReadOnly(APIException):
     status_code = 409
-    default_detail = "This delivery history is read-only. Event changes are unavailable for this project."
+    default_detail = (
+        "This delivery history is read-only. Event changes are unavailable for this project."
+    )
 
 
 def uses_go_history(project):

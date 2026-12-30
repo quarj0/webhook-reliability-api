@@ -106,7 +106,9 @@ class WebhookAPITests(APITestCase):
         for result in (single, fanout, replay):
             self.assertEqual(result.status_code, 409)
             self.assertEqual(result.data["code"], "GO_DELIVERY_REQUIRED")
-            self.assertEqual(result.data["detail"], "Submit events through this project\'s event API.")
+            self.assertEqual(
+                result.data["detail"], "Submit events through this project's event API.",
+            )
         self.assertEqual(duplicate.status_code, 200)
         self.assertEqual(duplicate.data["id"], str(legacy.pk))
         self.assertEqual(list(Event.objects.values_list("id", flat=True)), [legacy.pk])
