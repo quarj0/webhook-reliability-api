@@ -760,8 +760,30 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                     checked.append(project_id)
                 return result
 
-            with patch("apps.controlplane.go_fleet_commission._target_grant", check_order):
+            from apps.controlplane.go_fleet_commission import mark_scoped_event_key_projection
+
+            projected = []
+
+            def check_counter(cursor, project_id):
+                mark_scoped_event_key_projection(cursor, project_id)
+                # A separate Go rate check must still be able to lock the
+                # counter during the last step of each project refresh.
+                with intake.transaction():
+                    self.assertEqual(intake.execute(
+                        "SELECT events_per_second FROM hookstride_data.workspace_event_rates "
+                        "WHERE workspace_id=%s FOR UPDATE NOWAIT", (self.owner.pk,),
+                    ).fetchone(), (10,))
+                projected.append(project_id)
+
+            with (
+                patch("apps.controlplane.go_fleet_commission._target_grant", check_order),
+                patch(
+                    "apps.controlplane.go_fleet_commission.mark_scoped_event_key_projection",
+                    check_counter,
+                ),
+            ):
                 self.assertEqual(commission_workspace(self.target, **args), "refreshed")
+            self.assertCountEqual(projected, scope)
         self.assertCountEqual(checked, scope)
         with self.target.transaction():
             self.assertEqual(self.target.execute(
