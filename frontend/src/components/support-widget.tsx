@@ -1174,7 +1174,7 @@ export function SupportWidget() {
                       {message.role === "assistant" ? "Support" : "You"}
                     </span>
                     {message.role === "assistant" ? (
-                      <div className="hs-support-bubble">
+                      <div className={"hs-support-bubble" + (dashboardPage ? " hs-dashboard-support-answer" : "")}>
                         <SupportMarkdown
                           content={message.content || (busy ? "Thinking…" : "")}
                         />

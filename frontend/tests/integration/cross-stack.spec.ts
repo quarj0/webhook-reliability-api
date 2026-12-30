@@ -1167,6 +1167,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await supportQuestion.fill("what is my project id");
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(supportPanel).toContainText("Project ID:", { timeout: 15_000 });
+  await expect(supportPanel.locator(".hs-dashboard-support-answer").last()).toBeVisible();
   await expect(supportPanel).toContainText(projectId);
   await supportQuestion.fill("what is my source id");
   await page.getByRole("button", { name: "Send question" }).click();

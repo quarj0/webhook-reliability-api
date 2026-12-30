@@ -291,6 +291,15 @@ test("support Markdown renders safely without script execution or external links
   ]);
   await expect(answer.locator("li")).toHaveCount(2);
   await expect(answer.locator("code")).toContainText(["HTTPS", "const status"]);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+      writeText:async(text:string)=>{document.body.dataset.supportCodeCopied=text;}
+    }});
+  });
+  await answer.getByRole("button",{name:"Copy code",exact:true}).click();
+  await expect(answer.getByRole("status")).toHaveText("Copied");
+  await expect.poll(()=>page.evaluate(()=>document.body.dataset.supportCodeCopied)).toBe('const status = "ok";');
+
   await expect(
     answer.getByRole("link", { name: "Public guide" }),
   ).toHaveAttribute("href", "/docs");
@@ -312,6 +321,16 @@ test("support Markdown renders safely without script execution or external links
   ]);
   await expect(table.getByRole("row")).toHaveCount(3);
   await expect(table).toContainText("Incoming webhook verification");
+  // Exercise the exact dashboard-only style selector on the already-mounted,
+  // safely rendered Markdown table. The signed dashboard integration verifies
+  // that this scope marker is supplied only on dashboard messages.
+  await expect(answer.locator("xpath=..")).not.toHaveClass(/hs-dashboard-support-answer/);
+  await answer.evaluate(element=>element.parentElement!.classList.add("hs-dashboard-support-answer"));
+  await expect(table).toHaveCSS("background-color","rgb(9, 9, 11)");
+  await expect(table.getByRole("columnheader").first()).toHaveCSS("background-color","rgb(24, 24, 27)");
+  await expect(table.getByRole("columnheader").first()).toHaveCSS("color","rgb(228, 228, 231)");
+  await answer.evaluate(element=>element.parentElement!.classList.remove("hs-dashboard-support-answer"));
+
   await expect(answer.locator("svg")).toHaveCount(0);
   await page.setViewportSize({ width: 360, height: 800 });
   const tableBounds = await answer
