@@ -44,7 +44,7 @@ export function SourceMarquee() {
             </p>
           </div>
           <Link href="/login" className={styles.cta}>
-            Sign in to explore all 100+ sources →
+            Sign in to explore available sources →
           </Link>
         </div>
       </div>

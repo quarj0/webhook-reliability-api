@@ -11,7 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
-import { PublicShell } from "@/components/public-shell";
+
 import {
   apiIntakeLabel,
   intakeScope,
@@ -42,7 +42,6 @@ const TIERS = [
       "Inbound & outbound webhooks, signing, retries & manual DLQ replay",
       "Delivery Inspector, searchable logs & email failure alerts",
       "Local forwarding, 1 polling group and limited AI support",
-      "Credit exhaustion protection for up to 24 hours",
     ],
   },
   {
@@ -138,7 +137,7 @@ const BILLING_FAQS = [
   },
   {
     q: "What happens when credits run out?",
-    a: "Funded deliveries continue. Eligible new events can hold up to 24 hours and resume on top-up; expired holds are not delivered or charged. Overflow returns a retryable response.",
+    a: "Funded deliveries continue. New requests may be rejected until credits are available.",
   },
 ];
 
@@ -178,8 +177,9 @@ export default function HookstridePricingPage() {
   }, [monthlyCredits]);
 
   return (
-    <PublicShell>
-      <main id="main" className="mx-auto max-w-6xl space-y-14 px-4 py-14 sm:px-6">
+    <>
+      <section aria-label="Development preview" className="mx-auto max-w-6xl space-y-14 px-4 py-14 sm:px-6">
+        <p className="text-orange-300">Development preview only. These USD estimates and proposed features are not checkout offers.</p>
         <section className="max-w-2xl space-y-3">
           <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
             Pricing &amp; Allowances
@@ -431,7 +431,7 @@ export default function HookstridePricingPage() {
             ))}
           </div>
         </section>
-      </main>
-    </PublicShell>
+      </section>
+    </>
   );
 }

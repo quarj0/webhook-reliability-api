@@ -84,7 +84,7 @@ const MATRIX_GROUPS = [
       ["Basic routing, trusted-reference routing & JSON field mapping", "All"],
       ["Production & Testing environments, Test Webhook Studio", "All"],
       [
-        "Bounded credit buffering (up to 24h) & protection of funded delivery",
+        "Already funded deliveries continue",
         "All",
       ],
       [

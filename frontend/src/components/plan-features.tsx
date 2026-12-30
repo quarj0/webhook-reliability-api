@@ -36,7 +36,6 @@ const planContent: Record<
       "Routing, trusted references & JSON field mapping",
       "Production & Testing environments with Test Webhook Studio",
       "Email failure alerts",
-      "Credit exhaustion protection for up to 24 hours",
       "Event polling streams",
     ],
     retentionLabel: "7-day event retention",
@@ -187,11 +186,7 @@ export function UsageMeteringNote() {
       Credits follow the applicable purchase terms. Automatic retries,
       automatic recovery replays and valid idempotent
       duplicates use no additional credits. Manual replays use credits.
-      Already funded deliveries continue when credits run out. Eligible new
-      events may be held for up to 24 hours, subject to buffer limits, and
-      resume when credits are replenished before expiry. Expired holds are
-      not delivered or charged. If a safe hold is unavailable, new requests
-      receive a retryable response. No surprise postpaid overages.
+      Already funded deliveries continue when credits run out. New requests may be rejected until credits are available.
       Testing has separate usage and retention limits.
     </>
   );

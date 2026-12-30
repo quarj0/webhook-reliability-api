@@ -14,8 +14,36 @@ test("pricing uses integer bundles and one period, not multiple Team periods", (
   expect(estimatePublicPricing(1_000_000, 8)).toMatchObject({ billableEvents: 8_000_000, flexBundles: 320, teamExtraBundles: 310 });
 });
 
+const example = { schema_version:1, currency:"GHS", free:{monthly_event_quota:1234}, flex:{credits_per_purchase:8000,amount_minor:3100}, team:{monthly_event_quota:99999,amount_minor:8812,period_days:30} };
+
+test("real catalog only, failed and malformed lookups never show preview terms", async ({page})=>{
+  let count=0;
+  await page.route("**/api/public-billing-catalog", route=>{
+    count++;
+    return route.fulfill({status:count===1?503:200,json:count===2?{...example,currency:"USD"}:example});
+  });
+  await page.goto("/pricing");
+  for(let i=0;i<2;i++){
+    await expect(page.getByText(/Current prices are unavailable/)).toBeVisible();
+    await expect(page.getByText("$35",{exact:true})).toHaveCount(0);
+    await page.getByRole("button",{name:"Try again"}).click();
+    await expect.poll(()=>count).toBe(i+2);
+  }
+  for(const path of ["/pricing","/billing","/"]){
+    if(path!=="/pricing") await page.goto(path);
+    const cards=page.locator("#plan-comparison");
+    for(const value of ["GHS 88.12","1,234 events per month","GHS 31.00","8,000 credits per purchase","99,999 events per 30 days"]) await expect(cards).toContainText(value);
+    await expect(page.locator("[data-pricing-tier]")).toHaveCount(0);
+  }
+});
+
+test.describe("development preview",()=>{
+test.beforeEach(async({page})=>{
+  await page.route("**/api/public-billing-catalog",route=>route.fulfill({json:{...example,display_basis:"dev-usd-sandbox"}}));
+});
+
 test("source pricing design retains the capacity estimator and remains responsive", async ({ page }) => {
-  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.fallback() : route.abort());
   await page.setViewportSize({width: 390, height: 844});
   await page.goto("/pricing");
   const main = page.getByRole("main");
@@ -29,22 +57,6 @@ test("source pricing design retains the capacity estimator and remains responsiv
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   await page.setViewportSize({width:1366,height:768});
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(1367);
-});
-
-test("source tier matrix and estimator show plan pricing without development notices", async ({ page }) => {
-  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
-  let catalogRequests=0;
-  await page.route("**/api/public-billing-catalog",route=>{catalogRequests++;return route.fulfill({status:503,json:{detail:"Unavailable"}});});
-  await page.goto("/pricing");
-  const main=page.getByRole("main");
-  await expect(main.getByText("50,000 credits / month",{exact:true}).first()).toBeVisible();
-  await expect(main.getByText("$5",{exact:true}).first()).toBeVisible();
-  await expect(main.getByText("$35",{exact:true}).first()).toBeVisible();
-  await expect(main.getByText("From $100",{exact:true}).first()).toBeVisible();
-  await expect(main.getByText("25,000 credits / pack",{exact:true}).first()).toBeVisible();
-  await expect(main.getByText("250,000 credits / 30 days",{exact:true}).first()).toBeVisible();
-  await expect(main.getByText(/planned pricing|advisory quotes|current offers and available features/i)).toHaveCount(0);
-  expect(catalogRequests).toBe(0);
 });
 
 test("pricing estimates expose every Custom configuration and homepage anchors", async ({ page }) => {
@@ -72,7 +84,7 @@ test("pricing estimates expose every Custom configuration and homepage anchors",
 });
 
 test("plan capacity panels and actions align in each responsive row", async ({ page }) => {
-  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
+  await page.route("**/*", route => new URL(route.request().url()).hostname === "127.0.0.1" ? route.fallback() : route.abort());
   for (const theme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: theme });
     for (const width of [1366, 1024, 768, 390, 320]) {
@@ -142,6 +154,8 @@ test("each tier shows workspace intake and omits uncapped resources", async ({ p
     await expect(card.getByText(/\b(?:2|5|15) active sources\b|\b(?:5|25|100) custom routes\b|Configurable sources & routes/)).toHaveCount(0);
   }
   await page.goto("/billing-policy");
-  await expect(page.getByText(/Incoming source connections carry no commercial count cap/)).toBeVisible();
+  await expect(page.getByText(/Incoming source connections and routing rules are subject to applicable plan limits/)).toBeVisible();
   await expect(page.getByText(/accepted traffic, payload, verification and abuse controls remain in effect/)).toBeVisible();
+});
+
 });

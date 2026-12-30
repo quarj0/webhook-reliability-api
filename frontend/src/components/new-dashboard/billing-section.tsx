@@ -294,7 +294,7 @@ export function BillingSection({
               Prepaid &amp; Subscription Payment History
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Prepaid and fixed-period billing with 24-hour hold buffers and
+              Prepaid and fixed-period billing with
               zero surprise overages
             </p>
           </div>

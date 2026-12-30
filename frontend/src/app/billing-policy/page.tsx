@@ -7,7 +7,7 @@ import { PAYLOAD_CREDIT_BANDS } from "@/lib/billing-catalog";
 
 export const metadata: Metadata = publicMetadata(
   "Billing and Refund Policy",
-  "Prepaid Flex, Team, and Custom credit billing, 64 KiB payload metering, 24-hour hold buffers, payment verification, refunds, and workspace allowances at Hookstride.",
+  "Prepaid Flex, Team, and Custom credit billing, 64 KiB payload metering, conditional credit holds, payment verification, refunds, and workspace allowances at Hookstride.",
   "/billing-policy",
 );
 
@@ -16,7 +16,7 @@ export default function BillingPolicyPage() {
     <LegalShell
       title="Billing and Refund Policy"
       lastUpdated="25 December 2026"
-      intro="How prepaid access, payload credits, 24-hour hold buffers, payment verification, and refunds work."
+      intro="How prepaid access, payload credits, conditional credit holds, payment verification, and refunds work."
     >
       <p>
         This policy applies to purchases and credit-based usage for Hookstride
@@ -50,10 +50,7 @@ export default function BillingPolicyPage() {
           </li>
         </ul>
         <p>
-          Incoming source connections carry no commercial count cap or
-          per-source fee on any plan. Each may use one unfiltered default
-          forwarding path to an existing destination. Additional custom routing
-          rules remain subject to applicable plan limits; accepted traffic,
+          Incoming source connections and routing rules are subject to applicable plan limits. Existing accepted traffic,
           payload, verification and abuse controls remain in effect.
         </p>
         <p>
@@ -143,7 +140,7 @@ export default function BillingPolicyPage() {
         </p>
         <p>
           When credits are exhausted, already-funded deliveries continue.
-          Under credit-buffering terms, eligible new events can be held for up to <strong>24 hours</strong>{" "}
+          New requests may be rejected with HTTP 402 or 429. Only where credit buffering is explicitly available under your contract and the service returns a held receipt, eligible new events can be held for up to <strong>24 hours</strong>{" "}
           (<code>202</code> held) and can be released when sufficient credits become available before expiry. A held receipt is not a delivery confirmation; expired
           holds are neither delivered nor charged. Overflow beyond buffer
           capacity returns a retryable response rather than billing surprise
