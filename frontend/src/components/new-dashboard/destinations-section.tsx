@@ -32,6 +32,7 @@ export function DestinationsSection({
   const capacityFeature = isSandboxEnv && ["free","flex"].includes(currentPlan.id) && endpoints.length >= currentPlan.destinationLimit
     ? (currentPlan.id === "free" ? "destination_capacity" : "team_destination_capacity") : null;
   const sweepsLocked = usePlanRestriction("scheduled_replay", false);
+  const [savingReplay, setSavingReplay] = useState(null);
   const [testDestination, setTestDestination] = useState(null);
   const [mtlsDestination, setMTLSDestination] = useState(null);
   const testKey = testDestination ? `${testDestination.projectId}:${testDestination.id}` : null;
@@ -356,12 +357,15 @@ export function DestinationsSection({
                                       !canDestination("edit")
                                     : !replayAccess.automatic
                                 }
-                                onClick={() => {
+                                onClick={async () => {
                                   const nextEnabled = !autoPolicy.enabled;
-                                  handleUpdateEndpointAutoReplay(ep.id, {
-                                    enabled: nextEnabled,
-                                  });
-                                  if (live) return;
+                                  if (live) {
+                                    setSavingReplay(policyKey);
+                                    try { await handleUpdateEndpointAutoReplay(ep.id, {enabled: nextEnabled}); }
+                                    finally { setSavingReplay(null); }
+                                    return;
+                                  }
+                                  handleUpdateEndpointAutoReplay(ep.id, {enabled: nextEnabled});
                                   triggerToast(
                                     nextEnabled
                                       ? "Auto-Replay Enabled"
@@ -377,7 +381,7 @@ export function DestinationsSection({
                                     : "bg-zinc-900 text-zinc-400 border-zinc-700 hover:text-zinc-200"
                                 }`}
                               >
-                                {!(live
+                                {live && savingReplay === policyKey ? "Auto-Replay: Saving…" : !(live
                                   ? ep.autoReplayAvailable ||
                                     autoPolicy.enabled
                                   : replayAccess.automatic)

@@ -131,11 +131,21 @@ test('verified Flex runtime saves an explicit trigger and cap pair, without clai
   let livePolicy={...policy,window_hours:48,configurable:true,plan_max_replays_per_event:3,
     available_triggers:['successful_delivery'],
     destinations:[{...policy.destinations[0],effective:false,trigger:'scheduled_sweeps',max_replays_per_event:10}]};
+  let reads=0;
+  let release!:()=>void;
+  const saving=new Promise<void>(resolve=>{release=resolve;});
   const writes:unknown[]=[];
   await page.route('**/api/dashboard/live**',async route=>{
     if(route.request().method()==='POST'){
       const body=route.request().postDataJSON();
       writes.push(body);
+      if (body.destination_action === 'auto_replay') {
+        expect(body.destination_id).toBe(receiver);
+        const enabled=body.auto_replay_enabled;
+        if(enabled) await saving;
+        livePolicy={...livePolicy,destinations:[{...livePolicy.destinations[0],enabled,effective:false}]};
+        return route.fulfill({json:{destination:{id:receiver,auto_replay_available:true,auto_replay_enabled:enabled}}});
+      }
       expect(body).toEqual({recovery_action:'configure',project_id:projectId,destination_id:receiver,
         trigger:'successful_delivery',max_replays_per_event:3});
       livePolicy={...livePolicy,destinations:[{...livePolicy.destinations[0],trigger:'successful_delivery',max_replays_per_event:3}]};
@@ -143,6 +153,7 @@ test('verified Flex runtime saves an explicit trigger and cap pair, without clai
     }
     const section=new URL(route.request().url()).searchParams.get('section');
     if(section==='recovery-settings') return route.fulfill({json:{project:projectId,policy:livePolicy}});
+    if(section==='destinations') reads++;
     if(section==='destinations') return route.fulfill({json:{results:[
       {id:receiver,name:'Live recovery receiver',url:'https://receiver.example.invalid',is_active:true,auto_replay_available:true,auto_replay_enabled:true},
     ],count:1,hasNext:false,capabilities:{edit:true}}});
@@ -164,7 +175,17 @@ test('verified Flex runtime saves an explicit trigger and cap pair, without clai
   await expect.poll(()=>writes.length).toBe(1);
   await expect(trigger).toHaveValue('on-recovery');
   await expect(cap).toHaveValue('3');
-  await expect(page.getByText('Auto-Replay Unavailable',{exact:true}).first()).toBeVisible();
+  await expect(page.getByText('Auto-Replay pending',{exact:true}).first()).toBeVisible();
+  await page.getByRole('button',{name:'Auto-Replay: Enabled'}).click();
+  await page.getByRole('button',{name:'Auto-Replay: Off (Opt-in)'}).click();
+  await expect(page.getByRole('button',{name:'Auto-Replay: Saving…'})).toBeDisabled();
+  release();
+  await expect(page.getByText('Auto-Replay pending',{exact:true}).first()).toBeVisible();
+  await expect(page.getByText('Auto-Replay Unavailable',{exact:true})).toHaveCount(0);
+  livePolicy={...livePolicy,destinations:[{...livePolicy.destinations[0],effective:true}]};
+  await expect(page.getByText(/Eligible HTTP 5xx failures • 48h/)).toBeVisible({timeout:10000});
+  expect(reads).toBe(1);
+  expect(writes).toHaveLength(3);
   await expect(page.getByText('Unsaved policy: choose a permitted trigger and cap.')).toHaveCount(0);
 });
 

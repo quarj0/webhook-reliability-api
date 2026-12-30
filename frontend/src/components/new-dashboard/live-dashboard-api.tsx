@@ -735,6 +735,16 @@ function projectResourceDisplay(projectId, entries) {
     providerId: src.provider, runtime: src.runtime, is_active:src.is_active,
   }));
   const recoveryPolicy = recovery?.project === projectId ? parseDashboardRecoverySettings(recovery.policy) : null;
+  const replayDisplay = ep => {
+    const policy = dashboardRecoveryDisplay(recoveryPolicy, ep.id, ep.is_active === true,
+      ep.auto_replay_available === true, ep.auto_replay_enabled === true);
+    const until = entries["recovery-settings"]?.pending?.[ep.id];
+    if (until && policy.policyKnown && policy.enabled && !policy.effective &&
+        ep.is_active && ep.auto_replay_available && recoveryPolicy?.available) {
+      return {...policy, status:"Auto-Replay pending", pendingUntil:until};
+    }
+    return policy;
+  };
   const rows = (Array.isArray(d?.results) ? d.results : []).map((ep) => ({
     id: ep.id,
     name: ep.name,
@@ -748,8 +758,7 @@ function projectResourceDisplay(projectId, entries) {
     lastDelivery: "—",
     subscribedTypes: [],
     autoReplayAvailable: ep.auto_replay_available === true,
-    autoReplay: dashboardRecoveryDisplay(recoveryPolicy, ep.id, ep.is_active === true,
-      ep.auto_replay_available === true, ep.auto_replay_enabled === true),
+    autoReplay: replayDisplay(ep),
   }));
   const sourceNames = new Map(sources.map(({id, name}) => [id, name]));
   const destinationNames = new Map(rows.map(({id, name}) => [id, name]));
@@ -816,9 +825,9 @@ function sourcePage(pages, current, key) {
 export function useLiveResources(enabled, projectId, nav, identity, durableIdentity, sourceSelection, cache, inspectingDelivery) {
   const sourceSelectionKey=JSON.stringify(sourceSelection??null);
   const scope = enabled && projectId && identity ? identity + ":" + projectId : "";
-const needed = nav === "overview" && inspectingDelivery
-  ? [...resourceSets.overview, "logs", "replay-capabilities"]
-  : resourceSets[nav] ?? quotaOnly;
+  const needed = useMemo(() => nav === "overview" && inspectingDelivery
+    ? [...resourceSets.overview, "logs", "replay-capabilities"]
+    : resourceSets[nav] ?? quotaOnly, [nav, inspectingDelivery]);
   const primary = primaryResource[nav];
   const runtime = useRef(null);
   const [snapshot, setSnapshot] = useState(() => {
@@ -932,7 +941,17 @@ const needed = nav === "overview" && inspectingDelivery
         if (!ownsRequest()) return;
         // A newer SSE catch-up can finish before the initial request.
         if (section === "logs" && context.parts.logs !== cached && context.parts.logs?.fromStream) return;
+        const pending = {};
+        if (section === "recovery-settings" && data?.project === projectId) {
+          const policy = parseDashboardRecoverySettings(data.policy);
+          for (const row of policy?.destinations ?? []) {
+            const until = cached?.pending?.[row.id];
+            if (policy.available && row.active && row.enabled && !row.effective && until > Date.now())
+              pending[row.id] = until;
+          }
+        }
         context.parts[section] = { data, fetchedAt: Date.now(), failed: false,
+          ...(section === "recovery-settings" ? {pending} : {}),
           ...(section==="sources"?{sourceSelectionKey}:{}) };
         publish();
       }).catch(error => {
@@ -957,6 +976,36 @@ const needed = nav === "overview" && inspectingDelivery
       });
     }
   }, [scope, projectId, needed, version, tick, sourceSelectionKey, sourceSelection]);
+
+  const applyReplay = useCallback((saved, response) => {
+    const ctx = runtime.current;
+    if (!ctx || ctx.scope !== scope || ctx.denied) return;
+    const inventory = ctx.parts.destinations;
+    const recovery = ctx.parts["recovery-settings"];
+    if (!inventory?.data?.results || !parseDashboardRecoverySettings(recovery?.data?.policy) || recovery.data.project !== projectId) {
+      refresh();
+      return;
+    }
+    // A pre-save read must never re-enable an old, confirmed policy.
+    for (const section of ["destinations", "recovery-settings"]) {
+      ctx.inflight.get(section)?.abort();
+      ctx.inflight.delete(section);
+    }
+    const enabled = saved.auto_replay_enabled;
+    ctx.parts.destinations = {...inventory, data:{...inventory.data,
+      results:inventory.data.results.map(ep => ep.id !== saved.id ? ep :
+        {...ep, auto_replay_enabled:enabled, auto_replay_available:saved.auto_replay_available ?? ep.auto_replay_available})}};
+    const confirmed = response?.project === projectId && parseDashboardRecoverySettings(response.policy);
+    const policy = confirmed || recovery.data.policy;
+    const pending = {...recovery.pending};
+    if (enabled) pending[saved.id] = Date.now() + 90_000;
+    else delete pending[saved.id];
+    ctx.parts["recovery-settings"] = {...recovery, pending, fetchedAt:0,
+      data:{project:projectId, policy:{...policy, destinations:policy.destinations.map(row =>
+        row.id === saved.id && !confirmed ? {...row, enabled, effective:false} : row)}}};
+    setSnapshot({scope, pages:new Map(ctx.pages), entries:{...ctx.parts}});
+    setTick(v => v + 1);
+  }, [scope, projectId, refresh]);
 
   const discardHistory = useCallback(() => {
     const context = runtime.current;
@@ -996,6 +1045,19 @@ const needed = nav === "overview" && inspectingDelivery
     return snapshot.entries;
   },[snapshot,scope,sourceSelectionKey]);
   const data = useMemo(() => entries ? projectResourceDisplay(projectId, entries) : noResources, [projectId, entries]);
+  const waitingForReplay = needed.includes("recovery-settings") &&
+    data.destinations?.some(ep => ep.autoReplay?.pendingUntil);
+  useEffect(() => {
+    if (!waitingForReplay) return;
+    const timer = window.setInterval(() => {
+      const ctx = runtime.current;
+      const entry = ctx?.parts["recovery-settings"];
+      if (!entry || ctx.scope !== scope || ctx.denied || document.hidden || ctx.inflight.has("recovery-settings")) return;
+      ctx.parts["recovery-settings"] = {...entry, fetchedAt:0};
+      setTick(v => v + 1);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [scope, waitingForReplay]);
   const phase = (part) => !entries?.[part] ? "loading"
     : entries[part].data ? "ready" : "unavailable";
   return {
@@ -1015,6 +1077,6 @@ const needed = nav === "overview" && inspectingDelivery
     historyRevision: entries?.logs,
     historyDenied: entries?.logs?.denied === true,
     sourcesConfirmed: Array.isArray(entries?.sources?.data?.sources),
-    refresh, refreshEvents, discardHistory,
+    refresh, refreshEvents, discardHistory, applyReplay,
   };
 }

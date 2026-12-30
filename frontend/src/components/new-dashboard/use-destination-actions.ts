@@ -215,7 +215,14 @@ export function useDestinationActions({
         throw Error(
           "Project selection changed. The backend accepted the operation.",
         );
-      liveResources.refresh();
+      if (action === "auto_replay") {
+        const saved = result?.destination;
+        if (saved?.id !== payload.destination_id || saved.auto_replay_enabled !== payload.auto_replay_enabled) {
+          liveResources.refresh();
+          throw Error("Could not confirm the saved replay setting.");
+        }
+        liveResources.applyReplay(saved);
+      } else liveResources.refresh();
       return result;
     } finally {
       destinationWriteRef.current = false;
@@ -283,13 +290,13 @@ export function useDestinationActions({
         destinationWriteRef.current = true;
         setLiveDestinationBusy(true);
         try {
-          await liveRequest("/api/dashboard/live", {method:"POST", body:JSON.stringify({
+          const saved = await liveRequest("/api/dashboard/live", {method:"POST", body:JSON.stringify({
             recovery_action:"configure",project_id:activeProjectId,destination_id:epId,
             trigger:mode === "scheduled" ? "scheduled_sweeps" : "successful_delivery",
             max_replays_per_event:cap,
           })});
           if (activeScopeRef.current !== scope) throw Error("Project selection changed. The backend accepted the operation.");
-          liveResources.refresh();
+          liveResources.applyReplay({id:epId, auto_replay_enabled:true}, saved);
           triggerToast("Auto-Replay policy saved", "Effective after runtime confirmation.");
         } catch (e) { triggerToast("Update failed", e.message); }
         finally { destinationWriteRef.current=false; setLiveDestinationBusy(false); }
@@ -301,7 +308,7 @@ export function useDestinationActions({
           destination_id: epId,
           auto_replay_enabled: patch.enabled,
         });
-        triggerToast("Auto-Replay Updated", "Destination updated.");
+        triggerToast("Auto-Replay saved", patch.enabled ? "Waiting for delivery service confirmation." : "Automatic replay is off.");
       } catch (e) {
         triggerToast("Update failed", e.message);
       }
