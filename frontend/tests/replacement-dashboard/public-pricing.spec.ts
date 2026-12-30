@@ -106,7 +106,7 @@ test("plan capacity panels and actions align in each responsive row", async ({ p
         expect(layout[0].height).toBeLessThan(700);
       }
       for (const card of await cards.all()) {
-        await expect(card.locator("[data-included-capacity] li")).toHaveCount(5);
+        await expect(card.locator("[data-included-capacity] li")).toHaveCount(4);
         await expect(card.locator("[data-pricing-cta]")).toBeVisible();
       }
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 2);
@@ -130,12 +130,15 @@ test("rollover is limited to eligible active Flex packs, not included paid-perio
 });
 
 
-test("every tier separates source connections from custom route allowances", async ({ page }) => {
+test("each tier shows workspace intake and omits uncapped resources", async ({ page }) => {
   await page.goto("/pricing");
   const cards = page.locator("[data-pricing-tier]");
   await expect(cards).toHaveCount(4);
-  for (const card of await cards.all()) {
-    await expect(card.getByText("Unlimited incoming sources", {exact:true})).toBeVisible();
+  await expect(page.getByText(/Projects share the limit.*lower request limits/)).toBeVisible();
+  for (const [tier, rate] of Object.entries({free:10, flex:50, team:100, custom:200})) {
+    const card = page.locator(`[data-pricing-tier="${tier}"]`);
+    await expect(card.locator("[data-included-capacity] li").first()).toHaveText(`Go API · up to ${rate} events/s`);
+    await expect(card.getByText(/Unlimited (API keys|incoming sources)/i)).toHaveCount(0);
     await expect(card.getByText(/\b(?:2|5|15) active sources\b|\b(?:5|25|100) custom routes\b|Configurable sources & routes/)).toHaveCount(0);
   }
   await page.goto("/billing-policy");

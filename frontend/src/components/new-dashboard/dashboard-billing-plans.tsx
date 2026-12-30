@@ -2,6 +2,7 @@
 
 import { Check, CreditCard } from "lucide-react";
 import type { ReactNode } from "react";
+import { apiIntakeLabel, intakeScope } from "@/lib/billing-catalog";
 import { DisplayPrice } from "@/components/display-currency";
 import { formatMoney } from "@/lib/display-currency";
 import type { BillingResponse } from "@/lib/console-entities";
@@ -78,7 +79,7 @@ export function DashboardBillingPlans({
           if (code !== "team") featureEntries.push(code === "free" ? "Limited AI support" : "Standard AI support");
         }
         if (validUnits(history) && history > 0) featureEntries.push(history + "-day event history");
-        featureEntries.push("Unlimited API keys");
+        featureEntries.push(apiIntakeLabel(code));
         if (code === "free") {
           const limits = (snapshot.resource_limits as Record<string, Record<string, unknown>> | undefined)?.free;
           for (const [key, name] of [["active_projects", "project"], ["active_destinations", "destination"]]) {
@@ -136,6 +137,7 @@ export function DashboardBillingPlans({
             </button>}
         </article>;
       })}
+      <p className="md:col-span-3 text-xs leading-relaxed text-zinc-400">{intakeScope}</p>
     </section>
 
     {!managed && <section className="p-5 rounded-xl bg-[#111113] border border-indigo-500/30 space-y-4 text-xs" aria-labelledby="flex-builder-title">

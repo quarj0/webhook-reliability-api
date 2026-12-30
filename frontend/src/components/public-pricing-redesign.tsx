@@ -13,6 +13,8 @@ import {
 
 import { PublicShell } from "@/components/public-shell";
 import {
+  apiIntakeLabel,
+  intakeScope,
   FLEX_PACKS,
   estimateCustomMonthlyUsd,
   estimateTeamMonthlyUsd,
@@ -31,10 +33,9 @@ const TIERS = [
     href: "/login?signup=1",
     highlighted: false,
     limits: [
+      apiIntakeLabel("free"),
       "1 active project",
-      "Unlimited API keys",
       "3 active destinations",
-      "Unlimited incoming sources",
       "7-day event retention",
     ],
     features: [
@@ -56,10 +57,9 @@ const TIERS = [
     href: "/dashboard?mode=production&section=billing",
     highlighted: false,
     limits: [
+      apiIntakeLabel("flex"),
       "3 active projects",
-      "Unlimited API keys",
       "10 active destinations",
-      "Unlimited incoming sources",
       "30-day event retention",
     ],
     features: [
@@ -82,10 +82,9 @@ const TIERS = [
     href: "/dashboard?mode=production&section=billing",
     highlighted: true,
     limits: [
+      apiIntakeLabel("team"),
       "10 active projects",
-      "Unlimited API keys",
       "25 active destinations",
-      "Unlimited incoming sources",
       "90-day event retention",
     ],
     features: [
@@ -108,14 +107,13 @@ const TIERS = [
     href: "/dashboard?mode=production&section=billing",
     highlighted: false,
     limits: [
+      apiIntakeLabel("custom"),
       "10–50 projects (contract)",
-      "Unlimited API keys",
-      "Unlimited incoming sources",
       "7–90d included; extend to 360d",
       "Priority support",
     ],
     features: [
-      "Everything in Team, plus configurable shared delivery up to 200/s",
+      "Everything in Team, plus contract-based delivery capacity",
       "Tailored monthly credits & contract ceilings",
       "Configurable destination and resource limits",
     ],
@@ -257,7 +255,7 @@ export default function HookstridePricingPage() {
                 </div>
                 <ul className="space-y-1 font-mono text-[11px] leading-normal text-zinc-400">
                   {tier.limits.map((lim) => (
-                    <li key={lim}>{lim}</li>
+                    <li key={lim} className="first:font-semibold first:text-orange-400">{lim}</li>
                   ))}
                 </ul>
               </div>
@@ -276,6 +274,11 @@ export default function HookstridePricingPage() {
             </div>
           ))}
         </section>
+
+        <p className="text-xs leading-relaxed text-zinc-400">
+          {intakeScope}
+          Delivery speed depends on your delivery settings and how quickly receivers respond.
+        </p>
 
         <section className="space-y-6 rounded-2xl border border-zinc-800/90 bg-[#111113] p-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
