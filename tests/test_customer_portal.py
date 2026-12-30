@@ -323,6 +323,126 @@ class PortalTests(TestCase):
         self.assertFalse(self.client.get(self.root).data["domain_access"])
 
 
+    def test_self_service_requires_explicit_capabilities_and_scoped_endpoint(self):
+        token = self.link()
+        request = {"action": "history", "destination": str(self.endpoint.pk), "page": 1}
+        self.assertEqual(self.read(token, **request).status_code, 403)
+        self.issue["capabilities"] = ["replay"]
+        self.assertEqual(self.client.post(self.root, self.issue, format="json").status_code, 400)
+        self.issue["capabilities"] = ["history", "replay", "manage_endpoints"]
+        token = self.link()
+        with patch("apps.destinations.portal_self_service._history") as history:
+            result = self.read(token, **{**request, "destination": str(uuid4())})
+            self.assertEqual(result.status_code, 404)
+            history.assert_not_called()
+        self.assertEqual(self.read(token).data["endpoints"][0]["id"], str(self.endpoint.pk))
+
+    @patch("apps.destinations.portal_self_service.go_history.uses_go_history", return_value=True)
+    @patch("apps.destinations.portal_self_service.go_history._read")
+    def test_history_rejects_foreign_rows_and_never_returns_payload(self, read, _available):
+        self.issue["capabilities"] = ["history"]
+        token = self.link()
+        event = {"id": str(uuid4()), "endpoint": str(self.endpoint.pk), "event_type": "order.paid",
+                 "status": "failed", "payload": {"secret": "never-return"}, "attempt_count": 2}
+        read.return_value = {"count": 1, "results": [event]}
+        response = self.read(token, action="history", destination=str(self.endpoint.pk), page=1)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotIn(b"never-return", response.content)
+        self.assertEqual(read.call_args.args[2]["endpoint"], str(self.endpoint.pk))
+        read.return_value = {"count": 1, "results": [{**event, "endpoint": str(uuid4())}]}
+        self.assertEqual(self.read(token, action="history", destination=str(self.endpoint.pk),
+                                   page=1).status_code, 503)
+
+    @patch("apps.destinations.portal_self_service.go_history.event_detail")
+    def test_attempt_details_are_scoped_and_do_not_expose_headers(self, detail):
+        self.issue["capabilities"] = ["history"]
+        token = self.link()
+        event = str(uuid4())
+        detail.return_value = {"id": event, "endpoint": str(self.endpoint.pk), "transport": "http",
+                               "attempts": [{"attempt_number": 1, "status_code": 503,
+                                             "request_headers": {"secret": "hidden"}}]}
+        body = {"action": "history_detail", "destination": str(self.endpoint.pk), "event": event}
+        result = self.read(token, **body)
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertNotIn(b"hidden", result.content)
+        detail.return_value["endpoint"] = str(uuid4())
+        self.assertEqual(self.read(token, **body).status_code, 404)
+
+    @patch("apps.destinations.portal_self_service.go_dashboard_replay.replay")
+    @patch("apps.destinations.portal_self_service.go_history.event_detail")
+    def test_replay_is_endpoint_bound_and_reuses_request_identity(self, detail, replay):
+        self.issue["capabilities"] = ["history", "replay"]
+        token = self.link()
+        event = uuid4()
+        detail.return_value = {"endpoint": str(uuid4()), "transport": "http"}
+        body = {"action": "replay", "destination": str(self.endpoint.pk), "event": str(event)}
+        self.assertEqual(self.read(token, **body).status_code, 404)
+        replay.assert_not_called()
+        detail.return_value = {"endpoint": str(self.endpoint.pk), "transport": "http"}
+        replay.return_value = (201, {"id": str(uuid4()), "source_id": str(event)})
+        for _ in range(2):
+            self.assertEqual(self.read(token, **body).status_code, 201)
+        self.assertEqual(replay.call_args_list[0], replay.call_args_list[1])
+
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    @patch("apps.destinations.portal_self_service.require_reachable_destination")
+    @patch("apps.destinations.portal_self_service._validate_runtime")
+    @patch("apps.destinations.portal_self_service.require_ingress_slot")
+    def test_create_managed_endpoint_is_bound_to_approved_routes_and_idempotent(
+        self, _slot, _runtime, _reachable, _url,
+    ):
+        from apps.destinations.models import PortalManagedEndpoint
+
+        source = IncomingSource.objects.create(
+            project=self.project, name="Orders", provider="custom",
+            signing_secret="fixture", go_managed=True,
+        )
+        route = EventRoute.objects.create(
+            source=source, endpoint=self.endpoint, event_pattern="paid",
+        )
+        self.issue.update(
+            capabilities=["history", "replay", "manage_endpoints"], routes=[str(route.pk)],
+        )
+        token = self.link()
+        body = {"action": "endpoint_create", "request_id": str(uuid4()), "name": "Child",
+                "url": "https://child.example.org/hook", "routes": [str(route.pk)]}
+        self.assertEqual(self.read(token, **{**body, "routes": [str(uuid4())]}).status_code, 404)
+        created = self.read(token, **body)
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertTrue(created.data["signing_secret"])
+        child = PortalManagedEndpoint.objects.get(owner=self.endpoint).destination
+        self.assertEqual(child.project_id, self.project.pk)
+        self.assertEqual(EventRoute.objects.filter(endpoint=child, source=source,
+                                                    event_pattern="paid").count(), 1)
+        repeated = self.read(token, **body)
+        self.assertEqual(repeated.data["destination"], str(child.pk))
+        self.assertNotIn("signing_secret", repeated.data)
+        self.assertEqual(PortalManagedEndpoint.objects.count(), 1)
+        child_route = EventRoute.objects.get(endpoint=child, source=source)
+        toggled = self.read(token, action="endpoint_toggle", destination=str(child.pk),
+                            route=str(child_route.pk), enabled=False)
+        self.assertEqual(toggled.status_code, 200, toggled.data)
+        child_route.refresh_from_db()
+        self.assertFalse(child_route.is_active)
+        Endpoint.objects.filter(pk=child.pk).update(url="https://other.example.org/hook")
+        self.assertEqual(self.read(token, action="endpoint_rotate", destination=str(child.pk),
+                                   revision=child.updated_at.isoformat()).status_code, 404)
+
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    @patch("apps.destinations.portal_self_service.require_reachable_destination")
+    def test_endpoint_change_rotates_and_rejects_stale_revision(self, _reachable, _url):
+        self.issue["capabilities"] = ["manage_endpoints"]
+        token = self.link()
+        revision = self.endpoint.updated_at.isoformat()
+        body = {"action": "endpoint_update", "destination": str(self.endpoint.pk),
+                "revision": revision, "name": "New", "url": "https://new.example.org/hook"}
+        result = self.read(token, **body)
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertTrue(result.data["signing_secret"])
+        self.assertEqual(self.read(token, **body).status_code, 409)
+        self.assertEqual(self.read(token).status_code, 200)
+
+
 @skipUnless(connection.vendor == "postgresql", "requires real PostgreSQL")
 class PortalDomainConcurrencyTests(TransactionTestCase):
     def test_committed_membership_revocation_during_dns_lookup_prevents_verification(self):
