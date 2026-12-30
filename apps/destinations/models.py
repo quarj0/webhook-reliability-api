@@ -169,9 +169,27 @@ class PortalSession(models.Model):
     digest = models.CharField(max_length=64, unique=True)
     scope_digest = models.CharField(max_length=64)
     route_ids = models.JSONField(default=list)
+    capabilities = models.JSONField(default=list, db_default=[])
     expires_at = models.DateTimeField()
     test_id = models.UUIDField(default=uuid.uuid4)
     test_receipt = models.UUIDField(null=True)
+
+
+class PortalManagedEndpoint(models.Model):
+    """An endpoint explicitly created under one customer's portal anchor."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(Endpoint, on_delete=models.CASCADE, related_name="portal_children")
+    destination = models.OneToOneField(
+        Endpoint, on_delete=models.CASCADE, related_name="portal_ownership",
+    )
+    creation_id = models.UUIDField()
+    url_digest = models.CharField(max_length=64)
+    route_map = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "creation_id"], name="uniq_portal_creation"),
+        ]
 
 
 class StudioDraft(models.Model):

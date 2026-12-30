@@ -255,6 +255,7 @@ class PortalAdmin(ControlPlaneAuthenticatedView):
             {
                 "plan": tier,
                 "domain_access": domain_access(project.account_id, tier),
+                "self_service_capabilities": ["history", "replay", "manage_endpoints"],
                 "brand": branding(project.account_id, tier),
                 "destinations": [
                     {
@@ -344,6 +345,9 @@ class PortalAdmin(ControlPlaneAuthenticatedView):
             selected = list(eligible_routes(project).filter(endpoint=endpoint, pk__in=ids))
             if len(selected) != len(ids) or len({r.event_pattern for r in selected}) != len(ids):
                 raise ValidationError({"detail": "Select one connection per event type."})
+            from .portal_self_service import validate_capabilities
+
+            capabilities = validate_capabilities(request.data.get("capabilities", []))
             raw = secrets.token_urlsafe(32)
             expires = min(request.auth.expires_at, timezone.now() + timedelta(minutes=15))
             PortalSession.objects.update_or_create(
@@ -356,6 +360,7 @@ class PortalAdmin(ControlPlaneAuthenticatedView):
                     "test_id": uuid4(),
                     "test_receipt": None,
                     "route_ids": [str(pk) for pk in ids],
+                    "capabilities": capabilities,
                 },
             )
             current = branding(project.account_id, plan(project.account_id))
@@ -452,6 +457,13 @@ class PortalCustomer(APIView):
         if session.scope_digest != scope(endpoint, rows):
             raise Http404
         action = request.data.get("action")
+        from .portal_self_service import self_service
+
+        if action in (
+            "history", "history_detail", "replay", "endpoint_create",
+            "endpoint_update", "endpoint_rotate", "endpoint_toggle",
+        ):
+            return self_service(request, project, endpoint, session, rows, action)
         if action == "toggle":
             row = next((r for r in rows if str(r.pk) == request.data.get("id")), None)
             if not row or type(request.data.get("enabled")) is not bool:
@@ -498,6 +510,8 @@ class PortalCustomer(APIView):
         elif action not in ("read", "test"):
             raise ValidationError("Unknown action.")
         brand = branding(project.account_id, tier)
+        from .portal_self_service import portal_endpoint_inventory
+
         return Response(
             {
                 "brand": {key: brand[key] for key in DEFAULT},
@@ -507,6 +521,9 @@ class PortalCustomer(APIView):
                 ],
                 "expires": session.expires_at,
                 "receipt": session.test_receipt,
+                "capabilities": session.capabilities,
+                "destination": str(endpoint.pk),
+                "endpoints": portal_endpoint_inventory(project, endpoint, session, rows),
             },
             headers=CACHE,
         )
