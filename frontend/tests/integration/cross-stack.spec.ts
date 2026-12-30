@@ -285,6 +285,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
 
+  // The actual mounted main dashboard uses a dedicated authenticated analytics read.
+  const advancedPath="/api/projects/"+projectId+"/advanced-analytics";
+  const denied=await page.request.get(advancedPath+"?window=7d");
+  expect([403,503]).toContain(denied.status());
+  const {analyticsSnapshot}=await import("../replacement-dashboard/advanced-analytics-fixture.mjs");
+  await page.route("**"+advancedPath+"?window=7d",route=>route.fulfill({json:analyticsSnapshot(projectId,"7d")}));
+  await page.goto("/dashboard/projects/"+projectId+"/analytics");
+  const advanced=page.getByRole("region",{name:"Advanced delivery analytics"});
+  await expect(advanced.getByText("Latency distribution",{exact:true})).toBeVisible();
+  await expect(advanced.getByText("Retry trends",{exact:true})).toBeVisible();
+  await page.unroute("**"+advancedPath+"?window=7d");
+  await page.goto("/dashboard/projects/"+projectId);
   const deliveryLogs = "/dashboard/projects/" + projectId + "/events";
   await projectNavigation.getByRole("link", { name: "Analytics", exact: true }).click();
   await expect(projectNavigation.getByRole("link", { name: "Analytics", exact: true }))
