@@ -13,7 +13,7 @@ const historical={...event(999),status:"delivered",event_type:"history.fixture",
 const caps={runtime:"go",manual_available:true,available:true,included:true,max_batch:25};
 const send=(res,status,data,headers={})=>{if(!res.destroyed&&!res.writableEnded){res.writeHead(status,headers);res.end(JSON.stringify(data));}};
 export async function deadLetterQueueFixture(req,res){
-  const match=/^Bearer whrctl_fixture_dlq_(live|missing|wrongrow|viewer|denied|partial|switch|acceptedhold)_([a-f0-9]{16})$/.exec(req.headers.authorization??"");
+  const match=/^Bearer whrctl_fixture_dlq_(live|missing|wrongrow|viewer|denied|partial|switch|acceptedhold|history)_([a-f0-9]{16})$/.exec(req.headers.authorization??"");
   if(!match)return false;
   const [token,scenario]=match;
   if(!states.has(token))states.set(token,{queueReads:0,afterReads:0,accepted:new Set(),pending:null,lastRequest:null,completed:0});
@@ -80,7 +80,16 @@ export async function deadLetterQueueFixture(req,res){
     send(res,200,{queue:"dead-letter",count:1,next:null,previous:null,results:[event(888)]});return true;
   }
   if(req.method==="GET"&&url.pathname===root+"events/"){
-    if(!url.searchParams.has("queue")){send(res,200,{count:1000,next:null,previous:null,results:[historical]});return true;}
+    if(!url.searchParams.has("queue")){
+      if(scenario==="history"){
+        const page=Number(url.searchParams.get("page")??1),size=Number(url.searchParams.get("page_size")??25);
+        if(![5,10,20,25,50,100].includes(size)||!Number.isSafeInteger(page)||page<1){send(res,400,{});return true;}
+        const rows=Array.from({length:137},(_,i)=>({...historical,id:eventId(i+1)}));
+        send(res,200,{count:rows.length,next:page*size<rows.length?"https://fixture.invalid/next":null,
+          previous:page>1?"https://fixture.invalid/previous":null,results:rows.slice((page-1)*size,page*size)});
+      }else send(res,200,{count:1000,next:null,previous:null,results:[historical]});
+      return true;
+    }
     if(url.searchParams.get("queue")!=="dead-letter"||url.searchParams.get("page_size")!=="25"||url.searchParams.size!==3){
       send(res,418,{detail:"Unexpected fixture queue contract"});return true;}
     const page=Number(url.searchParams.get("page"));state.queueReads++;
