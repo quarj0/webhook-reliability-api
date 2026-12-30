@@ -455,7 +455,7 @@ function BillingManagerContent({
           </div>
         </section>
       )}
-      {effectivePlan !== "custom" && <DashboardBillingPlans
+      <DashboardBillingPlans
         snapshot={initial}
         allowance={allowance}
         features={featureLabels}
@@ -491,7 +491,7 @@ function BillingManagerContent({
           By continuing, you agree to the <Link href="/billing-policy" className="underline">Billing and Refund Policy</Link>
           {" "}and <Link href="/terms" className="underline">Terms of Service</Link>.
         </p>}
-      />}
+      />
       <CustomPlan key={projectId} project={projectId} plan={initial.commercial_plan} retention={initial.workspace_plan_features?.retention_days} />
       <section className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden min-w-0" aria-labelledby="history-heading">
         <div className="p-4 border-b border-zinc-800/90">

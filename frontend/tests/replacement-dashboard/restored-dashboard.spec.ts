@@ -1583,6 +1583,12 @@ for(const [scenario,message] of [
   const {context,free,renewal,mutations}=await teamBillingBrowser(browser,scenario);
   try{
     await expect(free).toContainText(message);
+    if(scenario==="custom"){
+      const page=free.page();
+      await expect(page.getByTestId("billing-plan-grid").getByRole("button")).toHaveCount(0);
+      await expect(page.getByText("Flex Credit Builder",{exact:true})).toHaveCount(0);
+      await expect(page.getByRole("region",{name:"Custom plan"})).toContainText("Current plan");
+    }
     if(scenario==="reconciliation"){
       await expect(free).not.toContainText("1 Feb 2027");
       await expect(renewal.getByText(/Free event capacity may not restore until/)).toHaveCount(1);
