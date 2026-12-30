@@ -714,7 +714,27 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
             ).fetchone()[0], 0)
         Event.objects.filter(pk=pending.pk).update(status=Event.Status.DELIVERED)
         self.assertEqual(commission_workspace(self.target, **args), "activated")
-        self.assertEqual(commission_workspace(self.target, **args), "refreshed")
+        # A concurrent accept_single_event takes FOR SHARE on the project
+        # before its usage trigger locks the grant. Once refresh holds the
+        # grant, neither project may still be open to a new intake reader.
+        from apps.billing.go_escrow import _target_grant
+
+        checked = []
+        with psycopg.connect(os.environ["HOOKSTRIDE_ESCROW_TEST_DATABASE_URL"]) as intake:
+            def check_order(cursor, allocation, *, seal):
+                result = _target_grant(cursor, allocation, seal=seal)
+                for project_id in scope:
+                    with self.assertRaises(psycopg.errors.LockNotAvailable), intake.transaction():
+                        intake.execute(
+                            "SELECT id FROM hookstride_data.projects WHERE id=%s FOR SHARE NOWAIT",
+                            (project_id,),
+                        )
+                    checked.append(project_id)
+                return result
+
+            with patch("apps.controlplane.go_fleet_commission._target_grant", check_order):
+                self.assertEqual(commission_workspace(self.target, **args), "refreshed")
+        self.assertCountEqual(checked, scope)
         grant = WorkspaceGoAllocation.objects.get(workspace=self.owner)
         self.assertEqual(grant.units, 7)
         with self.target.transaction():
