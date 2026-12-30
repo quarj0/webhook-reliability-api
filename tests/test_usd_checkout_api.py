@@ -235,11 +235,21 @@ class UsdCheckoutTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.data["workspace_team_change"]["renewal_price_changed"])
         foreign = verified_user(email="other@example.com", workspace_name="Other")
-        self.assertNotIn("renewal_price_changed", workspace_team_change(create_test_project(foreign).account_id))
-        BillingRecord.objects.create(
+        foreign_account = create_test_project(foreign).account_id
+        self.assertNotIn("renewal_price_changed", workspace_team_change(foreign_account))
+        later = BillingRecord.objects.create(
             subscription=other, provider="direct", external_id="later-team",
-            plan_code="team", amount_minor=42000, currency="GHS", status="succeeded",
+            plan_code="team", amount_minor=42000, currency="GHS", status="pending",
             occurred_at=timezone.now() + timedelta(days=1),
+        )
+        self.assertNotIn("renewal_price_changed", workspace_team_change(account.pk))
+        later.status = BillingRecord.Status.ABANDONED
+        later.save(update_fields=["status"])
+        self.assertTrue(workspace_team_change(account.pk)["renewal_price_changed"])
+        BillingRecord.objects.create(
+            subscription=other, provider="direct", external_id="new-team",
+            plan_code="team", amount_minor=42000, currency="GHS", status="succeeded",
+            occurred_at=timezone.now() + timedelta(days=2),
         )
         self.assertNotIn("renewal_price_changed", workspace_team_change(account.pk))
 
