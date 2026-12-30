@@ -165,6 +165,7 @@ function BillingManagerContent({
   const renewalEnabled = subscription.auto_renew === true;
   const consentPending = subscription.renewal_consent_pending === true;
   const canOptIn = subscription.auto_renew_available === true && !renewalPending && !consentPending;
+  const showTeamControls = effectivePlan !== "custom" || renewalConfigured || renewalEnabled || consentPending || renewalPending;
   const workspaceRenewalPanel = workspaceTeam?.renewal_price_changed || workspaceTeam?.active || renewalConfigured ||
     downgrade?.state === "reconciliation_pending" ||
     (workspaceTeam && effectivePlan === "free" && canOptIn);
@@ -454,7 +455,7 @@ function BillingManagerContent({
           </div>
         </section>
       )}
-      <DashboardBillingPlans
+      {effectivePlan !== "custom" && <DashboardBillingPlans
         snapshot={initial}
         allowance={allowance}
         features={featureLabels}
@@ -490,7 +491,7 @@ function BillingManagerContent({
           By continuing, you agree to the <Link href="/billing-policy" className="underline">Billing and Refund Policy</Link>
           {" "}and <Link href="/terms" className="underline">Terms of Service</Link>.
         </p>}
-      />
+      />}
       <CustomPlan key={projectId} project={projectId} plan={initial.commercial_plan} retention={initial.workspace_plan_features?.retention_days} />
       <section className="rounded-xl bg-[#111113] border border-zinc-800/90 overflow-hidden min-w-0" aria-labelledby="history-heading">
         <div className="p-4 border-b border-zinc-800/90">
@@ -566,7 +567,7 @@ function BillingManagerContent({
             </div>
           </section>
         )}
-        {workspaceTeam && workspaceRenewalPanel && (
+        {showTeamControls && workspaceTeam && workspaceRenewalPanel && (
           <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3" aria-labelledby="workspace-team-renewal-heading">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">
@@ -621,7 +622,7 @@ function BillingManagerContent({
             )}
           </section>
         )}
-        {!workspaceRenewalPanel && (planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
+        {showTeamControls && !workspaceRenewalPanel && (planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
           <section className="p-5 rounded-xl bg-[#111113] border border-zinc-800/90 space-y-3" aria-labelledby="renewal-heading">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1">

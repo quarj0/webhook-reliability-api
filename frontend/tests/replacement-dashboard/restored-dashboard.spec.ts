@@ -1687,3 +1687,69 @@ test("USD Team optional renewal is bound to one reviewed quote", async ({browser
     expect(mutations.at(-1)?.body).toEqual({quote_id:"11111111-1111-1111-1111-111111111111",renew_team:true});
   } finally { await context.close(); }
 });
+
+test("Approved Custom price requires separate settlement confirmation",async ({browser})=>{
+  const site="https://127.0.0.1:3215";
+  const context=await browser.newContext({ignoreHTTPSErrors:true});
+  try {
+    await context.addCookies([{name:"hookstride_web_session",value:signedFixtureCookie("whrctl_billing_usd_owner_fixture_only"),url:site,httpOnly:true}]);
+    const page=await context.newPage();
+    const id="11111111-1111-1111-1111-111111111111";
+    const offer={id,version:1,usd_cents:25000,event_units:1200000,retention_days:120,project_limit:14,period_days:30};
+    let sent=0;
+    await page.route("**/billing/usd-quote",route=>route.fulfill({json:route.request().method()==="GET"
+      ? {...liveUsdOffers(),custom_offers:[offer]}
+      : {quote_id:id,plan_code:"custom",custom_terms:offer,list_currency:"USD",list_amount_minor:25000,
+        currency:"GHS",amount_minor:297525,monthly_event_quota:1200000,expires_at:new Date(Date.now()+600000).toISOString()}}));
+    await page.route("**/billing/usd-checkout",route=>{
+      expect(route.request().postDataJSON()).toEqual({quote_id:id});
+      sent++;
+      return route.fulfill({status:409,json:{}});
+    });
+    await page.goto(site+"/dashboard?mode=production&section=billing");
+    await page.getByText("Configure Custom",{exact:true}).click();
+    await page.getByText("Review Custom price").click();
+    await expect(page.getByText(/One payment of GHS/)).toBeVisible();
+    expect(sent).toBe(0);
+    await page.getByText("Confirm Custom checkout").click();
+    await expect(page.getByText(/Checkout unconfirmed/)).toBeVisible();
+    expect(sent).toBe(1);
+  } finally {await context.close();}
+});
+
+test("Seven-day Custom retains the 100 dollar price through checkout",async ({browser})=>{
+  const site="https://127.0.0.1:3215";
+  const context=await browser.newContext({ignoreHTTPSErrors:true});
+  try {
+    await context.addCookies([{name:"hookstride_web_session",value:signedFixtureCookie("whrctl_billing_usd_owner_fixture_only"),url:site,httpOnly:true}]);
+    const page=await context.newPage();
+    const id="11111111-1111-1111-1111-111111111111";
+    let attempts=0;
+    await page.route("**/billing/pricing-preview",route=>route.fulfill({json:{
+      ...route.request().postDataJSON(),amount_cents:10000,quote:"test",currency:"USD",
+      payment_available:false,commercial_review_required:true}}));
+    await page.route("**/billing/usd-quote",route=>{
+      if(route.request().method()==="GET") return route.fulfill({json:liveUsdOffers()});
+      expect(route.request().postDataJSON().configuration.retention_days).toBe(7);
+      return route.fulfill({json:{quote_id:id,plan_code:"custom",list_currency:"USD",list_amount_minor:10000,
+        custom_terms:{id,version:1,usd_cents:10000,event_units:1000000,retention_days:7,project_limit:10,period_days:30},
+        currency:"GHS",amount_minor:119010,monthly_event_quota:1000000,expires_at:new Date(Date.now()+600000).toISOString()}});
+    });
+    await page.route("**/billing/usd-checkout",route=>{
+      attempts++;expect(route.request().postDataJSON()).toEqual({quote_id:id});
+      return route.fulfill({status:409,json:{}});
+    });
+    await page.goto(site+"/dashboard?mode=production&section=billing");
+    const card=page.getByRole("region",{name:"Custom plan"});
+    await card.getByText("Configure Custom").click();
+    await card.getByLabel("Retention (days)").selectOption("7");
+    await card.getByText("Calculate estimate").click();
+    await card.getByText("Review Custom price").click();
+    await expect(card).toContainText("7 days of history");
+    await expect(card).toContainText(/USD\s*100.00 for 30 days/);
+    expect(attempts).toBe(0);
+    await card.getByText("Confirm Custom checkout").click();
+    await expect(card.getByText(/Checkout unconfirmed/)).toBeVisible();
+    expect(attempts).toBe(1);
+  } finally {await context.close();}
+});

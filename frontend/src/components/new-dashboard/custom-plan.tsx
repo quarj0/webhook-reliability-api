@@ -1,5 +1,6 @@
 "use client";
 
+import { paystackDestination } from "@/lib/usd-checkout";
 import { RETENTION_OPTIONS } from "@/lib/billing-catalog";
 import { DashboardDate } from "../dashboard-date";
 import { useEffect, useState } from "react";
@@ -131,6 +132,7 @@ export function CustomPlan({project,plan,retention}:{project:string;retention?:n
         <button type="button" aria-expanded={open} className={button} onClick={()=>setOpen(!open)}>{open?"Close":active?"Review capacity":"Configure Custom"}</button>
       </div>
     </div>
+    {open && !active && <ApprovedOffers base={base} project={project}/>}
     {open && <form onSubmit={e=>{e.preventDefault();if(!busy && !estimate) void review();}} className="space-y-4">
       <WorkspaceTerms base={base} retention={retention}/>
       <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -143,7 +145,7 @@ export function CustomPlan({project,plan,retention}:{project:string;retention?:n
             className="mt-1 w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-zinc-100"/>}
         </label>)}
       </fieldset>
-      <p className="text-zinc-400">Estimates require commercial review. Requesting a quote sends these settings to Support without charging you or changing your plan.</p>
+      <p className="text-zinc-400">Custom starts at USD 100 for 30 days. Choose 7–90 days of history at the same base price. Higher delivery capacity requires commercial review.</p>
       {estimate?.line_items && <dl className="space-y-2 rounded-lg border border-zinc-800 bg-[#09090b] p-3">
         {estimate.line_items.filter(item=>item.amount_cents>0).map(item=><div key={item.code} className="flex justify-between gap-2">
           <dt className="text-zinc-400">{itemLabels[item.code]}</dt><dd className="font-mono">{formatMoney("USD",item.amount_cents/100)}</dd>
@@ -154,6 +156,72 @@ export function CustomPlan({project,plan,retention}:{project:string;retention?:n
         {!submitted && <button type="button" disabled={busy} className={button} onClick={submit}>Request Custom quote</button>}
       </div> : <button type="submit" disabled={busy} className={button}>Calculate estimate</button>}
     </form>}
+    {open && estimate && selection.delivery_capacity_per_second===50 && !active &&
+      <ApprovedOffers key={estimate.quote} base={base} project={project}
+        selection={selection} cents={estimate.amount_cents}/>}
     {message && <p role="status" className="text-zinc-300">{message}</p>}
   </section>;
+}
+
+type Offer = {id:string;version:number;event_units:number;project_limit:number;retention_days:number;usd_cents:number;period_days:number};
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+function validOffer(o:Offer) {
+  return o?.version===1 && uuid.test(o.id) && o.period_days===30 &&
+    [o.usd_cents,o.event_units,o.project_limit,o.retention_days].every(n=>Number.isSafeInteger(n)&&n>0);
+}
+function ApprovedOffers({base,project,selection,cents}:{base:string;project:string;selection?:Record<string,number>;cents?:number}) {
+  const [offers,setOffers]=useState<Offer[]>([]);
+  const [review,setReview]=useState<{offer:Offer;id:string;amount:number;expires:number}>();
+  const [message,setMessage]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [pending,setPending]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    if(selection && cents){
+      setOffers([{id:"configuration",version:1,period_days:30,event_units:selection.event_units,
+        retention_days:selection.retention_days,project_limit:selection.workspace_projects,usd_cents:cents}]);
+      return;
+    }
+    fetch(base+"usd-quote",{cache:"no-store",signal:controller.signal}).then(r=>r.ok?r.json():null)
+      .then(data=>{if(Array.isArray(data?.custom_offers)) setOffers(data.custom_offers.filter(validOffer));})
+      .catch(()=>{if(!controller.signal.aborted)setMessage("Could not load approved offers. Reopen Custom to retry.");});
+    return ()=>controller.abort();
+  },[base,selection,cents]);
+  async function quote(offer:Offer) {
+    setBusy(true);setMessage("");setReview(undefined);
+    try {
+      const q=await request(base+"usd-quote",{plan_code:"custom",...(selection?{configuration:selection}:{offer_id:offer.id})});
+      const expires=Date.parse(q.expires_at);
+      if(q.plan_code!=="custom" || q.currency!=="GHS" || q.list_currency!=="USD" ||
+          q.list_amount_minor!==offer.usd_cents || q.monthly_event_quota!==offer.event_units ||
+          !uuid.test(q.quote_id) || !Number.isSafeInteger(q.amount_minor) || q.amount_minor<100 ||
+          !(expires>Date.now()) || !validOffer(q.custom_terms) || Object.entries(offer).some(([k,v])=>!(selection && k==="id") && q.custom_terms?.[k]!==v)) throw Error();
+      setReview({offer,id:q.quote_id,amount:q.amount_minor,expires});
+    } catch {setMessage("Custom checkout requires a workspace without an active paid plan or pending payment. If eligible, refresh your estimate and retry.");}
+    finally {setBusy(false);}
+  }
+  async function confirm() {
+    if(!review || pending || busy) return;
+    if(Date.now()>=review.expires){setReview(undefined);setMessage("Quote expired. Review a fresh price.");return;}
+    setPending(true);
+    try {
+      const url=paystackDestination(await request(base+"usd-checkout",{quote_id:review.id}));
+      if(!url) throw Error();
+      sessionStorage.setItem("hookstride:billing:checkout:"+project,"1");
+      window.location.assign(url);
+    } catch {setMessage("Checkout unconfirmed. Check payment history before trying again.");}
+  }
+  return <>
+    {offers.map(o=><section key={o.id} className="space-y-2 rounded-lg border border-indigo-500/50 bg-[#09090b] p-4">
+      <strong>{selection?"Custom checkout":"Approved Custom offer"} · {formatMoney("USD",o.usd_cents/100)} for 30 days</strong>
+      <p>{o.event_units.toLocaleString()} events · {o.project_limit} projects · {o.retention_days} days of history</p>
+      {review?.offer.id===o.id ? <>
+        <p>One payment of {formatMoney("GHS",review.amount/100)}. No automatic renewal.</p>
+        <p className="text-zinc-400">By continuing, you agree to the <a className="underline" href="/billing-policy">Billing and Refund Policy</a> and <a className="underline" href="/terms">Terms of Service</a>.</p>
+        <button type="button" className={button} disabled={pending||busy} onClick={confirm}>Confirm Custom checkout</button>
+        <button type="button" className="ml-4 text-zinc-300" disabled={pending} onClick={()=>setReview(undefined)}>Cancel</button>
+      </> : <button type="button" className={button} disabled={busy||pending} onClick={()=>quote(o)}>Review Custom price</button>}
+    </section>)}
+    {message && <p role="status">{message}</p>}
+  </>;
 }
