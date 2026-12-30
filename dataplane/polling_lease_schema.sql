@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS hookstride_data.polling_group_leases(
         REFERENCES hookstride_data.polling_credentials(digest,project_id,destination_id,consumer_id)
         ON DELETE CASCADE
 );
+-- Optional for pre-upgrade in-flight rows. The first authorized renewal
+-- derives their fixed cap from the original 60-second expiry.
+ALTER TABLE hookstride_data.polling_group_leases
+    ADD COLUMN IF NOT EXISTS renew_until timestamptz CHECK(isfinite(renew_until));
 REVOKE ALL ON TABLE hookstride_data.polling_group_leases FROM PUBLIC;
 
 
