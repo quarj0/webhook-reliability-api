@@ -54,7 +54,7 @@ _filters = (
 
 class GoHistoryUnavailable(APIException):
     status_code = 503
-    default_detail = "Go delivery history is temporarily unavailable."
+    default_detail = "Delivery history is temporarily unavailable."
 
 
 class AnalyticsWindowTooLarge(APIException):
@@ -66,7 +66,9 @@ class AnalyticsWindowTooLarge(APIException):
 
 class GoHistoryReadOnly(APIException):
     status_code = 409
-    default_detail = "This staging dashboard has read-only access to Go delivery history."
+    default_detail = (
+        "This delivery history is read-only. Event changes are unavailable for this project."
+    )
 
 
 def uses_go_history(project):

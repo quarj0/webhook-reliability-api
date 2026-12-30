@@ -190,7 +190,7 @@ func (s postgresStore) readDeliveryMetrics(ctx context.Context, days int, query 
 		"terminal_success_rate": "Delivered / (delivered + terminally failed).",
 		"billing":               "Read-only measurements. Billing uses accepted-event counters.",
 		"queue_scope":           "Current pending and delivering events, including work older than the window.",
-		"duration":              "The Go worker records pre-dispatch, receiver response and due wait separately.",
+		"duration":              "Delivery timing records pre-dispatch, receiver response and due wait separately.",
 	}
 	return snapshot, nil
 }
