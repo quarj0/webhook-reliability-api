@@ -65,8 +65,6 @@ export function DashboardSidebar({
   projects,
   activeProjectId,
   onSelectProject,
-  activeEnvironment,
-  onSelectEnvironment,
   navSections,
   activeNav,
   onSelectNav,
@@ -138,31 +136,14 @@ export function DashboardSidebar({
           <span className="text-[10px] font-mono uppercase text-zinc-500 block">
             Environment
           </span>
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#09090b] border border-zinc-800">
-            {["Production", "Testing"].map((env) => {
-              const selected = activeEnvironment === env;
-              return (
-                <button
-                  key={env}
-                  type="button"
-                  onClick={() => onSelectEnvironment(env)}
-                  className={`py-1.5 px-2 rounded-md text-[11px] font-mono transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
-                    selected
-                      ? env === "Production"
-                        ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                        : "bg-amber-500/15 text-amber-300 border border-amber-500/30"
-                      : "text-zinc-500 hover:text-zinc-300"
-                  }`}
-                >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      env === "Production" ? "bg-emerald-400" : "bg-amber-400"
-                    }`}
-                  />
-                  {env}
-                </button>
-              );
-            })}
+          <div className="p-1 rounded-lg bg-[#09090b] border border-zinc-800">
+            <div
+              aria-current="true"
+              className="py-1.5 px-2 rounded-md text-[11px] font-mono flex items-center justify-center gap-1.5 bg-amber-500/15 text-amber-300 border border-amber-500/30"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+              Testing
+            </div>
           </div>
         </div>
 
