@@ -4,6 +4,8 @@ export type ChannelRow = {
   kind: ChannelKind;
   eligible: boolean;
   configured: boolean;
+  failure?: boolean;
+  recovery?: boolean;
   enabled: boolean;
 };
 export type ChannelSnapshot = { channels: ChannelRow[] };
@@ -24,8 +26,13 @@ export function parseChannels(value: unknown): ChannelSnapshot | null {
     const kind = channelKind(row.kind);
     const { eligible, configured, enabled } = row;
     if (!kind || found.has(kind) || typeof eligible !== "boolean" || typeof configured !== "boolean" ||
-        typeof enabled !== "boolean" || (enabled && !configured) || (kind === "email" && !configured)) return null;
-    found.set(kind, { kind, eligible, configured, enabled });
+        typeof enabled !== "boolean" || (enabled && !configured)) return null;
+    const { failure, recovery } = row;
+    if (failure === undefined && recovery === undefined) {
+      found.set(kind, { kind, eligible, configured, enabled });
+    } else if (typeof failure === "boolean" && typeof recovery === "boolean") {
+      found.set(kind, { kind, eligible, configured, enabled, failure, recovery });
+    } else return null;
   }
   return { channels: channelKinds.map(kind => found.get(kind)!) };
 }
@@ -63,4 +70,17 @@ export function mergeConfirmedChannel(
   const confirmed = response.channels.find(row => row.kind === kind);
   if (!confirmed) return previous;
   return { channels: previous.channels.map(row => row.kind === kind ? confirmed : row) };
+}
+
+export function parseChannelUpdate(kind: ChannelKind, method: "PATCH" | "PUT", value: unknown) {
+  if (!object(value)) return null;
+  const {failure, recovery, ...rest} = value;
+  if (method === "PATCH" && Object.keys(value).length === 1 && value.remove === true)
+    return {remove: true};
+  if (!("failure" in value || "recovery" in value))
+    return method === "PATCH" ? parseChannelSwitch(value) : parseMultiChannelCredentials(kind, value);
+  if (typeof failure !== "boolean" || typeof recovery !== "boolean") return null;
+  if (method === "PATCH") return Object.keys(rest).length ? null : {failure, recovery};
+  const credentials = parseMultiChannelCredentials(kind, rest);
+  return credentials ? {...credentials, failure, recovery} : null;
 }

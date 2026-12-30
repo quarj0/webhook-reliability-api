@@ -1622,6 +1622,51 @@ for (const scenario of ["missing_free","invalid_free"] as const)
     } finally {await context.close();}
   });
 
+test('independent notification rules survive email removal', async ({page}) => {
+  await page.setViewportSize({width:1366,height:768});
+  const id='11111111-1111-4111-8111-111111111111';
+  const membership={account_id:emptyWorkspaceId,account_name:'Fixture Workspace',role:'owner'};
+  const project={...membership,id,name:'Alert project',slug:'alerts',environment:'production',is_active:true};
+  const email={kind:'email',eligible:true,configured:true,enabled:true,failure:false,recovery:false};
+  const slack={...email,kind:'slack',configured:false,enabled:false};
+  await page.route('**/api/**',route=>route.fulfill({status:404,json:{}}));
+  await page.route('**/api/dashboard/live**',route=>route.fulfill({json:{
+    user:accountFixture().user,projects:[project],memberships:[membership],
+  }}));
+  await page.route('**/api/projects/'+id+'/**',route=>{
+    const request=route.request();
+    const path=new URL(request.url()).pathname;
+    if(request.method()!=='GET'){
+      if(path.endsWith('/channels/email')){
+        expect(request.postDataJSON()).toEqual({remove:true});
+        Object.assign(email,{configured:false,enabled:false});
+      }else{
+        expect(path).toMatch(/channels\/slack$/);
+        const {failure,recovery,...credentials}=request.postDataJSON();
+        expect(Object.keys(credentials)).toEqual(slack.configured?[]:['url']);
+        Object.assign(slack,{configured:true,enabled:true,failure,recovery});
+      }
+    }
+    return route.fulfill({json:path.includes('/channels')?{channels:[email,slack]}:{enabled:false}});
+  });
+  await page.goto('/dashboard?mode=production&section=alerts');
+  await page.getByRole('button',{name:'Add Channel'}).click();
+  await page.getByLabel('Notification destination').fill('https://hooks.slack.com/services/T123/B456/FixtureOnly');
+  await page.getByLabel('Delivery recovery').check();
+  await page.getByLabel('Delivery failure').uncheck();
+  await page.getByRole('button',{name:'Save Channel'}).click();
+  const card=(name:string)=>page.getByRole('heading',{name,exact:true}).locator('../..');
+  await expect(card('Slack')).toContainText('Recovery');
+  await card('Email').getByText('Delete').click();
+  await page.getByRole('button',{name:'Confirm Deletion'}).click();
+  await expect(card('Email')).toHaveCount(0);
+  await card('Slack').getByText('Edit').click();
+  await expect(page.getByLabel('Delivery recovery')).toBeChecked();
+  await page.getByLabel('Delivery failure').check();
+  await page.getByRole('button',{name:'Save Channel'}).click();
+  await expect(card('Slack')).toContainText('Failure');
+  expect(slack.recovery).toBe(true);
+});
 test("USD Team optional renewal is bound to one reviewed quote", async ({browser}) => {
   const {context,page,mutations}=await teamBillingBrowser(browser,"nonrenewing");
   try {
