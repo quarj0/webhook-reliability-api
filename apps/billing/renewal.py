@@ -152,7 +152,7 @@ def workspace_team_change(account_id):
     team = [row for row in paid if row.plan_code == "team"]
     ends = [row.current_period_end for row in team]
     renewals = _workspace_team_renewals(account_id)
-    return {
+    change = {
         "active": bool(team),
         "paid_until": max(ends) if ends and all(ends) else None,
         "renewal_configured": renewals.exists(),
@@ -168,6 +168,21 @@ def workspace_team_change(account_id):
         ).exists(),
         "next_plan": "flex" if any(row.plan_code == "flex" for row in paid) else "free",
     }
+
+    # Consent belongs to the workspace. A later Team purchase on a sibling
+    # project supersedes the old prompt even after that purchase expires.
+    if not (team or change["renewal_configured"] or change["payment_pending"]):
+        requote = BillingRecord.objects.filter(
+            subscription__project__environment="production",
+            subscription__project__account_id=account_id,
+            plan_code="team",
+            status=BillingRecord.Status.SUCCEEDED,
+        ).order_by("-occurred_at", "-created_at", "-pk").values_list(
+            "subscription__metadata__usd_requote", flat=True,
+        ).first()
+        if requote is True:
+            change["renewal_price_changed"] = True
+    return change
 
 
 def cancel_workspace_team_renewal(account_id):

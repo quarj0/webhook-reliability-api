@@ -220,6 +220,29 @@ class UsdCheckoutTests(TestCase):
         self.assertNotIn("renewal_token", sub.metadata)
         self.assertEqual(BillingRecord.objects.count(), 1)
 
+    def test_changed_price_follows_workspace_until_new_team_purchase(self):
+        from apps.billing.renewal import reserve_renewal, workspace_team_change
+        from apps.controlplane.models import ProjectSubscription
+        from apps.webhooks.models import Project
+
+        sub, _ = self.activate_recurring_team()
+        self.rate.return_value = RateObservation(Decimal("12.3"), timezone.now())
+        self.assertIsNone(reserve_renewal(sub.pk))
+        account = self.project.account
+        sibling = Project.objects.create(account=account, name="Sibling", slug="sibling")
+        other, _ = ProjectSubscription.objects.get_or_create(project=sibling)
+        response = self.client.get(f"/control/v1/projects/{sibling.pk}/billing/", secure=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["workspace_team_change"]["renewal_price_changed"])
+        foreign = verified_user(email="other@example.com", workspace_name="Other")
+        self.assertNotIn("renewal_price_changed", workspace_team_change(create_test_project(foreign).account_id))
+        BillingRecord.objects.create(
+            subscription=other, provider="direct", external_id="later-team",
+            plan_code="team", amount_minor=42000, currency="GHS", status="succeeded",
+            occurred_at=timezone.now() + timedelta(days=1),
+        )
+        self.assertNotIn("renewal_price_changed", workspace_team_change(account.pk))
+
     def test_usd_rate_outage_then_same_amount_reserved_once(self):
         from apps.billing.renewal import reserve_renewal
 
