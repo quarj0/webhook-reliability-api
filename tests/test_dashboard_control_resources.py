@@ -181,6 +181,24 @@ class DashboardResourceContractTests(TestCase):
         migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
 
     @override_settings(HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=7)
+    @override_settings(CONTROL_DEFAULT_EVENT_QUOTA=50_000)
+    def test_standard_free_offer_is_independent_of_current_allowance(self):
+        public = self.client.get("/control/v2/billing/catalog/")
+        self.assertEqual(public.status_code, 200, public.content)
+        offer = public.json()["free"]["monthly_event_quota"]
+        self.assertEqual(offer, 50_000)
+        subscription = self.production.subscription
+        for plan, quota in (("free", 1_234), ("team", 250_000)):
+            with self.subTest(plan=plan):
+                self.production.monthly_event_quota = quota
+                self.production.save(update_fields=["monthly_event_quota"])
+                subscription.plan_code = plan
+                subscription.save(update_fields=["plan_code"])
+                response = self.client.get(self.url("billing/"))
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(response.data["free_monthly_event_quota"], offer)
+                self.assertNotEqual(response.data["free_monthly_event_quota"], quota)
+
     def test_billing_catalog_reports_only_configured_resource_limits(self):
         from apps.billing.control_api import _resource_limits_catalog
 
