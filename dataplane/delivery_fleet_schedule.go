@@ -29,6 +29,7 @@ func fleetDeliveryMode(target, pilot, list string) (bool, error) {
 // A bounded page, shared by all delivery slots. A poll may advance only once
 // every project in the page has been offered a slot. No per-tenant goroutines.
 type fleetPageSchedule struct {
+	wake       *deliveryWakeups
 	mu         sync.Mutex
 	workers    []deliveryWorker
 	ready      []bool
@@ -53,6 +54,11 @@ func (s *fleetPageSchedule) replace(workers []deliveryWorker) {
 		s.ready[i] = true
 	}
 	s.cursor, s.visited = 0, 0
+	// Discovery and idle claims run on independent timers. Wake sleeping slots
+	// immediately, while keeping scoped database claims authoritative.
+	if len(workers) > 0 && s.wake != nil {
+		s.wake.signal()
+	}
 }
 
 func (s *fleetPageSchedule) next() (deliveryWorker, int, uint64) {
@@ -140,7 +146,7 @@ func (s *fleetPageSchedule) poll(ctx context.Context, worker deliveryWorker, key
 }
 
 func runCommissionedFleet(ctx context.Context, worker deliveryWorker, key []byte, parallelism int) {
-	scheduler := &fleetPageSchedule{}
+	scheduler := &fleetPageSchedule{wake: newDeliveryWakeups()}
 	pollCtx, cancel := context.WithCancel(ctx)
 	var background sync.WaitGroup
 	background.Go(func() { scheduler.poll(pollCtx, worker, key) })
@@ -149,7 +155,7 @@ func runCommissionedFleet(ctx context.Context, worker deliveryWorker, key []byte
 		background.Go(func() { runFleetScheduledReplay(pollCtx, worker.store) })
 		background.Go(func() { runReplayWorkerReceipt(pollCtx, worker.store.db) })
 	}
-	worker.runClaims(ctx, parallelism, scheduler.runNext)
+	worker.runClaimsWithWakeups(ctx, parallelism, scheduler.runNext, scheduler.wake)
 	cancel()
 	background.Wait()
 }
