@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchProjectAdvancedAnalytics } from "@/lib/backend";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { parseAdvancedAnalytics, isAnalyticsWindow } from "@/lib/advanced-analytics";
+import { boundedDashboardJSON } from "@/lib/bounded-dashboard-json";
 import { sessionToken } from "@/lib/session";
 
 export async function GET(request: NextRequest, {params}: {params: Promise<{projectId:string}>}) {
@@ -17,9 +18,9 @@ export async function GET(request: NextRequest, {params}: {params: Promise<{proj
   const token = await sessionToken();
   if (!token) return reply({detail:"Not authenticated."},401);
   const result = await boundedBackendRead(
-    signal => fetchProjectAdvancedAnalytics(projectId, window, token, signal),
-    async response => parseAdvancedAnalytics(await response.json(), projectId, window),
-    6000,
+    signal => fetchProjectAdvancedAnalytics(projectId, window, token, AbortSignal.any([signal,request.signal])),
+    async response => parseAdvancedAnalytics(await boundedDashboardJSON(response,4*1024*1024), projectId, window),
+    25000,
   );
   if (!result?.ok || !result.data) {
     const status = result && [401,403,404,429].includes(result.status) ? result.status : 503;

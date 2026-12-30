@@ -1,4 +1,5 @@
 import {test,expect} from "@playwright/test";
+import {boundedDashboardJSON} from "../../src/lib/bounded-dashboard-json";
 import {parseAdvancedAnalytics} from "../../src/lib/advanced-analytics";
 import {analyticsSnapshot,analyticsProject,analyticsOtherProject} from "../replacement-dashboard/advanced-analytics-fixture.mjs";
 
@@ -15,4 +16,16 @@ test("main analytics uses exact scoped real histogram receipts and legacy percen
   expect((await request.get(path+"?window=7d")).status()).toBe(401);
   expect((await request.get(path+"?window=7d&window=1h")).status()).toBe(400);
   expect((await request.get(path+"?window=360d")).status()).toBe(400);
+});
+
+test("dashboard JSON rejects declared and streamed oversized receipts before parse @device-independent",async()=>{
+  const cap=1024;
+  let cancelled=false;
+  const tooLarge=new ReadableStream<Uint8Array>({start(controller){controller.enqueue(new Uint8Array(cap+1));},cancel(){cancelled=true;}});
+  expect(await boundedDashboardJSON(new Response(tooLarge),cap)).toBeNull();
+  expect(cancelled).toBe(true);
+  expect(await boundedDashboardJSON(new Response('{"ok":true}',{headers:{"Content-Length":String(cap+1)}}),cap)).toBeNull();
+  expect(await boundedDashboardJSON(new Response('{"ok":true}',{headers:{"Content-Length":"bad"}}),cap)).toBeNull();
+  expect(await boundedDashboardJSON(new Response(new Uint8Array([0xff])),cap)).toBeNull();
+  expect(await boundedDashboardJSON(new Response('{"ok":true}'),cap)).toEqual({ok:true});
 });

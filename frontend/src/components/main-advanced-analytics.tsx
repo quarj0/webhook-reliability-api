@@ -21,7 +21,7 @@ export function MainAdvancedAnalytics({projectId}: {projectId: string}) {
       try {
         const query=new URLSearchParams({window});
         const response=await fetch("/api/projects/"+projectId+"/advanced-analytics?"+query,{
-          credentials:"same-origin",cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(8000)]),
+          credentials:"same-origin",cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(30000)]),
           headers:{Accept:"application/json"},
         });
         if(controller.signal.aborted)return;
