@@ -1,15 +1,17 @@
+import { CopyIconButton } from "@/components/copy-icon-button";
+import { formatInspectorJson } from "@/lib/inspector-json-display";
 import type { DeliveryAttempt } from "@/lib/types";
 import "@/styles/delivery-inspector.css";
 
 export function JsonPanel({ label, value }: { label: string; value: unknown }) {
+  const raw = typeof value === "string" ? value : (JSON.stringify(value ?? {}, null, 2) ?? "{}");
   return (
     <section className="activity-log-panel">
-      <h3>{label}</h3>
-      <pre className="event-json">
-        {typeof value === "string"
-          ? value
-          : JSON.stringify(value ?? {}, null, 2)}
-      </pre>
+      <div className="activity-log-panel-heading">
+        <h3>{label}</h3>
+        <CopyIconButton value={raw} label={"Copy " + label} />
+      </div>
+      <pre className="event-json">{formatInspectorJson(raw)}</pre>
     </section>
   );
 }

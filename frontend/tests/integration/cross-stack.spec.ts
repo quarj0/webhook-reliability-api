@@ -655,7 +655,30 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     "Receiver accepted the signed test.",
   );
   await page.unroute(testStatusRoute);
+  const acceptedDetail = await testDestination.getByRole("link", {
+    name: "View the delivery result",
+  }).getAttribute("href");
+  expect(acceptedDetail).toMatch(/\/events\/[a-f0-9-]{36}$/);
   await testDestination.getByRole("button", { name: "Done" }).click();
+  await page.goto(acceptedDetail!);
+  const payloadPanel = page.locator(".activity-log-panel").filter({
+    has: page.getByRole("heading", { name: "Event payload (redacted)", exact: true }),
+  });
+  await expect(payloadPanel).toBeVisible();
+  const payloadDisplay = await payloadPanel.locator("pre").textContent();
+  expect(payloadDisplay).toBeTruthy();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true, value: {
+        writeText: async (text: string) => { document.body.dataset.payloadCopied = text; },
+      },
+    });
+  });
+  await payloadPanel.getByRole("button", {name: "Copy Event payload (redacted)", exact: true}).click();
+  await expect.poll(() => page.evaluate(() => document.body.dataset.payloadCopied)).toBeTruthy();
+  const original = await page.evaluate(() => document.body.dataset.payloadCopied);
+  expect(JSON.parse(original!)).toEqual(JSON.parse(payloadDisplay!));
+
   // Verify durable backend persistence after a full page reload.
   await projectNavigation.getByRole("link", { name: "Destinations", exact: true }).click();
   await expect(
@@ -669,6 +692,23 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const destinationsList = page.getByRole("region", {
     name: "Your destinations",
   });
+  const destinationIdCell = destinationsList.getByRole("cell").filter({
+    hasText: fixtureURL,
+  });
+  await expect(destinationIdCell).toContainText(createdDestination.destination!.id!);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true, value: {
+        writeText: async (text: string) => { document.body.dataset.endpointCopied = text; },
+      },
+    });
+  });
+  await destinationIdCell.getByRole("button", {
+    name: "Copy destination endpoint ID: CI Receiver", exact: true,
+  }).click();
+  await expect.poll(() => page.evaluate(() => document.body.dataset.endpointCopied))
+    .toBe(createdDestination.destination!.id!);
+
   await expect(
     destinationsList.getByRole("link", { name: /Signature verification/ }),
   ).toHaveCount(0);
