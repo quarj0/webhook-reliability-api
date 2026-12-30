@@ -67,8 +67,8 @@ const LIFECYCLE_STAGES = [
     color: "text-sky-400 border-sky-500/40 bg-sky-500/10",
     title: "Isolated Multi-Tenant Routing",
     detail:
-      "Accepted events route to configured destinations for asynchronous delivery. On credit exhaustion, funded deliveries continue and eligible new events can hold up to 24 hours (202 held).",
-    meta: "Up to 24h credit buffer • No surprise overages",
+      "Accepted events route to configured destinations for asynchronous delivery. Funded deliveries continue when credits run out; new requests may be rejected until allowance is available.",
+    meta: "Funded delivery • No surprise overages",
   },
   {
     id: "retrying",
@@ -335,7 +335,7 @@ export default function HookstrideHomePage() {
             {
               icon: RotateCcw,
               title: "Built-In Resilience & Replay",
-              desc: "Automatic retries, 24-hour credit hold buffers, retained failures, and paid-plan recovery replay.",
+              desc: "Automatic retries, retained failures, and paid-plan recovery replay.",
             },
             {
               icon: Terminal,

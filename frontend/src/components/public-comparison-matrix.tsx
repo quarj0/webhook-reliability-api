@@ -62,7 +62,7 @@ const MATRIX: ComparisonRow[] = [
     capability: "Prepaid / zero-overage billing",
     hookstride: {
       kind: "plan",
-      note: `Flex packs (${flexSummary}); Team $35/mo (250k + bands); Custom from $100/mo; 24h buffer`,
+      note: `Flex packs (${flexSummary}); Team $35/mo (250k + bands); Custom from $100/mo; no automatic postpaid overages`,
     },
     svix: {
       kind: "neutral",

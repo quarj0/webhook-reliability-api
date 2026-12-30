@@ -325,3 +325,10 @@ test("simplified public copy links to the detailed policy in both system themes"
     await expect(page.locator("#credit-hold-send-curl")).toContainText("X-Hookstride-Accept-Held-Events: 1");
   }
 });
+
+test("public marketing does not promise uncommissioned credit holds", async ({ page }) => {
+  for (const path of ["/", "/pricing", "/billing"]) {
+    await page.goto(path);
+    await expect(page.getByText(/credit exhaustion protection for up to|24.hour credit hold buffers|up to 24h credit buffer|bounded credit buffering \(up to 24h\)/i)).toHaveCount(0);
+  }
+});
