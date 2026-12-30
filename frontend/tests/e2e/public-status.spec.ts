@@ -87,8 +87,8 @@ test("public footer shows the production status badge on its dark background in 
   await expect(badge).toHaveAttribute("loading", "lazy");
   await expect(badge).toHaveAttribute("referrerpolicy", "no-referrer");
 
-  await page.getByRole("button", { name: "Switch to dark mode" }).click();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator(".public-shell")).toHaveCSS("color-scheme", "dark");
   await expect(badge).toHaveAttribute(
     "src",
     "https://status.hookstride.com/badge?theme=dark",

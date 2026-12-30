@@ -14,7 +14,7 @@ for (const colorScheme of ["dark", "light"] as const) {
       const result = await page.goto(path);
       expect(result?.status()).toBe(200);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-      const canonical = page.locator('link[rel="canonical"]');
+      const canonical=page.locator('link[rel="canonical"]');
       await expect(canonical).toHaveCount(1);
       expect(new URL((await canonical.getAttribute("href"))!).href).toBe(new URL(path,"https://hookstride.com").href);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2)).toBe(true);

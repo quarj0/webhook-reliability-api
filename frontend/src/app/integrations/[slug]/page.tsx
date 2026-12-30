@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CheckCircle2, ShieldCheck, ArrowLeft } from "lucide-react";
-import { PublicShell } from "@/components/public-shell";
+import { PublicShell } from "@/components/public-redesign-shell";
 import { ProviderLogo } from "@/components/provider-logo";
 import { fixedIntegrationDetails } from "@/lib/public-integration-details";
 import { bundledPublicProviders, canonicalProviderSlug, providerCategory, providerDescription } from "@/lib/provider-directory";

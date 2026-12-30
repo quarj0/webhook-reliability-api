@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { PublicShell } from "@/components/public-shell";
+import { PublicShell } from "@/components/public-redesign-shell";
 import { publicMetadata } from "@/lib/public-metadata";
 import { changelogForOrigin, type ChangelogEntry } from "@/lib/changelog";
 import "./changelog.css";

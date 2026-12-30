@@ -10,7 +10,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
-import { PublicShell } from "@/components/public-shell";
+import { PublicShell } from "@/components/public-redesign-shell";
 import { CurrencyControls, CurrencySettlementNote, DisplayCurrencyProvider, DisplayPrice } from "@/components/public-pricing-currency";
 import { estimatePublicPricing } from "@/lib/public-pricing-estimator";
 

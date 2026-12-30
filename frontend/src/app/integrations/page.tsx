@@ -5,7 +5,7 @@ import { PublicIntegrationDirectory } from "@/components/public-integration-dire
 
 export const metadata: Metadata = publicMetadata(
   "Webhook routing and integrations",
-  "Connect your applications and supported webhook providers through one event routing and delivery layer, with flexible destination rules and fan-out.",
+  "Connect your applications and supported webhook providers through one event routing and delivery layer, with flexible destination rules, fan-out and original JSON or field mapping where available.",
   "/integrations",
 );
 

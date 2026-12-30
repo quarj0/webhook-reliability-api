@@ -6,7 +6,7 @@ import { ArrowRight, Search, X, Layers } from "lucide-react";
 import { type PublicSource } from "@/lib/public-source-catalog";
 import { bundledPublicProviders, providerCategory, providerCategoryLabels, providerDescription } from "@/lib/provider-directory";
 import { ProviderLogo } from "@/components/provider-logo";
-import { PublicShell } from "@/components/public-shell";
+import { PublicShell } from "@/components/public-redesign-shell";
 
 const PAGE_SIZE = 24;
 const featuredOrder = ["stripe", "paystack", "github", "shopify", "resend", "flutterwave", "twilio", "slack", "paypal", "supabase", "vercel", "linear"];
@@ -118,13 +118,18 @@ export function PublicIntegrationDirectory() {
           <p className="text-xs leading-relaxed text-zinc-400">This directory describes provider verification reference metadata. Native connection setup is available only where the exact provider is enabled in your project. Other providers can be verified in your own application before forwarding through the outgoing API. Provider names and marks identify their respective services.</p>
         </section>
 
-        <section id="payload-formats" className="scroll-mt-36 rounded-2xl border border-zinc-800/90 bg-[#111113] p-5">
-          <h2 className="text-base font-semibold text-zinc-100">Bring your own webhook source</h2>
-          <p className="mt-2 text-sm leading-relaxed text-zinc-400">Connect a custom HMAC sender, map and route events, and choose delivery payload formats. Outgoing signatures cover the delivered bytes, not the original request bytes after formatting.</p>
+        <section id="payload-formats" aria-label="Routing and delivery formats" className="scroll-mt-36 rounded-2xl border border-zinc-800/90 bg-[#111113] p-5">
+          <h2 className="text-base font-semibold text-zinc-100">Payload formats and transformations</h2>
+          <p className="mt-2 text-sm leading-relaxed text-zinc-400">Choose supported destination formats: standard envelope, original JSON, or a field map. Field maps use JSON fields and fixed values rather than scripts. Outgoing signatures use the destination’s own signing secret and cover delivered bytes, not the original request bytes after formatting. When Shopify is available in your project, register the webhook URL Hookstride gives you in Shopify.</p>
           <div className="mt-4 flex flex-wrap gap-4 text-xs text-orange-400">
             <Link href="/integrations/custom">Custom HMAC guide →</Link>
             <Link href="/docs#provider-credentials">Provider credentials →</Link>
+            <Link href="/docs#destination-payload-format">See the supported formats and setup.</Link>
             <Link href="/docs#payload-transformation">Delivery formats →</Link>
+          </div>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2">
+            <div><h3 className="text-sm font-semibold text-zinc-100">Atomic outbound fan-out</h3><p className="mt-1 text-xs text-zinc-400">Use the optional outbound fan-out endpoint where supported; each destination has its own delivery lifecycle.</p><Link className="text-xs text-orange-400 underline" href="/docs/reference#endpoint-post-api-v1-events-fanout">Fan-out API →</Link></div>
+            <div><h3 className="text-sm font-semibold text-zinc-100">Destination authentication</h3><p className="mt-1 text-xs text-zinc-400">See the supported request-signing and delivery settings for your destination.</p><Link className="text-xs text-orange-400 underline" href="/docs/reference#endpoint-get-api-v1-destinations-id-delivery">Inspect delivery settings →</Link></div>
           </div>
         </section>
       </main>

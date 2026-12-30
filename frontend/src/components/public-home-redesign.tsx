@@ -13,7 +13,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 
-import { PublicShell } from "@/components/public-shell";
+import { PublicShell } from "@/components/public-redesign-shell";
 import { djangoDocsExamples } from "@/data/django-docs-examples";
 import { CurrencyControls, DisplayCurrencyProvider, DisplayPrice, CurrencySettlementNote } from "@/components/public-pricing-currency";
 import { usePublicPricingOffer, pricingBasisNote } from "@/components/use-public-pricing-offer";
@@ -182,6 +182,7 @@ export default function HookstrideHomePage() {
               <button
                 type="button"
                 onClick={handleCopy}
+                aria-label="Copy code"
                 className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1 font-mono text-[11px] text-zinc-300 hover:bg-zinc-800 cursor-pointer"
               >
                 {copied ? (
@@ -309,7 +310,7 @@ export default function HookstrideHomePage() {
 
         <section className="space-y-5 border-t border-zinc-800/80 py-16">
           <h2 id="native-sources-heading" className="text-2xl font-semibold text-zinc-100">Explore the 100+ provider catalog</h2>
-          <p className="text-sm text-zinc-400">Provider availability depends on the project's runtime and plan. Browse setup and verification guidance for your source.</p>
+          <p className="text-sm text-zinc-400">Provider availability depends on the project's runtime and plan. Browse setup and verification guidance for your source. Check Connections in your project for Shopify availability.</p>
           <Link className="font-mono text-orange-400 underline" href="/integrations">Browse integrations →</Link>
           <p><Link className="text-xs text-orange-400 underline" href="/integrations#payload-formats">See the destination payload format</Link></p>
         </section>

@@ -3,7 +3,7 @@ import Link from "next/link";
 const groups = [
   { title: "Product", links: [["/how-it-works", "Webhook infrastructure"], ["/integrations", "Integrations"], ["/pricing", "Pricing"], ["/use-cases", "Use cases"], ["/compare", "Compare"]] },
   { title: "Tools & references", links: [["/docs", "Documentation"], ["/docs/cli", "CLI & console"], ["/docs/sdks", "Language SDKs"], ["/docs/reference", "API reference"], ["/tools", "Developer tools"], ["/security", "Security model"], ["/docs/performance", "Performance"]] },
-  { title: "Learn", links: [["/docs#quickstart", "Quickstart"], ["/docs#send-events", "Send webhooks"], ["/docs#receive-webhooks", "Receive webhooks"], ["/docs#authentication", "Authentication & API keys"], ["/docs#payload-transformation", "Routing & transformations"], ["/billing-policy", "Billing & continuity"]] },
+  { title: "Learn", links: [["/docs#quickstart", "Quickstart"], ["/docs#send-events", "Send webhooks"], ["/docs#receive-webhooks", "Receive webhooks"], ["/docs#authentication", "Authentication & API keys"], ["/docs#payload-transformation", "Routing & transformations"]] },
   { title: "Resources", links: [["/changelog", "Changelog"], ["/support", "Contact support"], ["https://discord.gg/G9TPsSbcrf", "Discord community"], ["https://status.hookstride.com/", "Service status"]] },
   { title: "Legal & compliance", links: [["/terms", "Terms of Service"], ["/privacy", "Privacy Policy"], ["/billing-policy", "Billing & refunds"], ["/acceptable-use", "Acceptable use"], ["/cookies", "Cookies & storage"], ["/data-processing", "Data Processing Addendum"], ["/subprocessors", "Subprocessors"], ["/security-policy", "Security & vulnerability reporting"]] },
 ] as const;
@@ -19,6 +19,7 @@ export function PublicFooter({ compact = false, versionLabel, overviewHref }: { 
               <img src="/mark.svg" alt="" width={28} height={28} className="h-7 w-7 rounded-lg" />
               <span>Hookstride<span className="text-[#ff8b65]">.</span></span>
             </Link>
+            <iframe src="https://status.hookstride.com/badge?theme=dark" title="Hookstride production status" width={250} height={30} loading="lazy" referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups" style={{ display:"block", border:0, colorScheme:"normal", maxWidth:"100%", marginTop:12, flexShrink:0 }} />
             <p className="mt-2 text-zinc-400">© {new Date().getFullYear()} Hookstride. All rights reserved.</p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-zinc-400">

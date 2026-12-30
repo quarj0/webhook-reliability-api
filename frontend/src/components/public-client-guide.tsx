@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { PublicShell } from "@/components/public-shell";
+import { PublicShell } from "@/components/public-redesign-shell";
 import { CopyIconButton } from "@/components/copy-icon-button";
 
 export function PublicClientGuide({title, description, children}: {title:string;description:string;children:ReactNode}) {
