@@ -2,7 +2,7 @@ name: Independent reliability monitor checks
 
 on:
   push:
-    branches: ['**']
+    branches: ["**"]
     paths:
       - 'ops/reliability/cloudflare/**'
       - 'ops/operator/**'
@@ -25,7 +25,7 @@ jobs:
       run:
         working-directory: ops/reliability/cloudflare
     env:
-      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_SEND_METRICS: "false"
     steps:
       - name: Verify disposable GitHub-hosted runner
         working-directory: ${{ github.workspace }}
@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: "24"
           cache: npm
           cache-dependency-path: ops/reliability/cloudflare/package-lock.json
       - name: Configure temporary Wrangler paths

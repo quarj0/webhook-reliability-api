@@ -1,0 +1,3 @@
+# Incoming route capability UI
+
+Based on the current merged IncomingRoutesView API: Shopify accepts only * or shopify.event; Go-managed custom sources accept event type matching without JSON path selectors; existing supported Django sources can use optional path/value matches. Reference routing is separate. The UI selects fields by actual source metadata, clears previous draft routing values when switching or creating a source, and guards submission using the same scoped capability logic. No unsupported multi-condition or transformation editor is advertised. This PR is stacked on #381 to retain its customer-facing connection copy. Actual browser interaction and hosted validation remain necessary.

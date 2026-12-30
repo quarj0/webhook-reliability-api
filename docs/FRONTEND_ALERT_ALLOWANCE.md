@@ -1,0 +1,3 @@
+# Configurable included notification allowance UI
+
+Stacked on #404 and consumes #405's additive alerts_per_hour field and owner-only PATCH to the existing alert settings endpoint. Older backend responses omit the field; the selector stays hidden. Changes are independent of terminal/recovery opt-ins, and ambiguous writes require refresh. Shared limit is 1–5 included reservations per UTC hour, not a guarantee of arrival times. No extra provider, purchase or commercial entitlement advertised. Run combined frontend CI, owner/non-owner tests, legacy/new backend compatibility and synthetic hosted acceptance before release.

@@ -1,8 +1,10 @@
-import { DocsCopyGlyph } from "@/components/docs-copy-glyph";
+import { DocsCodeBlock as CodeBlock } from "@/components/docs-code-block";
 import type { Metadata } from "next";
+import { ArrowRight, ExternalLink, ShieldCheck } from "lucide-react";
 import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 import { DocsShell } from "@/components/docs-shell";
+import { DocsWorkbench } from "@/components/docs-workbench";
 import { DocsFooter } from "@/components/docs-footer";
 import { ReferenceContent } from "@/components/docs-reference-content";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
@@ -11,12 +13,12 @@ import { languageSdkExamples, languageSdkSetup } from "@/data/language-sdk-examp
 
 export const metadata: Metadata = publicMetadata(
   "Developer documentation",
-  "Send your first webhook, verify HMAC signatures, and configure destination payload formats and incoming connections with Hookstride.",
+  "Hookstride documentation for signed webhook event delivery, retries, security and project setup.",
   "/docs",
 );
 
-const receiver = `curl -X POST 'https://api.example.com/api/v1/endpoints/' \\
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
+const receiver = `curl -X POST 'https://api.example.com/control/v2/projects/PROJECT_UUID/destinations/' \\
+  -H "Authorization: Bearer $HOOKSTRIDE_CONTROL_TOKEN" \\
   -H "Content-Type: application/json" \\
   -d '{"name":"Task notifications","url":"https://your-app.example.com/webhooks/hookstride"}'`;
 function productionExample(
@@ -26,18 +28,6 @@ function productionExample(
   return djangoDocsExamples[id].replaceAll("__HOOKSTRIDE_BASE_URL__", baseUrl);
 }
 
-function CodeBlock({ id, children }: { id: string; children: string }) {
-  return (
-    <pre className="guide-code">
-      <code id={id}>{children}</code>
-    </pre>
-  );
-}
-function SdkCopyButton({ target, label }: { target: string; label: string }) {
-  return (
-    <button type="button" className="mini-copy docs-copy-icon" data-copy-target={target} aria-label={label}><DocsCopyGlyph /></button>
-  );
-}
 function SectionHead({
   kicker,
   title,
@@ -57,127 +47,77 @@ function SectionHead({
     </div>
   );
 }
+const API_SCOPES = [
+  ["events:write", "Send webhook events"],
+  ["events:read", "Read events and delivery history"],
+  ["events:replay", "Replay failed or historical events"],
+  ["destinations:read", "View destinations"],
+  ["destinations:write", "Create and update destinations"],
+  ["sources:read", "View inbound sources"],
+  ["sources:write", "Create and update inbound sources"],
+  ["routes:read", "View routing rules"],
+  ["routes:write", "Manage routing rules and bindings"],
+  ["metrics:read", "View delivery and intake metrics"],
+  ["alerts:read", "View alerts"],
+  ["alerts:write", "Manage alerts"],
+  ["usage:read", "View project and quota usage"],
+] as const;
+
 export default async function DocsPage() {
   const baseUrl = await docsApiBaseUrl();
   return (
     <DocsShell reference>
-      <main id="main" className="hs-docs-main">
-        <section id="overview" className="hero">
-          <div className="hero-copy">
-            <div className="eyebrow">
-              <span className="eyebrow-line" /> BUILD WITHOUT THE DELIVERY
-              HEADACHE
-            </div>
-            <h1>
-              Every event.
-              <br />
-              <em>Accounted for.</em>
-            </h1>
-            <p>
-              From device alerts and task updates to notification triggers and
-              bookings: send an event with one API request. Hookstride signs
-              outgoing requests, retries eligible failures, and records delivery
-              attempts. Receivers must handle duplicates.
-            </p>
-            <div className="hero-actions">
-              <Link className="btn-primary" href="/login">
-                Create free account <span aria-hidden="true">→</span>
-              </Link>
-              <Link className="btn-outline" href="/how-it-works">
-                What is Hookstride? <span aria-hidden="true">↗</span>
-              </Link>
-            </div>
-            <div className="hero-features">
-              <span>
-                <b>✓</b> HMAC signing
-              </span>
-              <span>
-                <b>✓</b> Automatic retries
-              </span>
-              <span>
-                <b>✓</b> Event replay
-              </span>
-            </div>
+      <main id="main" className="max-w-5xl space-y-16">
+        <section id="overview" className="space-y-6 scroll-mt-24">
+          <div className="inline-flex items-center gap-2 rounded-full border border-indigo-500/25 bg-orange-500/10 px-3 py-1 font-mono text-[11px] text-orange-300">
+            Developer Documentation
           </div>
-          <div className="hero-art" aria-hidden="true">
-            <div className="art-orbit orbit-one" />
-            <div className="art-orbit orbit-two" />
-            <div className="art-card art-event">
-              <span className="art-kicker">01 / EVENT ACCEPTED</span>
-              <span className="art-event-name">task.updated</span>
-              <span className="art-mini">POST /api/v1/events/</span>
-            </div>
-            <div className="art-connector">
-              <i />
-              <i />
-              <i />
-            </div>
-            <div className="art-card art-delivered">
-              <span className="art-success">● 200 OK</span>
-              <span>Webhook delivered</span>
-              <small>Signed · Attempt 1 · 110 ms</small>
-            </div>
-            <span className="art-plus plus-one">+</span>
-            <span className="art-plus plus-two">+</span>
+          <h1 className="text-4xl font-bold tracking-tight text-zinc-50 sm:text-5xl">
+            Every event. <span className="text-orange-400">Accounted for.</span>
+          </h1>
+          <p className="max-w-2xl text-sm leading-relaxed text-zinc-400 sm:text-base">
+            Send events or verify incoming webhooks from supported sources. Hookstride persists accepted events, signs outgoing requests with HMAC-SHA256, retries eligible failures, and records every attempt. Receivers must handle duplicates.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href="/login?signup=1"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-orange-500 px-4 py-2 text-xs font-medium text-white hover:bg-orange-400"
+            >
+              Create free account <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+            <Link
+              href="/docs/reference"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-[#111113] px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-900"
+            >
+              API Reference <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
+            </Link>
+          </div>
+          <div className="inline-flex flex-wrap items-center gap-3 rounded-xl border border-zinc-800 bg-[#111113] px-4 py-2.5">
+            <span className="font-mono text-[10px] uppercase text-zinc-500">Base URL</span>
+            <code id="base-url" className="font-mono text-xs text-emerald-300">{baseUrl}</code>
           </div>
         </section>
-        <div className="main-inner">
-          <section className="intro-strip" aria-label="Service details">
-            <div>
-              <span className="strip-label">BASE URL</span>
-              <code id="base-url">{baseUrl}</code>
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="base-url"
-                aria-label="Copy base URL"
-              ><DocsCopyGlyph /></button>
-            </div>
-          </section>
-          <section className="doc-section" id="concepts">
-            <SectionHead kicker="BEFORE YOU BUILD" title="What is Hookstride?">
-              One transport and retry layer for application events—not a product
-              tied to payments, framework, or industry.
-            </SectionHead>
-            <div className="guide-grid">
-              <article className="info-card">
-                <span className="kicker">WHAT</span>
-                <h3>Webhook delivery infrastructure</h3>
-                <p>
-                  Hookstride accepts custom events such as
-                  sensor.temperature.high, message.created or task.updated,
-                  stores them, and delivers signed HTTP POST requests to your
-                  registered destinations. Eligible failures are retried and
-                  attempts are recorded.
-                </p>
-              </article>
-              <article className="info-card">
-                <span className="kicker">WHY</span>
-                <h3>Receivers are not always available</h3>
-                <p>
-                  When a downstream service times out or returns a transient
-                  error, you should not need to build your own queue, retry
-                  scheduler, and delivery dashboard.
-                </p>
-              </article>
-            </div>
-            <div className="guide-flow" aria-label="Webhook event flow">
-              <span>
-                <strong>Your backend</strong>
-                <small>Creates the event</small>
-              </span>
-              <b aria-hidden="true">→</b>
-              <span>
-                <strong>Hookstride</strong>
-                <small>Persists, signs and retries</small>
-              </span>
-              <b aria-hidden="true">→</b>
-              <span>
-                <strong>Receiver</strong>
-                <small>Verifies and processes</small>
-              </span>
-            </div>
-            <p className="muted-caption">
+
+        <DocsWorkbench baseUrl={baseUrl} />
+
+        {/* Concepts */}
+        <section id="concepts" className="space-y-4 scroll-mt-24">
+          <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">
+            What is Hookstride?
+          </h2>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            {[
+              ["Your backend", "Commits state and submits the event with an Idempotency-Key."],
+              ["Hookstride", "Persists durably, signs with HMAC-SHA256, retries, and logs attempts."],
+              ["Receiver", "Verifies the raw body signature and handles duplicates safely."],
+            ].map(([title, desc]) => (
+              <div key={title} className="rounded-xl border border-zinc-800/90 bg-[#111113] p-4">
+                <h3 className="text-sm font-semibold text-zinc-100">{title}</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">{desc}</p>
+              </div>
+            ))}
+          </div>
+            <p className="text-xs leading-relaxed text-zinc-400">
               <strong>Your responsibility:</strong> decide when events happen,
               create or choose receiving endpoints, verify delivery signatures,
               and process events idempotently.{" "}
@@ -187,8 +127,9 @@ export default async function DocsPage() {
                 Read the plain-English explanation →
               </Link>
             </p>
-          </section>
-          <section className="doc-section" id="event-use-cases">
+        </section>
+
+        <section className="doc-section docs-guide-content" id="event-use-cases">
             <SectionHead
               kicker="APPLICATION EVENTS"
               title="Use Hookstride for events across your systems"
@@ -243,8 +184,8 @@ export default async function DocsPage() {
               handles signed delivery and retries; receiving applications verify
               signatures and safely handle repeated deliveries.
             </p>
-          </section>
-          <section className="doc-section" id="quickstart">
+        </section>
+        <section className="doc-section docs-guide-content" id="quickstart">
             <SectionHead kicker="GET STARTED" title="Send your first signed webhook">
               The core flow for sending your first signed webhook. You own the
               receiver and its business logic.
@@ -294,7 +235,7 @@ export default async function DocsPage() {
                 with your receiver; use it to{" "}
                 <a href="#receive-webhooks">verify the signature</a> on the raw request body.
               </p>
-              <CodeBlock id="guide-quickstart-curl">
+              <CodeBlock id="guide-quickstart-curl" copyLabel="Copy quickstart cURL example">
                 {productionExample("guide-send-curl", baseUrl)}
               </CodeBlock>
               <h3>Confirm delivery</h3>
@@ -311,37 +252,24 @@ export default async function DocsPage() {
                 uses this destination’s signing secret.
               </p>
             </div>
-          </section>
-          <section className="doc-section" id="cli-console">
-            <SectionHead
-              kicker="DEVELOPER TOOLS"
-              title="CLI & interactive console"
-            >
-              Inspect projects and deliveries from your terminal.
-            </SectionHead>
-            <div className="info-card">
+        </section>
+
+          <section className="space-y-4 scroll-mt-24" id="cli-console">
+            <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">CLI &amp; interactive console</h2>
+            <p className="text-xs leading-relaxed text-zinc-400">Manage projects, inspect deliveries and automate tasks from your terminal. For installation, credentials, command reference and compatibility, <Link href="/docs/cli" className="guide-link">read the dedicated CLI documentation →</Link>.</p>
+            <div className="overflow-hidden rounded-xl border border-zinc-800 bg-[#111113]">
+              <div className="border-b border-zinc-800 bg-[#0c0c0e] px-4 py-2 font-mono text-[11px] text-zinc-400">Published CLI 1.2.0 · API v1 &amp; v2 · authenticate with a Control token</div>
+              <div className="space-y-3 p-4">
               <h3 className="guide-subheading">
-                Install{" "}
-                <button
-                  type="button"
-                  className="mini-copy docs-copy-icon"
-                  data-copy-target="guide-cli-install"
-                  aria-label="Copy CLI install command"
-                ><DocsCopyGlyph /></button>
+                Install
               </h3>
-              <CodeBlock id="guide-cli-install">
-                {"uv tool install hookstride-cli"}
+              <CodeBlock id="guide-cli-install" copyLabel="Copy CLI install command">
+                {'uv tool install hookstride-cli'}
               </CodeBlock>
               <h3 className="guide-subheading">
-                CLI: run a command{" "}
-                <button
-                  type="button"
-                  className="mini-copy docs-copy-icon"
-                  data-copy-target="guide-cli-commands"
-                  aria-label="Copy CLI commands"
-                ><DocsCopyGlyph /></button>
+                CLI: run a command
               </h3>
-              <CodeBlock id="guide-cli-commands">
+              <CodeBlock id="guide-cli-commands" copyLabel="Copy CLI commands">
                 {[
                   "printf 'Control token: '",
                   "read -rs HOOKSTRIDE_CONTROL_TOKEN",
@@ -353,15 +281,9 @@ export default async function DocsPage() {
                 ].join("\n")}
               </CodeBlock>
               <h3 className="guide-subheading">
-                Interactive console{" "}
-                <button
-                  type="button"
-                  className="mini-copy docs-copy-icon"
-                  data-copy-target="guide-console-commands"
-                  aria-label="Copy console commands"
-                ><DocsCopyGlyph /></button>
+                Interactive console
               </h3>
-              <CodeBlock id="guide-console-commands">
+              <CodeBlock id="guide-console-commands" copyLabel="Copy console commands">
                 {[
                   "hookstride --env production console",
                   "auth login",
@@ -373,62 +295,49 @@ export default async function DocsPage() {
               </CodeBlock>
               <p className="muted-caption">
                 Use a <strong>Control API token</strong> from your dashboard,
-                not a webhook API key. CLI 1.2.0 defaults to API v1 for production and API v2 when{" "}
-                <code>--env dev</code> selects development. Override the API version with{" "}
-                <code>--api-version v1</code> or <code>--api-version v2</code> only when the selected origin supports it. The CLI does not switch versions on errors. The console
+                not a webhook API key. The CLI defaults to production;{" "}
+                <code>--env dev</code> selects development. The console
                 prompt shows <code>[production]</code> or{" "}
-                <code>[production:project-id]</code>. Install from PyPI using
-                the command above to install the latest release; use <code>uv tool upgrade hookstride-cli</code> to upgrade. For reproducible builds, optionally pin <code>hookstride-cli==1.2.0</code>. Check development API v2 readiness with{" "}
-                <code>hookstride --env dev --api-version v2 status</code>.
+                <code>[production:project-id]</code>. CLI 1.2.0 defaults to API v1 in production and API v2 in development. Use <code>--api-version v1</code> or <code>--api-version v2</code> with a compatible origin. <Link href="/docs/cli#v2-development" className="guide-link">See the v2 development instructions</Link>.
               </p>
-            </div>
-          </section>
-          <section className="doc-section" id="language-sdks" aria-labelledby="language-sdks-heading">
-            <div className="section-heading">
-              <div>
-                <span className="section-overline">DEVELOPER TOOLS</span>
-                <h2 id="language-sdks-heading">Language SDKs</h2>
-                <p>
-                  Submit events from your backend and verify signed deliveries at your receiver.
-                </p>
               </div>
             </div>
-            <p>
-              Choose a language for installation, setup, and a first event example.
-              For an SDK installed from source, clone the repository once.
-            </p>
+          </section>
+          <section className="space-y-4 scroll-mt-24" id="language-sdks" aria-labelledby="language-sdks-heading">
+            <h2 id="language-sdks-heading" className="text-2xl font-semibold tracking-tight text-zinc-100">Language SDKs</h2>
+            <p className="text-xs leading-relaxed text-zinc-400">Use the language-specific installation and compatibility instructions for your application. <Link href="/docs/sdks" className="guide-link">Read the dedicated SDK documentation →</Link> for all eight languages, sending, signature verification and release compatibility.</p>
+            <p className="text-xs text-zinc-400">Clone <code className="font-mono text-zinc-200">quarj0/hookstride-sdks</code> once for source-installed SDKs.</p>
             <h3 className="guide-subheading">
-              Get the SDK source{" "}
-              <SdkCopyButton target="sdk-source-clone" label="Copy SDK source checkout commands" />
+              Get the SDK source
             </h3>
-            <CodeBlock id="sdk-source-clone">{`git clone https://github.com/quarj0/hookstride-sdks.git\ncd hookstride-sdks`}</CodeBlock>
+            <CodeBlock id="sdk-source-clone" copyLabel="Copy SDK source checkout commands">{`git clone https://github.com/quarj0/hookstride-sdks.git\ncd hookstride-sdks`}</CodeBlock>
             <p>
               Set <code>HOOKSTRIDE_API_KEY</code> to your project delivery key and use
               a destination ID from the same project. Keep the key on your server.
             </p>
+            <div className="space-y-2.5">
             {languageSdkExamples.map(({ id, name, runtime, code }) => {
               const setup = languageSdkSetup[id];
               return (
-                <details className="guide-framework" key={id} id={`sdk-${id}`}>
-                  <summary>{name}</summary>
-                  <p>{runtime}. {setup.note}</p>
+                <article className="docs-sdk-card min-w-0 rounded-xl border border-zinc-800/90 bg-[#111113] scroll-mt-24" key={id} id={`sdk-${id}`}>
+                  <h3 className="px-4 py-3 text-sm font-semibold text-zinc-100"><span>{name}</span> <span className="ml-2 font-mono text-[11px] font-normal text-zinc-500">{runtime}</span></h3>
+                  <div className="space-y-3 border-t border-zinc-800/80 bg-[#0c0c0e] p-4">
+                  <p className="text-xs text-zinc-400">{setup.note}</p>
                   {setup.commands.map(([label, command], index) => {
                     const target = id === "go" ? "sdk-install-go" : `sdk-install-${id}-${index}`;
                     return (
                       <div key={label}>
-                        <h3 className="guide-subheading">
-                          {label}{" "}
-                          <SdkCopyButton target={target} label={`Copy ${name} ${label.toLowerCase()} command`} />
-                        </h3>
-                        <CodeBlock id={target}>{command}</CodeBlock>
+                        <h4 className="guide-subheading">
+                          {label}
+                        </h4>
+                        <CodeBlock id={target} copyLabel={`Copy ${name} ${label.toLowerCase()} command`}>{command}</CodeBlock>
                       </div>
                     );
                   })}
-                  <h3 className="guide-subheading">
-                    Send an event{" "}
-                    <SdkCopyButton target={`sdk-example-${id}`} label={`Copy ${name} example`} />
-                  </h3>
-                  <CodeBlock id={`sdk-example-${id}`}>{code}</CodeBlock>
+                  <h4 className="guide-subheading">
+                    Send an event
+                  </h4>
+                  <CodeBlock id={`sdk-example-${id}`} copyLabel={`Copy ${name} example`}>{code}</CodeBlock>
                   <p>
                     <Link className="guide-link" href={`https://github.com/quarj0/hookstride-sdks/tree/main/sdk/${id}`}>
                       {name} source on GitHub
@@ -440,9 +349,11 @@ export default async function DocsPage() {
                       </Link>
                     </>}
                   </p>
-                </details>
+                  </div>
+                </article>
               );
             })}
+            </div>
             <p>Prefer to call the API directly? See the{" "}
               <Link className="guide-link" href="/docs#quickstart">HTTP quickstart</Link>.
             </p>
@@ -452,261 +363,40 @@ export default async function DocsPage() {
               <Link className="guide-link" href="/docs#receive-webhooks">signature verification</Link>.
             </p>
           </section>
-          <section className="doc-section" id="send-events">
-            <SectionHead
-              kicker="SENDING"
-              title="Send an event from your backend"
-            >
-              Your server calls Hookstride after the business action succeeds.
-              Keep credentials out of the browser and mobile app.
-            </SectionHead>
-            <div className="info-card">
-              <h3>Before you send</h3>
-              <p>
-                Create a destination under{" "}
-                <Link className="guide-link" href="/dashboard">
-                  Destinations
-                </Link>
-                . Save the returned endpoint UUID and signing secret. Then
-                create an API key under{" "}
-                <Link className="guide-link" href="/dashboard">
-                  API keys
-                </Link>
-                .
-              </p>
-              <p>
-                Set <code>HOOKSTRIDE_API_KEY</code> and{" "}
-                <code>HOOKSTRIDE_ENDPOINT_ID</code> in your server&apos;s
-                environment. The endpoint UUID identifies which destination
-                receives this event; it is different from your API key.
-              </p>
-            </div>
-            <h3 className="guide-subheading">
-              cURL: create a receiver destination{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="code-receiver"
-                aria-label="Copy receiver cURL example"
-              ><DocsCopyGlyph /></button>
-            </h3>
-            <CodeBlock id="code-receiver">
-              {receiver.replaceAll("https://api.example.com", baseUrl)}
-            </CodeBlock>
-            <h3 className="guide-subheading">
-              cURL: send a booking-confirmed event{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-send-curl"
-                aria-label="Copy sending cURL example"
-              ><DocsCopyGlyph /></button>
-            </h3>
-            <CodeBlock id="guide-send-curl">
-              {productionExample("guide-send-curl", baseUrl)}
-            </CodeBlock>
-            <div className="info-card">
-              <h3>Send to multiple destinations (optional)</h3>
-              <p>
-                Use <code>POST /api/v1/events/fanout/</code> to notify two or
-                more destinations. Each destination can have its own event type
-                and payload, even when both destinations use the same URL. You
-                can also send the same event to every destination with
-                <code> endpoints</code>, <code>event_type</code> and
-                <code> payload</code>. Supply an <code>Idempotency-Key</code>.
-                Each recipient gets an independently retried event and consumes
-                one event from the existing allowance. Invalid destinations or
-                insufficient quota reject the whole request.
-              </p>
-              <p>
-                <strong>
-                  Example 1: Same event and payload for all destinations
-                </strong>
-              </p>
-              <CodeBlock id="guide-send-fanout-shared">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify-all' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
-              <p>
-                <strong>
-                  Example 2: Different event and payload for each destination
-                </strong>
-              </p>
-              <CodeBlock id="guide-send-fanout">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-and-alert-AL-100' -d '{"deliveries":[{"endpoint":"DESTINATION_UUID_1","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}},{"endpoint":"DESTINATION_UUID_2","event_type":"device.alert","payload":{"device_id":"AL-100"}}]}'`}</CodeBlock>
-            </div>
-            <h3 className="guide-subheading">
-              cURL: task collaboration event{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-send-task"
-                aria-label="Copy task update cURL example"
-              ><DocsCopyGlyph /></button>
-            </h3>
-            <CodeBlock id="guide-send-task">{`curl -X POST '${baseUrl}/api/v1/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: task-T-104-updated' -d '{"endpoint":"DESTINATION_UUID","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}'`}</CodeBlock>
-            <h3 className="guide-subheading">
-              cURL: IoT gateway alert{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-send-sensor"
-                aria-label="Copy IoT event cURL example"
-              ><DocsCopyGlyph /></button>
-            </h3>
-            <CodeBlock id="guide-send-sensor">{`curl -X POST '${baseUrl}/api/v1/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: alert-SENSOR-7-20261103' -d '{"endpoint":"DESTINATION_UUID","event_type":"sensor.temperature.high","payload":{"device_id":"SENSOR-7","temperature_c":42.8}}'`}</CodeBlock>
-            <h3 className="guide-subheading">
-              Python backend (FastAPI, Django or other services){" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-send-python"
-                aria-label="Copy Python backend example"
-              ><DocsCopyGlyph /></button>
-            </h3>
-            <CodeBlock id="guide-send-python">
-              {productionExample("guide-send-python", baseUrl)}
-            </CodeBlock>
-            <h3 className="guide-subheading">
-              JavaScript / Node.js backend{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-send-javascript"
-                aria-label="Copy JavaScript backend example"
-              ><DocsCopyGlyph /></button>
-            </h3>
-            <CodeBlock id="guide-send-javascript">
-              {productionExample("guide-send-javascript", baseUrl)}
-            </CodeBlock>
-            <p className="muted-caption">
-              Call these examples only after the business state is committed.
-              For critical events, use a durable outbox in your own database so
-              a temporary network failure while calling Hookstride can be
-              retried safely.
-            </p>
-          </section>
-          <section className="doc-section" id="receive-webhooks">
-            <SectionHead
-              kicker="RECEIVING"
-              title="Build the destination that gets the webhook"
-            >
-              Hookstride sends signed HTTP POST requests to a URL you control.
-              The destination is a receiving route—not your homepage or
-              Hookstride&apos;s API.
-            </SectionHead>
-            <div className="info-card">
-              <h3>Example: an online store receiver</h3>
-              <p>
-                If your website is <code>shop.example</code>, you might
-                implement{" "}
-                <code>https://api.shop.example/webhooks/hookstride/</code> in
-                your backend. This is an illustrative URL: Hookstride cannot
-                create the route in your application.
-              </p>
-              <p>
-                When registering a destination, save its{" "}
-                <strong>one-time signing secret</strong> on the receiving server
-                as <code>HOOKSTRIDE_SIGNING_SECRET</code>. This secret is{" "}
-                <strong>not</strong> your project API key.
-              </p>
-            </div>
-            <h3 className="guide-subheading">FastAPI / Python receiver example</h3>
-              <p>
-                Install FastAPI and an ASGI server, then add this route to your app.
-                This verification example intentionally returns HTTP 503 until you
-                implement a durable, unique-ID receipt store and background processor.
-                Acknowledge with 2xx only after the event is safely persisted.
-              </p>
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-receive-fastapi"
-                aria-label="Copy FastAPI receiver"
-              ><DocsCopyGlyph /></button>
-              <CodeBlock id="guide-receive-fastapi">
-                {productionExample("guide-receive-fastapi", baseUrl)}
-              </CodeBlock>
-            <details className="guide-framework" id="django-receiver-example">
-              <summary>Django / Python receiver example</summary>
-            <h3 className="guide-subheading">
-              1. Django model: durable, duplicate-safe receipt{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-receive-django-model"
-                aria-label="Copy Django receipt model"
-              ><DocsCopyGlyph /></button>
-            </h3>
-            <CodeBlock id="guide-receive-django-model">
-              {productionExample("guide-receive-django-model", baseUrl)}
-            </CodeBlock>
-            <h3 className="guide-subheading">
-              2. Django view: verify before accepting{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-receive-django-view"
-                aria-label="Copy Django receiver view"
-              ><DocsCopyGlyph /></button>
-            </h3>
-            <CodeBlock id="guide-receive-django-view">
-              {productionExample("guide-receive-django-view", baseUrl)}
-            </CodeBlock>
-            <h3 className="guide-subheading">
-              3. Django URL{" "}
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-receive-django-url"
-                aria-label="Copy Django receiver URL"
-              ><DocsCopyGlyph /></button>
-            </h3>
-            <CodeBlock id="guide-receive-django-url">
-              {productionExample("guide-receive-django-url", baseUrl)}
-            </CodeBlock>
-            <p className="muted-caption">
-              This example <strong>durably accepts</strong> a verified event; it
-              does not send tickets or emails by itself. Add a worker to process
-              pending receipts and mark them processed after your business
-              operation succeeds. Make that operation idempotent, recover
-              unprocessed receipts, and return HTTP 5xx when you cannot safely
-              persist the event.
-            </p>
-            </details>
-            <details className="guide-framework">
-              <summary>Express / Node.js receiver example</summary>
-              <p>
-                Verify the raw body and signature before processing. Add a
-                durable receipt store for production.
-              </p>
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-receive-express"
-                aria-label="Copy Express receiver"
-              ><DocsCopyGlyph /></button>
-              <CodeBlock id="guide-receive-express">
-                {productionExample("guide-receive-express", baseUrl)}
-              </CodeBlock>
-            </details>
-            <details className="guide-framework">
-              <summary>Laravel / PHP receiver example</summary>
-              <p>
-                Validate the timestamp, raw body and HMAC using the destination
-                signing secret.
-              </p>
-              <button
-                type="button"
-                className="mini-copy docs-copy-icon"
-                data-copy-target="guide-receive-laravel"
-                aria-label="Copy Laravel receiver"
-              ><DocsCopyGlyph /></button>
-              <CodeBlock id="guide-receive-laravel">
-                {productionExample("guide-receive-laravel", baseUrl)}
-              </CodeBlock>
-            </details>
-          </section>
-          <section className="doc-section" id="provider-credentials">
+        {/* Authentication & Scopes */}
+        <section id="authentication" className="space-y-4 scroll-mt-24">
+          <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">
+            Authentication &amp; API key scopes
+          </h2>
+          <p className="text-xs leading-relaxed text-zinc-400">
+            Send events with a project API key (<code className="font-mono text-orange-300">whrk_...</code>).
+            Administrative <code className="font-mono text-orange-300">/control/v2/</code> routes use a separate short-lived control token. Owners and administrators must complete MFA before receiving privileged credentials.
+          </p>
+          <div id="api-key-scopes" className="min-w-0 max-w-full overflow-x-auto rounded-xl border border-zinc-800/90 bg-[#111113] scroll-mt-24">
+            <p className="px-3 py-2 text-xs text-zinc-400">Available permissions are shown when creating a project API key. Keys are limited to their issuing project, subject to endpoint and plan limits, and never grant account or workspace administration.</p>
+            <table className="min-w-full divide-y divide-zinc-800/80 text-left text-xs">
+              <thead className="bg-[#0c0c0e] font-mono text-[10px] uppercase text-zinc-500">
+                <tr>
+                  <th className="px-4 py-2.5">Scope</th>
+                  <th className="px-4 py-2.5">Display name</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-800/60">
+                {API_SCOPES.map(([scope, label]) => (
+                  <tr key={scope}>
+                    <td className="px-4 py-2 font-mono text-orange-300">{scope}</td>
+                    <td className="px-4 py-2 text-zinc-300">{label}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="doc-section docs-guide-content" id="provider-credentials">
             <SectionHead
               kicker="CREDENTIALS & PROVIDERS"
-              title="Which keys go where?"
+              title="Provider connection credentials"
             >
               Do not mix API authentication keys, provider webhook verification
               secrets, and Hookstride&apos;s own keys. Here is where each value
@@ -732,7 +422,7 @@ export default async function DocsPage() {
                       </Link>
                       . Store in the <strong>sending backend</strong> as{" "}
                       <code>HOOKSTRIDE_API_KEY</code>, used for{" "}
-                      <code>POST /api/v1/events/</code>.
+                      <code>POST /api/v2/events/</code>.
                     </td>
                   </tr>
                   <tr>
@@ -881,33 +571,11 @@ export default async function DocsPage() {
                 the outgoing API.
               </p>
             </div>
-          </section>
-          <section className="doc-section" id="authentication">
-            <SectionHead
-              kicker="AUTHENTICATION"
-              title="One API key for your app"
-            >
-              Generate a project key in your dashboard and pass it with each
-              request.
-            </SectionHead>
-            <div className="info-card">
-              <h3>Authorization header</h3>
-              <div className="inline-code">Authorization: Bearer $API_KEY</div>
-              <p className="muted-caption">
-                The dashboard handles account setup, projects, and key
-                generation. Your backend only needs this key to send events.
-              </p>
-              <p>
-                For advanced account management, <code>/control/v2/</code> uses
-                a separate short-lived control token. Owners and administrators
-                must complete MFA before receiving privileged credentials.
-              </p>
-            </div>
-          </section>
-          <section className="doc-section" id="inbound-routing">
+        </section>
+        <section className="doc-section docs-guide-content" id="inbound-routing">
             <SectionHead
               kicker="INBOUND GATEWAY"
-              title="One URL. Multiple destinations."
+              title="Incoming routing & payload transformations"
             >
               Receive signed events from external services and route them to the
               right application.
@@ -918,7 +586,9 @@ export default async function DocsPage() {
                 <h3>Connect your sender</h3>
                 <p>
                   Create a source in the dashboard and copy its gateway URL into
-                  the sender&apos;s webhook settings.
+                  the sender&apos;s webhook settings. Source connections have no
+                  commercial plan count cap; each distinct provider account can
+                  connect separately when its verification and setup are available.
                 </p>
                 <Link href="/dashboard">
                   Connect a source <span aria-hidden="true">→</span>
@@ -929,6 +599,9 @@ export default async function DocsPage() {
                 <h3>Choose destinations</h3>
                 <p>
                   Add destinations within your project and fan-out limits.
+                  One unfiltered default forwarding path per source can reuse an
+                  existing destination without consuming a custom routing rule.
+                  Additional rules remain subject to plan limits.
                   Route by event type, an exact JSON field value where supported,
                   or a trusted reference. Shopify uses event subscriptions.
                 </p>
@@ -951,7 +624,7 @@ export default async function DocsPage() {
             <div className="info-card">
               <h3>Gateway URL format</h3>
               <div className="inline-code multi-line">
-                {baseUrl}/ingest/v1/SOURCE_UUID/
+                {baseUrl}/ingest/v2/SOURCE_UUID/
               </div>
               <p className="muted-caption">
                 Use the webhook URL shown in Connections, not the outgoing API
@@ -963,49 +636,46 @@ export default async function DocsPage() {
             <div className="info-card">
               <h3>Trusted reference routing</h3>
               <p>
-                Sharing one sender account across several applications? Register
-                each operation&apos;s reference from its owning backend before
-                the sender creates it. When a signed webhook arrives, the
-                gateway routes it only to the destination bound to that
-                reference—not to every application.
+                Reference-mode integrations register a reference before the
+                upstream sender creates the event. The binding selects the
+                destination. Event-rule sources use a separate routing model.
               </p>
               <p className="muted-caption">
-                Use a project API key or a limited registration key for the
-                trusted registration request. An untrusted application ID in a
-                webhook payload cannot select the destination.
+                Use a short-lived control token and explicit project ID to list,
+                create or delete bindings and issue, rotate or revoke registration
+                keys. For backend registration, use the restricted key for the
+                exact source and destination; send only the reference. Retry the
+                same reference after a retryable error before sending its event.
+                Verify the v2 deployment and source mode before migration.
               </p>
-              <a className="guide-link" href="#ingress">
-                Register an application reference →
+              <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-incoming-bindings">
+                Register a trusted reference →
+              </a>
+              <a className="guide-link" href="#endpoint-post-control-v2-incoming-register-reference">
+                Register from your backend →
               </a>
             </div>
             <div className="info-card" id="advanced-routing">
               <h3>Advanced routing conditions</h3>
-              <p>On Flex and Team, for eligible rule-based incoming sources, select Use advanced conditions when creating a route. Combine one to five conditions with <code>all</code> (every rule) or <code>any</code> (at least one rule). The event pattern must also match.</p>
-              <pre className="json-preview"><code>{JSON.stringify({"mode":"all","rules":[{"path":"data.status","op":"eq","value":"paid"},{"path":"data.id","op":"exists"}]}, null, 2)}</code></pre>
+              <p>For eligible rule-based incoming sources, select Use advanced conditions when creating a route. Combine one to five conditions with <code>all</code> (every rule) or <code>any</code> (at least one rule). The event pattern must also match.</p>
+              <CodeBlock id="advanced-routing-example" copyLabel="Copy routing conditions JSON">{JSON.stringify({"mode":"all","rules":[{"path":"data.status","op":"eq","value":"paid"},{"path":"data.id","op":"exists"}]}, null, 2)}</CodeBlock>
               <p>Use <code>eq</code> for typed scalar equality and <code>exists</code> to check field presence, including explicit null. Missing fields do not match equality. Numbers, strings and booleans are distinct. Use dotted object paths, not arrays or scripts. Do not combine advanced conditions with the legacy field selector.</p>
               <p>Availability is source-specific. API integrations must first check the selected source advertises advanced_conditions: true and confirm the returned saved conditions before submitting events. If the capability is absent or false, use the supported routing options.</p>
-              <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-incoming-routes">Routing API example →</a>
+              <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-incoming-routes">Routing API example →</a>
             </div>
-            <div className="info-card" id="destination-payload-format">
+            <div className="info-card" id="payload-transformation">
+              <span id="destination-payload-format" aria-hidden="true" />
               <h3>Choose a destination payload format</h3>
-              <div id="payload-transformation">
-                <p>Where supported, open your project’s Destinations, select a destination, then open Delivery settings.</p>
-                <ul>
-                  <li><strong>Standard envelope:</strong> event metadata with the JSON payload in <code>data</code>.</li>
-                  <li><strong>Original JSON:</strong> the event payload without the envelope, encoded again as JSON. It is not a copy of the upstream request bytes.</li>
-                  <li><strong>Field map:</strong> use up to 24 nonoverlapping output fields from supported event fields, payload paths, and scalar constants. Missing source fields become null. Mapping does not run scripts.</li>
-                </ul>
-                <p>Verify the Hookstride signature against the exact bytes your receiver gets, using that destination’s signing secret rather than the upstream provider’s secret.</p>
-                <pre className="json-preview"><code>{JSON.stringify({"payload_format":"mapped","field_map":{"order_id":"payload.data.id","event":"event.type"},"event_type":"order.completed","payload":{"data":{"id":"example-123","status":"paid"}}}, null, 2)}</code></pre>
-                <p>Where Preview delivery payload is available, use a synthetic sample and select Preview JSON before saving delivery settings. API integrations must first check preview availability. The preview returns the rendered body and byte count with fixed example event metadata. It never sends a webhook, creates an event, saves configuration or consumes event allowance.</p>
-                <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-delivery-preview">Preview API example →</a>
-                <p>
-                  Use the API to{" "}
-                  <Link href="/docs/reference#endpoint-get-api-v1-destinations-id-delivery">read delivery settings</Link>
-                  {" "}or{" "}
-                  <Link href="/docs/reference#endpoint-put-api-v1-destinations-id-delivery">update the payload format</Link>.
-                </p>
-              </div>
+              <p>Where supported, open your project’s Destinations, select a destination, then open Delivery settings.</p>
+              <ul>
+                <li><strong>Standard envelope:</strong> event metadata with the JSON payload in <code>data</code>.</li>
+                <li><strong>Original JSON:</strong> the event payload without the envelope, encoded again as JSON. It is not a copy of the upstream request bytes.</li>
+                <li><strong>Field map:</strong> use up to 24 nonoverlapping output fields from supported event fields, payload paths, and scalar constants. Missing source fields become null. Mapping does not run scripts.</li>
+              </ul>
+              <p>Verify the Hookstride signature against the exact bytes your receiver gets, using that destination’s signing secret rather than the upstream provider’s secret.</p>
+              <CodeBlock id="payload-mapping-example" copyLabel="Copy field mapping JSON">{JSON.stringify({"payload_format":"mapped","field_map":{"order_id":"payload.data.id","event":"event.type"},"event_type":"order.completed","payload":{"data":{"id":"example-123","status":"paid"}}}, null, 2)}</CodeBlock>
+              <p>Where Preview delivery payload is available, use a synthetic sample and select Preview JSON before saving delivery settings. API integrations must first check preview availability. The preview returns the rendered body and byte count with fixed example event metadata. It never sends a webhook, creates an event, saves configuration or consumes event allowance.</p>
+              <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-delivery-preview">Preview API example →</a>
             </div>
             <div className="info-card">
               <h3>Routing and delivery options</h3>
@@ -1025,60 +695,228 @@ export default async function DocsPage() {
                 provider&apos;s original signature.
               </p>
               <p>
-                <a className="guide-link" href="#endpoint-post-api-v1-events-fanout">Fan-out API →</a>
+                <a className="guide-link" href="#endpoint-post-api-v2-events-fanout">Fan-out API →</a>
                 {" · "}
-                <a className="guide-link" href="#endpoint-put-api-v1-destinations-id-delivery">Delivery contract API →</a>
+                <a className="guide-link" href="#endpoint-post-control-v2-projects-project-id-destinations-destination-id-delivery">Delivery contract API →</a>
                 {" · "}
                 <Link className="guide-link" href="/integrations#routing-title">Integration overview →</Link>
               </p>
             </div>
-          </section>
-          <section className="doc-section" id="webhook-security">
-            <SectionHead kicker="RELIABILITY" title="Delivery & security">
-              Every event is persisted before asynchronous delivery, with a
-              signed request and audit trail.
-            </SectionHead>
-            <div className="security-grid">
-              <div className="info-card">
-                <span className="kicker">AUTHENTICITY</span>
-                <h3>Verify every payload</h3>
-                <p>
-                  Outbound requests include <code>X-Webhook-Id</code>,{" "}
-                  <code>X-Webhook-Event</code>, <code>X-Webhook-Timestamp</code>{" "}
-                  and <code>X-Webhook-Signature</code>.
-                </p>
-                <div className="inline-code multi-line">
-                  v1 = HMAC_SHA256(secret, timestamp + &quot;.&quot; + raw_body)
-                </div>
-                <p className="muted-caption">
-                  Use the exact raw request body and compare signatures in
-                  constant time. Check timestamp tolerance and deduplicate by
-                  webhook ID.
-                </p>
+        </section>
+
+        {/* Security & Retries */}
+        <section id="webhook-security" className="space-y-4 scroll-mt-24">
+          <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">
+            Signing &amp; automatic retries
+          </h2>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="min-w-0 space-y-2 rounded-xl border border-zinc-800/90 bg-[#111113] p-5">
+              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+                <ShieldCheck className="h-4 w-4 text-emerald-400" />
+                Verify every payload
               </div>
-              <div className="info-card">
-                <span className="kicker">RECOVERY</span>
-                <h3>Automatic backoff</h3>
-                <p>
-                  Network failures and transient HTTP responses are retried. The
-                  default retry schedule follows increasing delays:
-                </p>
-                <div className="retry-pills">
-                  <span>30s</span>
-                  <span>2m</span>
-                  <span>10m</span>
-                  <span>1h</span>
-                  <span>6h</span>
-                  <span>Failed</span>
-                </div>
-                <p className="muted-caption">
-                  Events are delivered at least once. Your receiver should be
-                  idempotent.
-                </p>
+              <p className="text-xs leading-relaxed text-zinc-400">For legacy HMAC deliveries, use the exact raw body and the X-Webhook-Timestamp and X-Webhook-Signature headers. Compare in constant time, check timestamp tolerance, and deduplicate by webhook ID. Standard Webhooks uses a separate signature format.</p>
+              <CodeBlock id="legacy-signing-formula" copyLabel="Copy legacy signing formula" codeLabel="Legacy signing formula">{'v1 = HMAC_SHA256(secret, timestamp + "." + raw_body)'}</CodeBlock>
+            </div>
+            <div className="space-y-3 rounded-xl border border-zinc-800/90 bg-[#111113] p-5">
+              <div className="text-sm font-semibold text-zinc-100">Default retry schedule</div>
+              <p className="text-xs leading-relaxed text-zinc-400">Eligible transient failures retry with backoff. Delivery is at least once; make your receiver idempotent.</p>
+              <div className="flex flex-wrap gap-2 font-mono text-xs">
+                {["30s", "2m", "10m", "1h", "6h", "Failed"].map((step) => (
+                  <span key={step} className="rounded-md border border-zinc-800 bg-[#09090b] px-2.5 py-1 text-zinc-300">
+                    {step}
+                  </span>
+                ))}
               </div>
             </div>
-          </section>
-          <section className="doc-section" id="delivery-recovery">
+          </div>
+        </section>
+
+        <section className="doc-section docs-guide-content" id="send-events">
+            <SectionHead
+              kicker="SENDING"
+              title="Send an event from your backend"
+            >
+              Your server calls Hookstride after the business action succeeds.
+              Keep credentials out of the browser and mobile app.
+            </SectionHead>
+            <div className="info-card">
+              <h3>Before you send</h3>
+              <p>
+                Create a destination under{" "}
+                <Link className="guide-link" href="/dashboard">
+                  Destinations
+                </Link>
+                . Save the returned endpoint UUID and signing secret. Then
+                create an API key under{" "}
+                <Link className="guide-link" href="/dashboard">
+                  API keys
+                </Link>
+                .
+              </p>
+              <p>
+                Set <code>HOOKSTRIDE_API_KEY</code> and{" "}
+                <code>HOOKSTRIDE_ENDPOINT_ID</code> in your server&apos;s
+                environment. The endpoint UUID identifies which destination
+                receives this event; it is different from your API key.
+              </p>
+            </div>
+            <h3 className="guide-subheading">
+              cURL: create a receiver destination
+            </h3>
+            <CodeBlock id="code-receiver" copyLabel="Copy receiver cURL example">
+              {receiver.replaceAll("https://api.example.com", baseUrl)}
+            </CodeBlock>
+            <h3 className="guide-subheading">
+              cURL: send a booking-confirmed event
+            </h3>
+            <CodeBlock id="guide-send-curl" copyLabel="Copy sending cURL example">
+              {productionExample("guide-send-curl", baseUrl)}
+            </CodeBlock>
+            <div className="info-card">
+              <h3>Send to multiple destinations (optional)</h3>
+              <p>
+                Use <code>POST /api/v2/events/fanout/</code> to notify two or
+                more destinations. Each destination can have its own event type
+                and payload, even when both destinations use the same URL. You
+                can also send the same event to every destination with
+                <code> endpoints</code>, <code>event_type</code> and
+                <code> payload</code>. Supply an <code>Idempotency-Key</code>.
+                Each recipient gets an independently retried event. Usage follows
+                your applicable purchase terms in the{" "}
+                <Link className="guide-link" href="/billing-policy">billing policy</Link>.
+                Each v2 JSON payload may be at most 256 KiB per destination.
+                Invalid destinations or oversized payloads reject the request. When the allowance is
+                exhausted, the credit-hold contract allows the
+                whole eligible batch as a durable hold; otherwise the request
+                is rejected. See <a className="guide-link" href="#credit-metering">credit metering and continuity</a>.
+              </p>
+              <p>
+                <strong>
+                  Example 1: Same event and payload for all destinations
+                </strong>
+              </p>
+              <CodeBlock id="guide-send-fanout-shared" copyLabel="Copy shared fan-out example">{`curl -X POST '${baseUrl}/api/v2/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify-all' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
+              <p>
+                <strong>
+                  Example 2: Different event and payload for each destination
+                </strong>
+              </p>
+              <CodeBlock id="guide-send-fanout" copyLabel="Copy destination-specific fan-out example">{`curl -X POST '${baseUrl}/api/v2/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-and-alert-AL-100' -d '{"deliveries":[{"endpoint":"DESTINATION_UUID_1","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}},{"endpoint":"DESTINATION_UUID_2","event_type":"device.alert","payload":{"device_id":"AL-100"}}]}'`}</CodeBlock>
+            </div>
+            <h3 className="guide-subheading">
+              cURL: task collaboration event
+            </h3>
+            <CodeBlock id="guide-send-task" copyLabel="Copy task update cURL example">{`curl -X POST '${baseUrl}/api/v2/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: task-T-104-updated' -d '{"endpoint":"DESTINATION_UUID","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}'`}</CodeBlock>
+            <h3 className="guide-subheading">
+              cURL: IoT gateway alert
+            </h3>
+            <CodeBlock id="guide-send-sensor" copyLabel="Copy IoT event cURL example">{`curl -X POST '${baseUrl}/api/v2/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: alert-SENSOR-7-20261103' -d '{"endpoint":"DESTINATION_UUID","event_type":"sensor.temperature.high","payload":{"device_id":"SENSOR-7","temperature_c":42.8}}'`}</CodeBlock>
+            <h3 className="guide-subheading">
+              Python backend (FastAPI, Django or other services)
+            </h3>
+            <CodeBlock id="guide-send-python" copyLabel="Copy Python backend example">
+              {productionExample("guide-send-python", baseUrl)}
+            </CodeBlock>
+            <h3 className="guide-subheading">
+              JavaScript / Node.js backend
+            </h3>
+            <CodeBlock id="guide-send-javascript" copyLabel="Copy JavaScript backend example">
+              {productionExample("guide-send-javascript", baseUrl)}
+            </CodeBlock>
+            <p className="muted-caption">
+              Call these examples only after the business state is committed.
+              For critical events, use a durable outbox in your own database so
+              a temporary network failure while calling Hookstride can be
+              retried safely.
+            </p>
+        </section>
+        <section className="doc-section docs-guide-content" id="receive-webhooks">
+            <SectionHead
+              kicker="RECEIVING"
+              title="Build the destination that gets the webhook"
+            >
+              Hookstride sends signed HTTP POST requests to a URL you control.
+              The destination is a receiving route—not your homepage or
+              Hookstride&apos;s API.
+            </SectionHead>
+            <div className="info-card">
+              <h3>Example: an online store receiver</h3>
+              <p>
+                If your website is <code>shop.example</code>, you might
+                implement{" "}
+                <code>https://api.shop.example/webhooks/hookstride/</code> in
+                your backend. This is an illustrative URL: Hookstride cannot
+                create the route in your application.
+              </p>
+              <p>
+                When registering a destination, save its{" "}
+                <strong>one-time signing secret</strong> on the receiving server
+                as <code>HOOKSTRIDE_SIGNING_SECRET</code>. This secret is{" "}
+                <strong>not</strong> your project API key.
+              </p>
+            </div>
+            <h3 className="guide-subheading">FastAPI / Python receiver example</h3>
+              <p>
+                Install FastAPI and an ASGI server, then add this route to your app.
+                This verification example intentionally returns HTTP 503 until you
+                implement a durable, unique-ID receipt store and background processor.
+                Acknowledge with 2xx only after the event is safely persisted.
+              </p>
+              <CodeBlock id="guide-receive-fastapi" copyLabel="Copy FastAPI receiver">
+                {productionExample("guide-receive-fastapi", baseUrl)}
+              </CodeBlock>
+            <article className="guide-framework min-w-0" id="django-receiver-example">
+              <h3 className="framework-heading">Django / Python receiver example</h3>
+            <h4 className="guide-subheading">
+              1. Django model: durable, duplicate-safe receipt
+            </h4>
+            <CodeBlock id="guide-receive-django-model" copyLabel="Copy Django receipt model">
+              {productionExample("guide-receive-django-model", baseUrl)}
+            </CodeBlock>
+            <h4 className="guide-subheading">
+              2. Django view: verify before accepting
+            </h4>
+            <CodeBlock id="guide-receive-django-view" copyLabel="Copy Django receiver view">
+              {productionExample("guide-receive-django-view", baseUrl)}
+            </CodeBlock>
+            <h4 className="guide-subheading">
+              3. Django URL
+            </h4>
+            <CodeBlock id="guide-receive-django-url" copyLabel="Copy Django receiver URL">
+              {productionExample("guide-receive-django-url", baseUrl)}
+            </CodeBlock>
+            <p className="muted-caption">
+              This example <strong>durably accepts</strong> a verified event; it
+              does not send tickets or emails by itself. Add a worker to process
+              pending receipts and mark them processed after your business
+              operation succeeds. Make that operation idempotent, recover
+              unprocessed receipts, and return HTTP 5xx when you cannot safely
+              persist the event.
+            </p>
+            </article>
+            <article className="guide-framework min-w-0">
+              <h3 className="framework-heading">Express / Node.js receiver example</h3>
+              <p>
+                Verify the raw body and signature before processing. Add a
+                durable receipt store for production.
+              </p>
+              <CodeBlock id="guide-receive-express" copyLabel="Copy Express receiver">
+                {productionExample("guide-receive-express", baseUrl)}
+              </CodeBlock>
+            </article>
+            <article className="guide-framework min-w-0">
+              <h3 className="framework-heading">Laravel / PHP receiver example</h3>
+              <p>
+                Validate the timestamp, raw body and HMAC using the destination
+                signing secret.
+              </p>
+              <CodeBlock id="guide-receive-laravel" copyLabel="Copy Laravel receiver">
+                {productionExample("guide-receive-laravel", baseUrl)}
+              </CodeBlock>
+            </article>
+        </section>
+        <section className="doc-section docs-guide-content" id="delivery-recovery">
             <SectionHead kicker="OPERATIONS" title="Recover and troubleshoot deliveries">
               Know what was accepted, what reached your receiver, and what to do next.
             </SectionHead>
@@ -1111,7 +949,7 @@ export default async function DocsPage() {
                   A new replay consumes allowance. Check that your receiver can
                   safely process repeated business events.
                 </p>
-                <a className="guide-link" href="#endpoint-post-api-v1-events-id-replay">
+                <a className="guide-link" href="#endpoint-post-api-v2-events-id-replay">
                   Replay API reference →
                 </a>
               </article>
@@ -1127,7 +965,7 @@ export default async function DocsPage() {
                   These are attempt averages, not a service-level latency
                   promise or a substitute for end-to-end application timing.
                 </p>
-                <a className="guide-link" href="#endpoint-get-api-v1-delivery-metrics">
+                <a className="guide-link" href="#endpoint-get-api-v2-delivery-metrics">
                   Metrics API reference →
                 </a>
               </article>
@@ -1138,18 +976,97 @@ export default async function DocsPage() {
               <li>Check the destination URL, receiver logs and failed attempts.</li>
               <li>Fix the receiver and allow scheduled retries to run.</li>
               <li>Replay a retained terminal event if recovery is still needed.</li>
-              <li>Verify the new event outcome and the receiver&apos;s business result.</li>
+              <li>Verify the new event outcome and the receiver's business result.</li>
             </ol>
             <p className="muted-caption">
               Never put API keys or signing secrets in browser code. Event and
               attempt history is subject to retention; record important business
               identifiers in your own application.
             </p>
-          </section>
-          <p><Link href="/guides/at-least-once-delivery-and-idempotency">Read the guide to retries, replay and idempotency →</Link></p>
-          <ReferenceContent embedded />
-          <DocsFooter />
-        </div>
+        </section>
+
+
+        <section id="credit-metering" className="space-y-4 scroll-mt-24">
+          <SectionHead kicker="BILLING &amp; DELIVERY" title="Credit metering &amp; delivery continuity">
+            Keep accepted delivery work separate from billing exhaustion. Your plan includes credits; existing purchases retain their agreed metering terms.
+          </SectionHead>
+          <div className="info-card">
+            <h3>Credits and purchase terms</h3>
+            <p>Check your workspace billing for the credits included in your plan
+              or pack and its agreed terms. Manual replay is a new admission;
+              automatic retries, same-ID automatic recovery and valid idempotent
+              duplicates consume no additional credits. Testing usage is separate
+              from Production. There are no surprise postpaid overages.</p>
+            <Link href="/billing-policy" className="guide-link">Read the billing policy →</Link>
+          </div>
+          <div className="info-card">
+            <h3>Exhaustion and durable held events</h3>
+            <p>Already-funded deliveries continue according to their normal
+              delivery and safety policies even when credits run out. The v2 API can hold eligible new
+              events into a bounded hold for up to 24 hours. New outbound single
+              and fan-out callers must opt in to the additive held receipt by
+              sending <code>X-Hookstride-Accept-Held-Events: 1</code>.
+              Existing callers without this header receive a retryable rejection
+              instead of an unexpected held success. Signed inbound callbacks
+              follow their verified provider contract and do not require the header.</p>
+            <CodeBlock id="credit-hold-send-curl" copyLabel="Copy credit hold cURL example">{[
+              `curl -X POST '${baseUrl}/api/v2/events/'`,
+              '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY"',
+              "  -H 'Content-Type: application/json'",
+              "  -H 'Idempotency-Key: order-1042-paid'",
+              "  -H 'X-Hookstride-Accept-Held-Events: 1'",
+              `  -d '{"endpoint":"DESTINATION_UUID","event_type":"order.paid","payload":{"order_id":"1042"}}'`,
+            ].join(" \\\n")}</CodeBlock>
+            <p>The normal funded receipt is HTTP 201 with status <code>pending</code>.
+              HTTP 202 indicates an eligible event was durably held, not yet
+              funded or dispatched. Relevant fields of a held receipt:</p>
+            <CodeBlock id="credit-hold-receipt" copyLabel="Copy held receipt JSON">{JSON.stringify({
+              id:"EVENT_UUID",status:"held_for_credits",
+              credit_hold_expires_at:"2026-12-26T19:00:00Z",
+            }, null, 2)}</CodeBlock>
+            <p>Once eligible credits are replenished before the immutable
+              deadline, the runtime charges the original admission once and
+              releases the same event ID without recomputing the route.
+              If funding does not arrive by the deadline, status becomes
+              <code> expired_for_credits</code>. The payload is scrubbed, no
+              delivery or charge occurs, and the owner receives an aggregate
+              notification. A later top-up cannot revive or replay the expired
+              event; a new application event/key is required if resubmission is
+              appropriate. The event detail/list and statistics expose hold
+              status and expiry.</p>
+            <p>If a safe hold cannot be made, the service rejects the request.
+              A full hold buffer returns HTTP 429 with <code>Retry-After: 60</code>
+              and the code below. No event was accepted or charged.</p>
+            <CodeBlock id="credit-hold-overflow" copyLabel="Copy hold overflow response">{`HTTP/1.1 429 Too Many Requests
+Retry-After: 60
+Content-Type: application/json
+
+{"code":"CREDIT_HOLD_BUFFER_FULL","detail":"No event was accepted; credit hold capacity is full. Retry after replenishing credits or capacity becomes available."}`}</CodeBlock>
+          </div>
+          <div className="info-card">
+            <h3>Intake response and retry safety</h3>
+            <ul>
+              <li><strong>201:</strong> new funded admission, status pending; not
+                proof of receiver delivery.</li>
+              <li><strong>202:</strong> eligible held admission, with expiry; do not submit a second event.</li>
+              <li><strong>200:</strong> an identical scoped idempotent submission
+                returns the original receipt; no new charge.</li>
+              <li><strong>409:</strong> a conflicting idempotency key. Retry the
+                same original submission, or use a new key only for a genuinely
+                new logical event.</li>
+              <li><strong>400 or 413:</strong> invalid/too-large data or oversized
+                request body; correct the payload before submitting again.</li>
+              <li><strong>429:</strong> exhausted allowance, rate limit or hold
+                capacity; honor Retry-After with backoff and reuse the original
+                Idempotency-Key for the same event.</li>
+            </ul>
+            <a className="guide-link" href="#endpoint-post-api-v2-events">Send event API →</a>
+          </div>
+        </section>
+
+        <ReferenceContent embedded />
+
+        <DocsFooter />
       </main>
     </DocsShell>
   );

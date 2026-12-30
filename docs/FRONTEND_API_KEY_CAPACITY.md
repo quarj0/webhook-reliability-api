@@ -1,0 +1,3 @@
+# API key capacity frontend candidate
+
+Companion to #423 and stacked on credential safeguards #416. Existing key-list array is unchanged; optional backend header X-Hookstride-Active-Api-Key-Limit enables the advisory card, no hardcoded price/plan limits. Expired/revoked keys do not count; a local clock tick updates expiry without polling the API. New issuance is disabled when observed full, rotation and revoke/delete remain available. Refresh capacity after concurrent changes or plan change; server remains authoritative. No browser-only authorization or feature claims. Full CI and combined backend/hosted acceptance required.

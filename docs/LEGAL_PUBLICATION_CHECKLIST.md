@@ -1,6 +1,6 @@
 # Hookstride — legal publication checklist
 
-Updated: 3 November 2026  
+Updated: 3 December 2026  
 Scope: `frontend-dev`. This is an implementation checklist, not a claim of
 regulatory registration or a legal opinion.
 
@@ -30,6 +30,16 @@ The docs footer links to core policies, and billing/support flows link to
 applicable rules. `frontend/scripts/audit-copy.mjs` and browser smoke tests
 cover policy presence, key copy, navigation and mobile overflow.
 
+## December release alignment
+
+The candidate clarifies legacy Team allowance windows, verified payment
+outcomes, notification credits and optional channels, self-service deletion
+(where enabled), plan-specific terminal retention and checkout session storage.
+Keep capability-dependent wording until staging and production activation are
+verified. Confirm the actual notification refund policy, current catalog,
+backup lifecycle, provider arrangements and legal operator particulars before
+publishing; do not represent implementation review as legal approval.
+
 ## Facts that MUST be confirmed by the operator before public commercial launch
 
 1. **Exact legal operator**: verify the registered personal/business/company
@@ -48,7 +58,10 @@ cover policy presence, key copy, navigation and mobile overflow.
    users or overseas infrastructure.
 5. **Pricing**: verify the deployment's actual Team and Flex plan catalog.
    The backend supports `BILLING_PLANS_JSON` overrides, so published
-   GHS 99, GHS 30 and quotas may not match runtime prices automatically.
+   prices and quotas may not match runtime prices automatically. Public
+   policy text must not hardcode mutable commercial quantities. Verify
+   CONTROL_DEFAULT_EVENT_QUOTA, BILLING_PLANS_JSON and actual resource
+   limits against public offers and authenticated checkout before launch.
 6. **Refund commitment**: the drafted public policy offers a request window
    of 14 calendar days for an UNUSED Team/credit purchase. This is a
    proposed commercial policy, not a feature currently automated in

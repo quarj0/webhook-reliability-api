@@ -5,7 +5,8 @@ import { ToastBar, Toaster } from "react-hot-toast";
 export function ToastProvider() {
   return (
     <Toaster
-      position="top-right"
+      position="top-center"
+      containerStyle={{ top: "calc(env(safe-area-inset-top, 0px) + 16px)" }}
       reverseOrder={false}
       gutter={10}
       toastOptions={{

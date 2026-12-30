@@ -1,23 +1,3 @@
-export type TeamMember = {
-  id: string;
-  user_id: string;
-  email: string;
-  role: string;
-};
-export type TeamInvitation = {
-  id: string;
-  email: string;
-  role: string;
-  expires_at: string;
-};
-export type TeamResponse = {
-  account: { id: string; name: string };
-  role: string;
-  can_invite?: boolean;
-  members: TeamMember[];
-  invitations: TeamInvitation[];
-};
-
 export type Plan = {
   amount_major: number;
   currency: string;
@@ -30,6 +10,8 @@ export type BillingRecord = {
   reference: string;
   plan_code: string;
   amount_minor: number;
+  list_amount_minor?: number;
+  list_currency?: string;
   currency: string;
   status: string;
   created_at: string;
@@ -46,17 +28,24 @@ export type BillingRefund = {
   updated_at: string;
 };
 export type WorkspaceTeamChange = {
+  renewal_price_changed?: boolean;
   active: boolean;
   paid_until: string | null;
   renewal_configured: boolean;
+  renewal_enabled?: boolean;
+  renewal_consent_pending?: boolean;
   payment_pending: boolean;
   next_plan: "free" | "flex";
 };
 export type BillingResponse = {
+  plan_limits?: Partial<Record<"free" | "flex" | "team", {retention_days:number; polling_groups:number}>>;
+  commercial_plan?: "free" | "flex" | "team" | "custom";
   free_monthly_event_quota?: number | null;
   staging_catalog_preview?: unknown;
   workspace_team_change?: WorkspaceTeamChange;
+  workspace_downgrade?: unknown;
   resource_limits?: unknown;
+  resource_limits_unlimited?: unknown;
   workspace_plan_features?: import("@/lib/types").WorkspacePlanFeatures | null;
   plan_feature_catalog?: Record<string, Record<string, boolean>>;
   plan_quote_verification?: boolean;
@@ -79,40 +68,3 @@ export type BillingResponse = {
   refunds?: BillingRefund[];
 };
 
-export type IncomingSource = {
-  advanced_conditions?: boolean;
-  runtime?: "go";
-  ingest_origin?: string;
-  id: string;
-  name: string;
-  provider: string;
-  routing: string;
-  reference_path: string;
-  is_active: boolean;
-  created_at: string;
-};
-export type IncomingRoute = {
-  conditions?: unknown;
-  id: string;
-  source: string;
-  endpoint: string;
-  event_pattern: string;
-  match_path: string;
-  match_value: string;
-  is_active: boolean;
-};
-export type IncomingBinding = {
-  id: string;
-  source: string;
-  endpoint: string;
-  reference: string;
-};
-export type IncomingRegistrationKey = {
-  id: string;
-  source: string;
-  endpoint: string;
-  name: string;
-  masked_key: string;
-  expires_at: string;
-  is_active: boolean;
-};

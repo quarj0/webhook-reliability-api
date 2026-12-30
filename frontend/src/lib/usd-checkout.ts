@@ -10,6 +10,7 @@ export type UsdOffer = {
   monthly_event_quota: number | null;
 };
 export type UsdQuote = {
+  teamRenewalAvailable?: boolean;
   quote_id: string;
   amount_minor: number;
   expires_at: string;
@@ -26,7 +27,7 @@ function integer(value: unknown, min: number, max = 2_147_483_647): value is num
 function parseOffer(value: unknown): UsdOffer | null {
   const o = object(value);
   if (!o || o.list_currency !== "USD" || !integer(o.list_amount_minor, 1) ||
-      !integer(o.flex_bundles, 1, 20) || !integer(o.credits_per_purchase, 0)) return null;
+      !integer(o.flex_bundles, 1, 40) || !integer(o.credits_per_purchase, 0)) return null;
   if (o.plan_code === "flex" && o.monthly_event_quota === null && o.credits_per_purchase > 0) {
     return { plan_code: "flex", flex_bundles: o.flex_bundles, list_amount_minor: o.list_amount_minor,
       list_currency: "USD", credits_per_purchase: o.credits_per_purchase, monthly_event_quota: null };
@@ -50,7 +51,11 @@ export function parseUsdOffers(value: unknown): UsdOffer[] | null {
   const flex = valid.filter(offer => offer.plan_code === "flex")
     .sort((left, right) => left.flex_bundles - right.flex_bundles);
   const team = valid.filter(offer => offer.plan_code === "team");
-  if (team.length !== 1 || !flex.length || flex.some((offer, index) => offer.flex_bundles !== index + 1)) {
+  const packs = [1, 4, 10, 40];
+  const current = flex.length === packs.length && flex.every((offer, index) =>
+    offer.flex_bundles === packs[index] && offer.credits_per_purchase === packs[index] * 25000);
+  const legacy = flex.every((offer, index) => offer.flex_bundles === index + 1);
+  if (team.length !== 1 || !flex.length || (!current && !legacy)) {
     return null;
   }
   return [...flex, ...team];
@@ -69,7 +74,7 @@ export function parseUsdQuote(value: unknown, selected: UsdOffer, now = Date.now
       typeof o.expires_at !== "string") return null;
   const expiresAt = Date.parse(o.expires_at);
   if (!Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + 660_000) return null;
-  return { quote_id: o.quote_id, amount_minor: o.amount_minor, expires_at: o.expires_at };
+  return { ...(offer.plan_code === "team" && o.team_renewal_available === true ? { teamRenewalAvailable: true } : {}), quote_id: o.quote_id, amount_minor: o.amount_minor, expires_at: o.expires_at };
 }
 
 export function paystackDestination(value: unknown): string | null {

@@ -52,10 +52,12 @@ export function FailureAlertSettings({
   const emailEditable = editable || (legacy && !rulePending && failure === "on");
   const paid = policy?.tier === "paid";
   const free = policy?.tier === "free";
-  const [busy, setBusy] = useState(false);
+  const [write, setWrite] = useState<null | "rule" | "test" | "paid" | "limit">(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [limitUnknown, setLimitUnknown] = useState(false);
   const [budgetUnknown, setBudgetUnknown] = useState(false);
   const pending = useRef(false);
+  const refreshLock = useRef(false);
   const currentLimit = includedAlertLimit(state.alerts_per_hour, state.max_alerts_per_hour);
   const [draftLimit, setDraftLimit] = useState(currentLimit ?? 1);
   const root = "/api/projects/" + projectId + "/alerts";
@@ -111,7 +113,7 @@ export function FailureAlertSettings({
     if (pending.current || rulePending || (!policy && !legacy) || failure === "unconfirmed") return;
     pending.current = true;
     setRulePending(true);
-    setBusy(true);
+    setWrite("rule");
     try {
       const response = await fetch(root, {
         method: "PUT",
@@ -137,14 +139,14 @@ export function FailureAlertSettings({
     } finally {
       pending.current = false;
       setRulePending(false);
-      setBusy(false);
+      setWrite(null);
     }
   }
 
   async function sendTest() {
     if (pending.current || !emailEditable || failure !== "on") return;
     pending.current = true;
-    setBusy(true);
+    setWrite("test");
     try {
       const response = await fetch(root + "/test", { method: "POST" });
       const result = (await response.json()) as { detail?: string };
@@ -156,14 +158,14 @@ export function FailureAlertSettings({
       toast.error((error as Error).message);
     } finally {
       pending.current = false;
-      setBusy(false);
+      setWrite(null);
     }
   }
 
   async function setPaid(enabled: boolean) {
     if (pending.current || !editable || !paid || paidUnknown || !credits) return;
     if (enabled && !window.confirm("Use prepaid notification credits when the included allowance is exhausted? Each newly queued extra notification reserves one credit. No automatic purchases.")) return;
-    pending.current = true; setBusy(true);
+    pending.current = true; setWrite("paid");
     try {
       const response = await boundedBackendRead<{ paid_alerts_enabled?: unknown; notification_credits?: unknown }>(
         signal => fetch(root, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paid_alerts_enabled: enabled }), signal }),
@@ -174,14 +176,14 @@ export function FailureAlertSettings({
       setState(previous => ({ ...previous, paid_alerts_enabled: enabled, notification_credits: snapshot }));
       toast.success(enabled ? "Paid overflow enabled." : "Paid overflow paused.");
     } catch { setPaidUnknown(true); toast.error("Preference unconfirmed. Refresh before changing it again."); }
-    finally { pending.current = false; setBusy(false); }
+    finally { pending.current = false; setWrite(null); }
   }
 
   async function saveLimit() {
     if (pending.current || !editable || !paid || limitUnknown || currentLimit === null ||
         includedAlertLimit(draftLimit, state.max_alerts_per_hour) === null) return;
     pending.current = true;
-    setBusy(true);
+    setWrite("limit");
     try {
       const response = await fetch(root, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
@@ -199,7 +201,7 @@ export function FailureAlertSettings({
       toast.error("Could not confirm the limit. Refresh before changing it again.");
     } finally {
       pending.current = false;
-      setBusy(false);
+      setWrite(null);
     }
   }
 
@@ -219,7 +221,7 @@ export function FailureAlertSettings({
             </div>
             {failure === "unconfirmed" ? <span className="pill">Unconfirmed</span> :
               <button type="button" role="switch" aria-label="Failure alerts" aria-checked={failure === "on"}
-                className="delivery-alerts-switch" disabled={busy || rulePending || (!policy && !legacy)}
+                className="delivery-alerts-switch" disabled={write !== null || rulePending || (!policy && !legacy)}
                 onClick={() => void update(failure !== "on")}>
                 <span className="delivery-alerts-switch-track" aria-hidden="true" />
               </button>}
@@ -227,11 +229,11 @@ export function FailureAlertSettings({
           {failure === "on" && <div className="delivery-alerts-rule-setting">
             <span className="muted">Test your failure alert by email.</span>
             <button type="button" className="workspace-button workspace-button-alt"
-              disabled={busy || !emailEditable} onClick={() => void sendTest()}>Send test email</button>
+              disabled={write !== null || !emailEditable} onClick={() => void sendTest()}>Send test email</button>
           </div>}
         </section>
         {paid && policy?.recovery && (policy.recovery_available && recoveryKind === "ready" ?
-          <RecoveryAlertSettings projectId={projectId} initial={initialRecovery} locked={rulePending || busy}
+          <RecoveryAlertSettings projectId={projectId} initial={initialRecovery} locked={rulePending || write !== null}
             onChanging={() => setRulePending(true)} onChanged={syncRules} /> :
           <RecoveryAlertUnavailable unconfirmed={policy.recovery_available && recoveryKind === "unavailable"} />)}
         {rulePending ? <p className="muted" role="status">Checking alert settings…</p> :
@@ -242,7 +244,7 @@ export function FailureAlertSettings({
               onClick={() => window.location.reload()}>Refresh alert settings</button>
           </div>}
       {paid && policy && currentLimit !== null && (
-        <fieldset className="delivery-alerts-limit-options" disabled={!editable || busy || limitUnknown}>
+        <fieldset className="delivery-alerts-limit-options" disabled={!editable || write !== null || limitUnknown}>
           <legend className="delivery-alerts-rule-cap-legend">Included alerts per hour</legend>
           <p id="included-alert-limit-help" className="muted text-sm">Shared cap · resets hourly in UTC</p>
           <div className="delivery-alerts-limit-choices">
@@ -263,14 +265,14 @@ export function FailureAlertSettings({
             ))}
           </div>
           {draftLimit !== currentLimit && !limitUnknown && <button type="button" className="workspace-button workspace-button-alt"
-            disabled={busy} onClick={() => void saveLimit()}>Save limit</button>}
+            disabled={write !== null} onClick={() => void saveLimit()}>Save limit</button>}
           {limitUnknown && <p role="status" className="muted">Limit unconfirmed. Refresh to check the saved setting.</p>}
         </fieldset>
       )}
         {free && <p className="delivery-alerts-rule-setting">Included alerts: 1 per UTC hour.</p>}
         {free && editable && <div className="delivery-alerts-rule-setting">
           <span className="muted">Compare paid plans for recovery alerts, more channels, and a higher hourly limit.</span>
-          <Link className="workspace-back" href={"/dashboard/projects/" + projectId + "/billing"}>See plans</Link>
+          <Link className="workspace-back" href="/dashboard?mode=production&section=billing">See plans</Link>
         </div>}
       </section>
       {free ? <section className="integration-card delivery-alerts-channels" aria-labelledby="free-channel-heading">
@@ -298,10 +300,10 @@ export function FailureAlertSettings({
             <small>{budget.month_limit !== null && Math.max(0, budget.month_limit - budget.month_reserved).toLocaleString() + " remaining"}</small></div>
         </div>
         <p className="muted text-sm" role="status">{budgetUnknown ? "Could not refresh; showing the last known reservations." : "Last loaded reservation snapshot. Actual admission is checked by the backend."}</p>
-        <button type="button" className="workspace-button workspace-button-alt" disabled={busy || !editable} onClick={async () => {
-          if (pending.current || !editable) return;
-          pending.current = true; setBusy(true);
-          try { await refreshBudget(); } finally { pending.current = false; setBusy(false); }
+        <button type="button" className="workspace-button workspace-button-alt" disabled={refreshing || !editable} onClick={async () => {
+          if (refreshLock.current || !editable) return;
+          refreshLock.current = true; setRefreshing(true);
+          try { await refreshBudget(); } finally { refreshLock.current = false; setRefreshing(false); }
         }}>Refresh budget</button>
       </section>}
       {editable && paid && credits && (credits.paid_admission_available || credits.balance > 0 || state.paid_alerts_enabled === true) && (
@@ -311,14 +313,14 @@ export function FailureAlertSettings({
           <p className="muted text-sm">Only newly queued extra notifications reserve paid credits, after included limits. No automatic purchases. Reserved credits are not restored on delivery retries or suppression.</p>
           {credits.paid_admission_available && <p className="muted text-sm">Extra reservations per UTC hour: up to {credits.project_hour_limit} per project and {credits.workspace_hour_limit} across the workspace.</p>}
           <div className="workspace-actions">
-            <button className="workspace-button workspace-button-alt" disabled={busy || paidUnknown || (!credits.paid_admission_available && !state.paid_alerts_enabled)} onClick={() => void setPaid(!state.paid_alerts_enabled)}>
+            <button className="workspace-button workspace-button-alt" disabled={write !== null || paidUnknown || (!credits.paid_admission_available && !state.paid_alerts_enabled)} onClick={() => void setPaid(!state.paid_alerts_enabled)}>
               {state.paid_alerts_enabled ? "Pause paid overflow" : "Enable paid overflow"}
             </button>
-            <button className="workspace-button workspace-button-alt" disabled={busy} onClick={async () => {
-              if (pending.current) return; pending.current = true; setBusy(true);
-              try { await refreshBudget(); } finally { pending.current = false; setBusy(false); }
+            <button className="workspace-button workspace-button-alt" disabled={refreshing} onClick={async () => {
+              if (refreshLock.current) return; refreshLock.current = true; setRefreshing(true);
+              try { await refreshBudget(); } finally { refreshLock.current = false; setRefreshing(false); }
             }}>Refresh credits</button>
-            <Link className="workspace-back" href={"/dashboard/projects/" + projectId + "/billing"}>Buy notification credits</Link>
+            <Link className="workspace-back" href="/dashboard?mode=production&section=billing">Buy notification credits</Link>
           </div>
           <p role="status" className="muted">{paidUnknown || budgetUnknown ? "Snapshot or preference unconfirmed. Refresh to reconcile." : state.paid_alerts_enabled ? "Paid overflow opted in." : "Paid overflow off."}</p>
         </section>

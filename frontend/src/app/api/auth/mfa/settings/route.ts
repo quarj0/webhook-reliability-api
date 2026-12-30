@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { attestLoginMetadata } from "@/lib/login-metadata";
+import { browserLoginHeaders } from "@/lib/login-metadata-values";
 import {
   cookieOptions,
   MFA_COOKIE,
@@ -35,10 +37,11 @@ export async function POST(request: NextRequest) {
     );
   try {
     const response = await djangoFetch(
-      "/control/v1/security/authenticator/" +
+      "/control/v2/security/authenticator/" +
         (enabling ? "start/" : "disable/"),
       {
         method: "POST",
+        headers: browserLoginHeaders(request),
         body: enabling ? undefined : JSON.stringify({ code: body?.code }),
       },
       token,
@@ -74,6 +77,7 @@ export async function POST(request: NextRequest) {
         cookieOptions(data.expires_at),
       );
       result.cookies.set(MFA_COOKIE, "", { path: "/", maxAge: 0 });
+      await attestLoginMetadata(request, data.token);
     } else {
       return NextResponse.json(
         { detail: "Invalid security service response." },

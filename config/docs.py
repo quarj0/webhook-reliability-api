@@ -134,7 +134,11 @@ def documentation(request):
     base_url = request.build_absolute_uri("/").rstrip("/")
     endpoints = []
     for item in catalog["endpoints"]:
-        if item["group"] == "ingress" and not settings.WEBHOOK_INGRESS_ENABLED:
+        is_ingress = item["group"] == "ingress" or item["path"].startswith((
+            "/api/v1/sources/", "/api/v1/routes/", "/api/v1/reference-",
+            "/api/v1/destinations/", "/ingest/",
+        ))
+        if is_ingress and not settings.WEBHOOK_INGRESS_ENABLED:
             continue
         endpoint = dict(item)
         cleaned_path = item["path"].replace("/", "-").replace("_", "-")

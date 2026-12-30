@@ -63,18 +63,15 @@ function expectIncludes(path, value) {
     failures.push(path + ": required customer-facing statement missing: " + value);
   }
 }
-expectIncludes("src/app/page.tsx", "asynchronous delivery");
+expectIncludes("src/components/public-home-redesign.tsx", "asynchronous delivery");
 expectIncludes("src/app/how-it-works/page.tsx", "at least once");
 expectIncludes("src/app/how-it-works/page.tsx", "not exactly once");
 expectIncludes("src/app/how-it-works/page.tsx", "What can Hookstride do?");
-expectIncludes("src/app/integrations/page.tsx", "incoming connections for Stripe");
-expectIncludes("src/app/integrations/page.tsx", "not the original request bytes");
-expectIncludes("src/app/docs/page.tsx", 'id="destination-payload-format"');
-expectIncludes("src/components/plan-features.tsx", "incoming gateway");
+expectIncludes("src/components/public-integration-directory.tsx", "incoming connections for Stripe");
+expectIncludes("src/components/public-integration-directory.tsx", "not the original request bytes");
+expectIncludes("src/app/docs/page.tsx", 'id="payload-transformation"');
+expectIncludes("src/components/plan-features.tsx", "Inbound & outbound webhooks");
 expectIncludes("src/app/docs/page.tsx", "Receivers must handle duplicates");
-expectIncludes("src/components/destination-manager.tsx", "task.updated");
-expectIncludes("src/app/dashboard/projects/[projectId]/incoming/page.tsx", "Could not load incoming connections");
-expectIncludes("src/components/security-panel.tsx", "this invalidates the previous codes");
 expectIncludes("src/app/support/page.tsx", "Leave out passwords");
 expectIncludes("src/app/privacy/page.tsx", "Privacy Policy");
 expectIncludes("src/app/terms/page.tsx", "Terms of Service");
@@ -84,6 +81,32 @@ expectIncludes("src/app/privacy/page.tsx", "30 days");
 expectIncludes("src/app/privacy/page.tsx", "365-day");
 expectIncludes("src/app/billing-policy/page.tsx", "14 calendar days");
 expectIncludes("src/app/billing-policy/page.tsx", "Paystack");
+expectIncludes("src/app/billing-policy/page.tsx", "Existing Team purchases retain the allowance window promised when purchased");
+expectIncludes("src/app/billing-policy/page.tsx", "Paid notification usage requires explicit opt-in");
+expectIncludes("src/app/billing-policy/page.tsx", "href=\"/pricing\"");
+expectIncludes("src/app/billing-policy/page.tsx", "The GHS amount at checkout is the amount Hookstride charges.");
+expectIncludes("src/app/billing-policy/page.tsx", "Your workspace entitlement determines which offers are available.");
+expectIncludes("src/app/billing-policy/page.tsx", "Future offer changes do not alter the terms of completed purchases.");
+const billingPolicy = readFileSync(join(root, "src/app/billing-policy/page.tsx"), "utf8").replace(/\s+/g, " ");
+if (/(?:\b(?:GHS|USD|EUR)\s*\d|\$\s*\d|\b(?:1,000|10,000|25,000|50,000|100,000|250,000)\s+(?:accepted\s+)?(?:events?|event units|credits)\b)/i.test(billingPolicy)) {
+  failures.push("Billing policy duplicates a catalog price or event allowance.");
+}
+expectIncludes("src/app/data-processing/page.tsx", "7 days on Free, 30 days on Flex and 90 days on Team");
+expectIncludes("src/app/privacy/page.tsx", "Confirmed account deletion requests initiate a deletion process");
+expectIncludes("src/app/privacy/page.tsx", "revokes access and removes eligible personal and workspace data");
+expectIncludes("src/app/privacy/page.tsx", "7–90 days");
+expectIncludes("src/app/terms/page.tsx", "Existing purchases retain their agreed metering, price and allowance window");
+expectIncludes("src/app/billing-policy/page.tsx", "A held receipt is not a delivery confirmation");
+expectIncludes("src/app/cookies/page.tsx", "pending handoff");
+expectIncludes("src/app/subprocessors/page.tsx", "Automated support inference");
+for (const path of ["src/components/public-home-redesign.tsx", "src/components/public-pricing-redesign.tsx", "src/components/pricing-plans.tsx", "src/components/pricing-workbench.tsx", "src/components/public-comparison-matrix.tsx"]) {
+  const copy = readFileSync(join(root, path), "utf8").replace(/\s+/g, " ");
+  if (/planned (?:pricing|features|Flex packs|packages)|advisory quotes only|current offers and available features are confirmed/i.test(copy)) {
+    failures.push(path + ": development-status pricing copy");
+  }
+}
+expectIncludes("src/app/cookies/page.tsx", "Temporary browser session storage");
+expectIncludes("src/app/subprocessors/page.tsx", "Slack or custom webhook receivers");
 expectIncludes("src/app/acceptable-use/page.tsx", "Prohibited content and activities");
 expectIncludes("src/app/cookies/page.tsx", "Sign-in and security");
 expectIncludes("src/app/cookies/page.tsx", "acknowledging it does not grant permission");
@@ -92,8 +115,8 @@ expectIncludes("src/app/subprocessors/page.tsx", "Categories of service provider
 expectIncludes("src/components/cookie-notice.tsx", "Got it");
 expectIncludes("src/app/docs/page.tsx", "Connect events from other services");
 expectIncludes("src/app/security-policy/page.tsx", "Report a vulnerability");
-expectIncludes("src/components/public-shell.tsx", "/security-policy");
-expectIncludes("src/components/public-shell.tsx", "/data-processing");
+expectIncludes("src/components/legal-shell.tsx", "/security-policy");
+expectIncludes("src/components/legal-shell.tsx", "/data-processing");
 
 if (routes.length < 23) failures.push("Page inventory unexpectedly shrank below 23 routes.");
 if (failures.length) {

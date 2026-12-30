@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch, readResponse } from "@/lib/backend";
-import { googleSignInEnabled } from "@/lib/google-signin-policy";
-import { supportTicketDestination } from "@/lib/support-ticket";
+import { attestLoginMetadata } from "@/lib/login-metadata";
+import { browserLoginHeaders } from "@/lib/login-metadata-values";
+import { googleBackendMatchesSite, googleSignInEnabled } from "@/lib/google-signin-policy";
+import { googleRedirectUri, googleRequestMatchesCallback } from "@/lib/google-redirect";
+import { authenticatedReturnDestination } from "@/lib/support-ticket";
 import {
   cookieOptions,
   MFA_COOKIE,
@@ -33,9 +36,10 @@ type Verified = {
   challenge?: string;
 };
 
-function failure(request: NextRequest, detail: string, next?: string | null) {
+function failure(request: NextRequest, detail: string, next?: string | null, signup = false) {
   const login = new URL("/login", request.url);
   login.searchParams.set("google_error", detail);
+  if (signup) login.searchParams.set("signup", "1");
   if (next) login.searchParams.set("next", next);
   const result = NextResponse.redirect(login, {
     headers: { "Cache-Control": "no-store" },
@@ -48,11 +52,10 @@ function failure(request: NextRequest, detail: string, next?: string | null) {
 }
 
 export async function GET(request: NextRequest) {
-  if (!googleSignInEnabled(process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN)) {
-    return failure(
-      request,
-      "Google sign-in is disabled on the development site.",
-    );
+  const siteOrigin = process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN;
+  if (!googleSignInEnabled(siteOrigin) ||
+      !googleBackendMatchesSite(siteOrigin, process.env.HOOKSTRIDE_BACKEND_ORIGIN)) {
+    return failure(request, "Google sign-in is unavailable for this environment.");
   }
   const raw = request.cookies.get("hookstride_google_oauth")?.value;
   const payload = raw ? unsealToken(raw) : null;
@@ -76,10 +79,23 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const next =
     typeof state.next === "string"
-      ? supportTicketDestination(state.next)
+      ? authenticatedReturnDestination(state.next)
       : null;
   const destination = next ?? "/dashboard";
-  const fail = (detail: string) => failure(request, detail, next);
+  const fail = (detail: string) => failure(request, detail, next, state.signup === true);
+  try {
+    const callback = new URL(googleRedirectUri({
+      explicitUri: process.env.HOOKSTRIDE_GOOGLE_REDIRECT_URI,
+      siteOrigin,
+      requestUrl: request.url,
+      requestHost: request.headers.get("host"),
+    }));
+    if (state.redirectUri !== callback.href || !googleRequestMatchesCallback(request, callback)) {
+      return fail("Invalid Google sign-in callback. Please try again.");
+    }
+  } catch {
+    return fail("Google sign-in callback is incorrectly configured.");
+  }
   if (params.get("error"))
     return fail("Google sign-in was cancelled or declined.");
   if (params.get("state") !== state.state || !params.get("code")) {
@@ -94,6 +110,8 @@ export async function GET(request: NextRequest) {
     const response = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST",
       cache: "no-store",
+      // Never forward the authorization code or client secret to a redirect.
+      redirect: "manual",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
         code: params.get("code")!,
@@ -110,9 +128,9 @@ export async function GET(request: NextRequest) {
     if (typeof token.id_token !== "string")
       return fail("Google did not return an identity token.");
 
-    const django = await djangoFetch("/control/v1/auth/google/verify/", {
+    const django = await djangoFetch("/control/v2/auth/google/verify/", {
       method: "POST",
-      headers: { "X-Hookstride-MFA-Flow": "next" },
+      headers: browserLoginHeaders(request, { "X-Hookstride-MFA-Flow": "next" }),
       body: JSON.stringify({
         id_token: token.id_token,
         nonce: state.nonce,
@@ -163,6 +181,7 @@ export async function GET(request: NextRequest) {
       path: "/api/auth/google",
       maxAge: 0,
     });
+    await attestLoginMetadata(request, verified.token);
     return result;
   } catch {
     return fail("Google sign-in is temporarily unavailable.");

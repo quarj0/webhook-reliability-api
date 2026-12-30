@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
   if (reference) query.set("reference", reference);
   try {
     const response = await djangoFetch(
-      "/control/v1/support/admin/tickets/?" + query.toString(),
+      "/control/v2/support/admin/tickets/?" + query.toString(),
       {},
       token,
     );

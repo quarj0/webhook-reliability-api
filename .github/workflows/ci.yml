@@ -1,8 +1,7 @@
 name: CI
 
 on:
-  # Only a push to a branch in this repository can schedule code on Contabo.
-  # Fork pull-request code is not executed on the persistent runner.
+  # Repository branch validation uses disposable GitHub-hosted VMs.
   push:
     branches: ['**']
   workflow_dispatch:
@@ -16,7 +15,7 @@ concurrency:
 
 jobs:
   test:
-    # A dedicated, unprivileged runner handles all repository branch tests.
+    # Repository branch tests run on disposable hosted VMs.
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -377,7 +376,7 @@ jobs:
       - name: Verify rootless builder script syntax
         run: bash -n scripts/ci/rootless-docker.sh
 
-      - name: Build and rehearse production isolation on disposable rootless engine
+      - name: Build and rehearse production isolation on disposable hosted engine
         run: bash scripts/ci/rootless-docker.sh production-isolation
 
   docker:

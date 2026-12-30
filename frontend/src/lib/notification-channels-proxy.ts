@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { djangoFetch } from "@/lib/backend";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
-import { channelKind, parseChannels, parseChannelSwitch, parseMultiChannelCredentials, type ChannelKind } from "@/lib/notification-channels";
+import { channelKind, parseChannels, parseChannelUpdate, type ChannelKind } from "@/lib/notification-channels";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -26,11 +26,11 @@ export async function forwardChannel(
       const raw = await request.text();
       if (raw.length > 4096) return reply({ detail: "Invalid channel settings." }, 400);
       const body: unknown = JSON.parse(raw);
-      input = method === "PATCH" ? parseChannelSwitch(body) : parseMultiChannelCredentials(kind, body);
+      input = parseChannelUpdate(kind, method, body);
     } catch { return reply({ detail: "Invalid channel settings." }, 400); }
     if (!input) return reply({ detail: "Invalid channel settings." }, 400);
   }
-  const path = "/control/v1/projects/" + projectId + "/alerts/channels/" + (kind ? kind + "/" : "");
+  const path = "/control/v2/projects/" + projectId + "/alerts/channels/" + (kind ? kind + "/" : "");
   const result = await boundedBackendRead(
     signal => djangoFetch(path, { method, signal, ...(input ? { body: JSON.stringify(input) } : {}) }, token),
     response => response.json(), method === "GET" ? 4000 : 6000,
@@ -38,7 +38,10 @@ export async function forwardChannel(
   const snapshot = parseChannels(result?.data);
   const row = snapshot?.channels.find(channel => channel.kind === kind);
   if (!result?.ok || !snapshot || (method === "PUT" && !row?.configured) ||
-      (method === "PATCH" && (!input || !("enabled" in input) || row?.enabled !== input.enabled))) {
+      (input && "enabled" in input && row?.enabled !== input.enabled) ||
+      (input && "remove" in input && row?.configured !== false) ||
+      (input && "failure" in input && (!row?.configured || row.failure !== input.failure ||
+        row.recovery !== input.recovery))) {
     return reply({ detail: "Channel settings could not be confirmed." },
       result && [400, 401, 403, 404, 429].includes(result.status) ? result.status : 503);
   }

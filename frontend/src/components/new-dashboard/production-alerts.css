@@ -1,0 +1,44 @@
+/* Scoped to owner-verified delivery notifications inside the signed dashboard. */
+.hookstride-production-alerts {
+  display: grid;
+  gap: .75rem;
+  font-size: .8125rem;
+  line-height: 1.5;
+}
+.hookstride-production-alerts :is(.integration-card, .workspace-card, .delivery-alerts-rule) {
+  display: grid;
+  gap: .6rem;
+  min-width: 0;
+  border: 1px solid #27272a;
+  border-radius: .75rem;
+  background: #111113;
+  padding: 1rem;
+}
+.hookstride-production-alerts :is(.workspace-actions, .delivery-alerts-summary-head,
+  .delivery-alerts-channel-list, .delivery-alerts-metrics, .delivery-alerts-limit-options) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem;
+  align-items: center;
+}
+.hookstride-production-alerts .delivery-alerts-channel-list,
+.hookstride-production-alerts .delivery-alerts-metrics { align-items: stretch; }
+.hookstride-production-alerts :is(h2,h3) { font-weight: 650; }
+.hookstride-production-alerts :is(p,li) { overflow-wrap: anywhere; }
+.hookstride-production-alerts :is(.workspace-muted,.muted) { color: #a1a1aa; }
+.hookstride-production-alerts :is(button,input:not([type=checkbox]):not([type=radio]),select) {
+  border: 1px solid #3f3f46;
+  border-radius: .5rem;
+  background: #18181b;
+  padding: .38rem .65rem;
+  min-width: 0;
+}
+.hookstride-production-alerts button[aria-pressed=true] { border-color: #818cf8; }
+.hookstride-production-alerts button:disabled { opacity: .55; cursor: not-allowed; }
+.hookstride-production-alerts :is(a,button,input,select):focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
+.hookstride-production-alerts a { color: #a5b4fc; text-decoration: underline; text-underline-offset: .2em; }
+.hookstride-production-alerts .hs-notification-table { max-width: 100%; overflow-x: auto; }
+.hookstride-production-alerts .workspace-table { border-collapse: collapse; width: 100%; }
+.hookstride-production-alerts .workspace-table :is(th,td) { padding: .45rem; border-bottom: 1px solid #27272a; text-align: start; }
+.hookstride-production-alerts .delivery-alerts-recent-row { display: flex; flex-wrap: wrap; gap: .45rem; padding: .4rem 0; border-bottom: 1px solid #27272a; }
+.hookstride-production-alerts .hs-alert-section { min-width: 0; }

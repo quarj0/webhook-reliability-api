@@ -1,71 +1,122 @@
 "use client";
 
-
+import Link from "next/link";
 import {
-  CurrencyControls,
-  CurrencySettlementNote,
-  DisplayCurrencyProvider,
-  DisplayPrice,
-} from "./public-pricing-currency";
-import { PlanFeatures, UsageMeteringNote } from "./public-plan-features";
+  FLEX_PACKS,
+  type PlanId,
+} from "@/lib/billing-catalog";
+import { PLAN_COMPARISON_ID } from "@/lib/standard-billing-offers";
+import { PlanFeatures, UsageMeteringNote } from "./plan-features";
+
+interface PlanCardConfig {
+  code: PlanId;
+  eyebrow: string;
+  title: string;
+  price: string;
+  cadence: string;
+  allowanceLabel: string;
+  cta: string;
+  href: string;
+  featured?: boolean;
+}
+
+const PLAN_CARDS: readonly PlanCardConfig[] = [
+  {
+    code: "free",
+    eyebrow: "FOR DEVELOPERS",
+    title: "Free",
+    price: "$0",
+    cadence: "/ mo",
+    allowanceLabel: "50,000 credits / mo",
+    cta: "Start for free",
+    href: "/login?signup=1",
+  },
+  {
+    code: "flex",
+    eyebrow: "PREPAID PACKS",
+    title: "Flex",
+    price: "$5",
+    cadence: " prepaid",
+    allowanceLabel: "25,000 credits / pack",
+    cta: "View Flex packs",
+    href: "/pricing#flex-packs",
+  },
+  {
+    code: "team",
+    eyebrow: "FOR TEAMS",
+    title: "Team",
+    price: "$35",
+    cadence: "/ mo",
+    allowanceLabel: "250,000 credits / mo",
+    cta: "Estimate Team",
+    href: "/pricing#team-calculator",
+    featured: true,
+  },
+  {
+    code: "custom",
+    eyebrow: "ENTERPRISE",
+    title: "Custom",
+    price: "From $100",
+    cadence: "/ mo",
+    allowanceLabel: "1,000,000 credits / mo",
+    cta: "Configure Custom",
+    href: "/pricing#custom-configurator",
+  },
+] as const;
 
 export function PricingPlans() {
+  const flexSummary = FLEX_PACKS.map(
+    (pack) => `${pack.credits / 1000}k/$${pack.priceUsd}`,
+  ).join(" · ");
+
   return (
-    <DisplayCurrencyProvider usdList>
-      <section className="section" id="pricing">
-        <div className="container">
-          <div className="section-intro">
-            <span className="eyebrow">PRICING</span>
-            <h2>Choose the plan that fits your workspace.</h2>
-            <p>
-              Start free, buy credits as you go, or choose Team for a prepaid period.
-              No postpaid overage charges.
-            </p>
-          </div>
-          <CurrencyControls usdList />
-          <CurrencySettlementNote className="pricing-currency-note" />
-          <section id="plan-comparison" className="feature-grid pricing-grid" aria-label="Plan benefits and limits">
-            <article className="feature">
-              <span className="eyebrow">FOR DEVELOPERS</span>
-              <h3>Free</h3>
-              <p className="pricing-price">
-                <DisplayPrice amount={0} usdList />
-              </p>
-              <PlanFeatures code="free" eventQuantity={50_000} />
-              <a className="text-link pricing-plan-action" href="/login">
-                Start for free →
-              </a>
-            </article>
-            <article className="feature">
-              <span className="eyebrow">PREPAID USAGE-BASED</span>
-              <h3>Flex</h3>
-              <p className="pricing-price">
-                <DisplayPrice amount={2.99} usdList /> <small>/ bundle</small>
-              </p>
-              <PlanFeatures code="flex" eventQuantity={25_000} />
-              <a className="text-link pricing-plan-action" href="/login">
-                Buy credits in your workspace →
-              </a>
-            </article>
-            <article className="feature featured-price">
-              <span className="eyebrow">FOR TEAMS</span>
-              <h3>Team</h3>
-              <p className="pricing-price">
-                <DisplayPrice amount={16.99} usdList /> <small>/ 30 days</small>
-              </p>
-              <PlanFeatures code="team" eventQuantity={250_000} periodDays={30} />
-              <a className="text-link pricing-plan-action" href="/login">
-                Get started with Team →
-              </a>
-            </article>
-          </section>
-          <p className="pricing-footnote">
-            Project limits apply per workspace; other resource limits apply per project.{" "}
-            <UsageMeteringNote />{" "}
-            See our <a href="/billing-policy">billing policy</a> for details.
+    <section className="section" id="pricing">
+      <div className="container">
+        <div className="section-intro">
+          <span className="eyebrow">PRICING</span>
+          <h2>Choose the plan that fits your workspace.</h2>
+          <p>
+            Start free, buy prepaid Flex packs ({flexSummary}), or scale with
+            graduated Team and configurable Custom capacity. Zero surprise
+            postpaid overages.
           </p>
         </div>
-      </section>
-    </DisplayCurrencyProvider>
+
+        <section
+          id={PLAN_COMPARISON_ID}
+          className="feature-grid pricing-grid"
+          aria-label="Plan benefits and limits"
+        >
+          {PLAN_CARDS.map((card) => (
+            <article
+              key={card.code}
+              className={`feature${card.featured ? " featured-price" : ""}`}
+            >
+              <span className="eyebrow">{card.eyebrow}</span>
+              <h3>{card.title}</h3>
+              <p className="pricing-price">
+                {card.price} <small>{card.cadence}</small>
+              </p>
+              <PlanFeatures
+                code={card.code}
+                allowanceLabel={card.allowanceLabel}
+              />
+              <Link className="text-link" href={card.href}>
+                {card.cta} →
+              </Link>
+            </article>
+          ))}
+        </section>
+
+        <p className="pricing-footnote">
+          Project limits apply per workspace; other count limits apply per project.
+          Source connections have no plan cap or per-source charge. Each source
+          may use an existing destination for one unfiltered default forwarding
+          path; additional custom routing rules retain plan limits. Supported
+          provider setup and accepted-traffic charges still apply. <UsageMeteringNote /> See our{" "}
+          <Link href="/billing-policy">billing policy</Link> for details.
+        </p>
+      </div>
+    </section>
   );
 }

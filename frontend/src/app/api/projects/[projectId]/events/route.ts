@@ -39,7 +39,7 @@ export async function GET(
   }
   try {
     const response = await boundedBackendRead(signal => djangoFetch(
-      "/control/v1/projects/" + projectId + "/events/?" + query.toString(),
+      "/control/v2/projects/" + projectId + "/events/?" + query.toString(),
       { signal },
       token,
     ), async result => parseEventPage(await result.json()), 5000);

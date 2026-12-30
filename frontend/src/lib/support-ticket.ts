@@ -1,3 +1,5 @@
+import { billingSignInDestination } from "./dashboard-billing-return";
+
 const linkPrefix = "/support/tickets/";
 
 export function ticketReference(
@@ -15,9 +17,15 @@ export function supportTicketDestination(
   return reference ? linkPrefix + reference : null;
 }
 
+export function authenticatedReturnDestination(input: string | null | undefined): string | null {
+  if(input==="/cli/authorize" || input==="/dashboard?mode=production&section=destinations" ||
+     (input && /^\/dashboard\?mode=production&section=destinations&destination_project=[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(input)))return input;
+  return supportTicketDestination(input) ?? billingSignInDestination(input);
+}
+
 export function signInDestination(input: string | null): string {
   return (
-    supportTicketDestination(input) ??
+    authenticatedReturnDestination(input) ??
     (input &&
     /^\/app\/invitations\/accept\/\?token=[A-Za-z0-9_-]{20,128}$/.test(input)
       ? input

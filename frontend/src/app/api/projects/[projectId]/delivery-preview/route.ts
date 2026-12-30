@@ -18,7 +18,7 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{project
     const value=JSON.parse(raw);
     if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="event_type,field_map,payload,payload_format")return reply({detail:"Invalid preview request."},400);
   } catch{return reply({detail:"Invalid preview JSON."},400);}
-  const result=await boundedBackendRead(signal=>djangoFetch("/control/v1/projects/"+projectId+"/delivery-preview/",{method:"POST",body:raw,signal},token),r=>r.json(),5000);
+  const result=await boundedBackendRead(signal=>djangoFetch("/control/v2/projects/"+projectId+"/delivery-preview/",{method:"POST",body:raw,signal},token),r=>r.json(),5000);
   const preview=parseDeliveryPreview(result?.data);
   if(!result?.ok||!preview)return reply({detail:"Preview unavailable or sample invalid."},result&&[400,401,403,404,413,429].includes(result.status)?result.status:503);
   return reply(preview,200);
@@ -30,7 +30,7 @@ export async function GET(_request:NextRequest,{params}:{params:Promise<{project
   const token=await sessionToken();
   if(!token)return reply({available:false},401);
   const result=await boundedBackendRead(
-    signal=>djangoFetch("/control/v1/projects/"+projectId+"/delivery-preview/",{signal},token),
+    signal=>djangoFetch("/control/v2/projects/"+projectId+"/delivery-preview/",{signal},token),
     r=>r.json(),4000,
   );
   if(!result?.ok||!hasPreviewCapability(result.data))

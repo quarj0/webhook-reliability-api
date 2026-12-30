@@ -1,0 +1,331 @@
+.flowCard {
+  position: relative;
+  border: 1px solid #d5e1df;
+  border-radius: 16px;
+  background: #ffffff;
+  color: #070d0f;
+  padding: 20px;
+  box-shadow: 0 12px 32px rgba(7, 13, 15, 0.06);
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+}
+
+:global(html[data-theme="dark"]) .flowCard {
+  border-color: #24383d;
+  background: #0b1417;
+  color: #e8f4f3;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e6efed;
+}
+
+:global(html[data-theme="dark"]) .header {
+  border-bottom-color: #1f3136;
+}
+
+.kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #4f6468;
+}
+
+:global(html[data-theme="dark"]) .kicker {
+  color: #93b0b5;
+}
+
+.liveBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #167567;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(25, 133, 121, 0.1);
+}
+
+:global(html[data-theme="dark"]) .liveBadge {
+  color: #7fd9c8;
+  background: rgba(127, 217, 200, 0.12);
+}
+
+.liveDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #198579;
+  animation: pulseDot 1.8s ease-in-out infinite;
+}
+
+:global(html[data-theme="dark"]) .liveDot {
+  background: #7fd9c8;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.colLabel {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #5b7175;
+  margin-bottom: 2px;
+}
+
+:global(html[data-theme="dark"]) .colLabel {
+  color: #7e9ca1;
+}
+
+.node {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #d5e1df;
+  border-radius: 10px;
+  background: #f8fbfa;
+  transition: border-color 280ms ease, background-color 280ms ease, transform 280ms ease;
+  min-width: 0;
+}
+
+:global(html[data-theme="dark"]) .node {
+  border-color: #213439;
+  background: #101c20;
+}
+
+.nodeActive {
+  border-color: #198579;
+  background: rgba(25, 133, 121, 0.07);
+}
+
+:global(html[data-theme="dark"]) .nodeActive {
+  border-color: #7fd9c8;
+  background: rgba(127, 217, 200, 0.08);
+}
+
+.nodeText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.nodeText strong {
+  font-size: 13px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nodeText span {
+  font-size: 11px;
+  color: #5b7175;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:global(html[data-theme="dark"]) .nodeText span {
+  color: #8aa5aa;
+}
+
+.catTag {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: #e6efed;
+  color: #365054;
+  flex-shrink: 0;
+}
+
+:global(html[data-theme="dark"]) .catTag {
+  background: #192b30;
+  color: #a9c5c9;
+}
+
+.hub {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px 14px;
+  border-radius: 14px;
+  border: 1px solid #167567;
+  background: #070d0f;
+  color: #e8f4f3;
+  text-align: center;
+  min-width: 118px;
+  box-shadow: 0 0 0 4px rgba(25, 133, 121, 0.12);
+}
+
+:global(html[data-theme="dark"]) .hub {
+  border-color: #7fd9c8;
+  background: #0f1f24;
+  box-shadow: 0 0 0 4px rgba(127, 217, 200, 0.1);
+}
+
+.hubMark {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.hubMark span {
+  color: #7fd9c8;
+}
+
+.hubSub {
+  font-size: 10px;
+  color: #9dc5c0;
+  line-height: 1.35;
+}
+
+.statusPill {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 4px 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.statusOk {
+  background: rgba(25, 133, 121, 0.14);
+  color: #0e6357;
+}
+
+:global(html[data-theme="dark"]) .statusOk {
+  background: rgba(127, 217, 200, 0.16);
+  color: #7fd9c8;
+}
+
+.statusWarn {
+  background: rgba(217, 119, 6, 0.14);
+  color: #9a4d04;
+}
+
+:global(html[data-theme="dark"]) .statusWarn {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fcd34d;
+}
+
+.statusFail {
+  background: rgba(220, 38, 38, 0.14);
+  color: #991b1b;
+}
+
+:global(html[data-theme="dark"]) .statusFail {
+  background: rgba(248, 113, 113, 0.16);
+  color: #fca5a5;
+}
+
+.statusPull {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+}
+
+:global(html[data-theme="dark"]) .statusPull {
+  background: rgba(96, 165, 250, 0.16);
+  color: #93c5fd;
+}
+
+.ticker {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid #e6efed;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: #4f6468;
+}
+
+:global(html[data-theme="dark"]) .ticker {
+  border-top-color: #1f3136;
+  color: #93b0b5;
+}
+
+.tickerText {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes pulseDot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+@media (max-width: 760px) {
+  .flowCard {
+    padding: 16px;
+  }
+
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .hub {
+    flex-direction: row;
+    justify-content: space-between;
+    padding: 12px 14px;
+    min-width: 0;
+  }
+
+  .ticker {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .liveDot {
+    animation: none;
+  }
+
+  .node {
+    transition: none;
+  }
+}
