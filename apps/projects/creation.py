@@ -24,7 +24,7 @@ def create_project(*, account_id, name, slug, environment=Project.Environment.PR
     allowance = workspace_project_allowance(account_id)
     paid = allowance.plan != "free"
     if not allowance.can_create:
-        if not paid:
+        if not paid and allowance.limit == 1:
             # Preserve the existing client-visible Free error.
             raise PermissionDenied({
                 "detail": "Free workspaces can have one project. "

@@ -31,6 +31,36 @@ class WorkspaceEntitlementTests(TestCase):
         self.workspace = Account.objects.create(name="Workspace", slug="workspace")
         self.project = project_for(self.workspace, "primary")
 
+    def test_contract_slots_are_scoped_and_do_not_mint_event_credits(self):
+        from django.core.management.base import CommandError
+
+        now = timezone.now()
+        args = [
+            "record_enterprise_contract", str(self.workspace.pk),
+            "--approve-reference", "test-terms", "--valid-from", now.isoformat(),
+            "--valid-until", (now + timedelta(days=30)).isoformat(),
+        ]
+        for invalid in (9, 51):
+            with self.assertRaises(CommandError):
+                call_command(*args, "--project-limit", str(invalid))
+        consume_event_quota(self.project, quantity=3)
+        before = usage_snapshot(self.project)["events_remaining"]
+        call_command(*args, "--project-limit", "10")
+        self.assertEqual(workspace_project_allowance(self.workspace.pk).remaining, 9)
+        testing = workspace_project_allowance(self.workspace.pk, environment="testing")
+        self.assertEqual(testing.limit, 1)
+        for index in range(9):
+            sibling = project_for(self.workspace, f"extra-{index}")
+        self.assertEqual(usage_snapshot(sibling)["events_remaining"], before)
+        with self.assertRaises(PermissionDenied) as denied:
+            project_for(self.workspace, "above-cap")
+        self.assertEqual(denied.exception.detail["code"], "WORKSPACE_PROJECT_LIMIT")
+        call_command("record_enterprise_contract", str(self.workspace.pk),
+                     "--revoke-reference", "test-terms")
+        allowance = workspace_project_allowance(self.workspace.pk)
+        self.assertEqual((allowance.active, allowance.limit), (10, 1))
+        self.assertFalse(allowance.can_create)
+
     def test_free_limit_survives_replacing_project_and_counts_legacy_projects(self):
         legacy = Project.objects.create(account=self.workspace, name="Legacy", slug="legacy")
         consume_event_quota(legacy, quantity=300)

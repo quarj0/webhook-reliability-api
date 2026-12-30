@@ -220,6 +220,13 @@ def workspace_project_allowance(account_id, *, environment=Project.Environment.P
     active = Project.objects.filter(
         account_id=account_id, is_active=True, environment=environment,
     ).count()
+    # Contract slots never change the funding source or reduce a paid allowance.
+    if environment == Project.Environment.PRODUCTION and limit is not None:
+        from apps.billing.enterprise_contracts import active_enterprise_contract
+
+        contract = active_enterprise_contract(account_id)
+        if contract and contract.project_limit is not None:
+            limit = max(limit, contract.project_limit)
     return WorkspaceProjectAllowance(plan, active, limit)
 
 

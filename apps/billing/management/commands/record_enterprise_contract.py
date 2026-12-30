@@ -23,6 +23,7 @@ class Command(BaseCommand):
         action.add_argument("--revoke-reference")
         parser.add_argument("--valid-from")
         parser.add_argument("--valid-until")
+        parser.add_argument("--project-limit", type=int)
         parser.add_argument("--retention-days", type=int)
         parser.add_argument("--replace", action="store_true")
 
@@ -46,6 +47,9 @@ class Command(BaseCommand):
             )
             .first()
         )
+        slots = options.get("project_limit")
+        if slots is not None and (not 10 <= slots <= 50 or options.get("revoke_reference")):
+            raise CommandError("Specify 10 to 50 project slots only on approval.")
         days = options.get("retention_days")
         if days is not None and (not 7 <= days <= 360 or options.get("revoke_reference")):
             raise CommandError("Specify 7 to 360 retention days only on approval.")
@@ -90,6 +94,7 @@ class Command(BaseCommand):
                         reference=ref,
                         valid_from=start,
                         valid_until=end,
+                        project_limit=slots,
                         retention_days=days,
                     )
             except IntegrityError as exc:
@@ -101,6 +106,7 @@ class Command(BaseCommand):
             subject=str(record.pk),
             metadata={
                 "valid_from": record.valid_from.isoformat(),
+                "project_limit": record.project_limit,
                 "retention_days": record.retention_days,
                 "valid_until": record.valid_until.isoformat(),
             },
