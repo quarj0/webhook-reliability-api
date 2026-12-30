@@ -23,6 +23,10 @@ type leasedPollingStore interface {
 	acknowledgePollingLease(context.Context, [32]byte, pollingTarget, string, int64) (int64, error)
 }
 
+type pollingLeaseRenewer interface {
+	renewPollingLease(context.Context, [32]byte, pollingTarget, string, int64) (time.Time, error)
+}
+
 type pollingLeaseRuntimeStore struct{ db *pgxpool.Pool }
 
 func (s pollingLeaseRuntimeStore) claimPollingLease(ctx context.Context, digest [32]byte, target pollingTarget, limit int) ([]leasedPollingEvent, error) {
@@ -70,6 +74,16 @@ func (s pollingLeaseRuntimeStore) acknowledgePollingLease(ctx context.Context, d
 	}
 	return acknowledged, nil
 }
+func (s pollingLeaseRuntimeStore) renewPollingLease(ctx context.Context, digest [32]byte, target pollingTarget, leaseID string, position int64) (time.Time, error) {
+	var expires time.Time
+	// One implicit transaction; QueryRow/Scan confirms server completion
+	// before the new database deadline is sent to the caller.
+	err := s.db.QueryRow(ctx, `
+		SELECT hookstride_data.poll_runtime_lease_renew($1,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6)
+	`, digest[:], target.project, target.destination, target.consumer, leaseID, position).Scan(&expires)
+	return expires, err
+}
+
 func pollingLeaseRuntimeReady(ctx context.Context, db *pgxpool.Pool, targetID string) bool {
 	if db == nil || !uuidPattern.MatchString(targetID) || targetID == "00000000-0000-0000-0000-000000000000" {
 		return false
@@ -148,10 +162,21 @@ func (p *pollingLeaseEndpoint) acknowledgePollingLease(ctx context.Context, dige
 	return p.store.acknowledgePollingLease(ctx, digest, target, leaseID, position)
 }
 
+func (p *pollingLeaseEndpoint) renewPollingLease(ctx context.Context, digest [32]byte, target pollingTarget, leaseID string, position int64) (time.Time, error) {
+	if !p.available(ctx) {
+		return time.Time{}, errPollingRuntimeUnavailable
+	}
+	store, ok := p.store.(pollingLeaseRenewer)
+	if !ok {
+		return time.Time{}, errPollingRuntimeUnavailable
+	}
+	return store.renewPollingLease(ctx, digest, target, leaseID, position)
+}
+
 func pollingLeaseRoutes(store leasedPollingStore) http.Handler {
 	mux := http.NewServeMux()
 	limiter := newPollingRateLimiter(defaultEmptyPollRateLimit, defaultEmptyPollRateWindow, defaultPollingLimiterMaxKey)
-	handle := func(ack bool) http.HandlerFunc {
+	handle := func(operation string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-store")
 			digest, ok := pollingKeyDigest(r)
@@ -165,18 +190,34 @@ func pollingLeaseRoutes(store leasedPollingStore) http.Handler {
 				writeError(w, http.StatusBadRequest, "invalid polling target")
 				return
 			}
-			if ack {
+			if operation != "poll" {
 				var body struct {
 					LeaseID  string `json:"lease_id"`
 					Position string `json:"position"`
 				}
 				if !parsePollingBody(w, r, &body) || !uuidPattern.MatchString(body.LeaseID) || body.LeaseID == "00000000-0000-0000-0000-000000000000" {
-					writeError(w, http.StatusBadRequest, "invalid polling lease acknowledgement")
+					writeError(w, http.StatusBadRequest, "invalid polling lease request")
 					return
 				}
 				position, err := strconv.ParseInt(body.Position, 10, 64)
 				if err != nil || position < 1 || strconv.FormatInt(position, 10) != body.Position {
 					writeError(w, http.StatusBadRequest, "invalid polling lease position")
+					return
+				}
+				if operation == "renew" {
+					renewer, ok := store.(pollingLeaseRenewer)
+					if !ok {
+						writePollingError(w, errPollingRuntimeUnavailable)
+						return
+					}
+					expires, err := renewer.renewPollingLease(r.Context(), digest, target, body.LeaseID, position)
+					if err != nil {
+						writePollingError(w, err)
+						return
+					}
+					writeJSON(w, http.StatusOK, map[string]any{
+						"lease_id": body.LeaseID, "position": body.Position, "lease_expires_at": expires.UTC(),
+					})
 					return
 				}
 				acknowledged, err := store.acknowledgePollingLease(r.Context(), digest, target, body.LeaseID, position)
@@ -215,7 +256,8 @@ func pollingLeaseRoutes(store leasedPollingStore) http.Handler {
 		}
 	}
 	slots := make(chan struct{}, 4)
-	mux.HandleFunc("POST /api/v2/polling/{project}/{destination}/{consumer}/poll/{$}", bounded(slots, handle(false)))
-	mux.HandleFunc("POST /api/v2/polling/{project}/{destination}/{consumer}/ack/{$}", bounded(slots, handle(true)))
+	mux.HandleFunc("POST /api/v2/polling/{project}/{destination}/{consumer}/poll/{$}", bounded(slots, handle("poll")))
+	mux.HandleFunc("POST /api/v2/polling/{project}/{destination}/{consumer}/ack/{$}", bounded(slots, handle("ack")))
+	mux.HandleFunc("POST /api/v2/polling/{project}/{destination}/{consumer}/renew/{$}", bounded(slots, handle("renew")))
 	return mux
 }
