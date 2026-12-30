@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown, Download, RotateCcw, Search } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Download, RotateCcw, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { HighlightText, StatusPill } from "./ui-primitives";
 import { deliveryStreamLabel, type DeliveryStreamStatus } from "./use-delivery-stream";
@@ -48,8 +48,9 @@ export interface SearchableLogsSectionProps {
   setLogDestinationFilter: (s: string) => void;
   endpoints: LogEndpointOption[];
   filteredEvents: SearchableEvent[];
-  liveSearchState?: {loading?:boolean;page:number;count:number|null;hasNext:boolean;hasPrevious:boolean;notice:string|null}|null;
+  liveSearchState?: {loading?:boolean;page:number;pageSize:number;count:number|null;hasNext:boolean;hasPrevious:boolean;notice:string|null}|null;
   onLogPage?: (page:number)=>void;
+  onLogPageSize?: (size:number)=>void;
   totalEventsCount: number | string;
   historyDays: number | string;
   onExportLogs: () => void;
@@ -229,6 +230,7 @@ export function SearchableLogsSection({
   filteredEvents,
   liveSearchState,
   onLogPage,
+  onLogPageSize,
   totalEventsCount,
   historyDays,
   onExportLogs,
@@ -363,11 +365,6 @@ export function SearchableLogsSection({
             events ({historyDays}-day retention)
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            {live && liveSearchState && onLogPage && <>
-              <button type="button" aria-label="Previous history page" disabled={!liveSearchState.hasPrevious || !!liveSearchState.notice} onClick={()=>onLogPage(liveSearchState.page-1)}>Previous</button>
-              <span>Page {liveSearchState.page}</span>
-              <button type="button" aria-label="Next history page" disabled={!liveSearchState.hasNext || !!liveSearchState.notice} onClick={()=>onLogPage(liveSearchState.page+1)}>Next</button>
-            </>}
             {live && deliveryStreamStatus && <span role="status" className="text-[11px] text-zinc-400">{deliveryStreamLabel(deliveryStreamStatus)}</span>}
             {live && onToggleStream && <button type="button" aria-pressed={liveStreamActive} onClick={onToggleStream} className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-[11px] font-mono text-zinc-300">{liveStreamActive ? "Pause" : "Resume"}</button>}
             <span className="font-mono text-[11px] text-zinc-500">Click any row to inspect payload & attempts</span>
@@ -483,6 +480,34 @@ export function SearchableLogsSection({
             </tbody>
           </table>
         </div>
+        {live && liveSearchState && onLogPage && onLogPageSize && (
+          <nav aria-label="Delivery history pagination" className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-800 px-4 py-3 text-xs text-zinc-400">
+            <label className="flex items-center gap-2">
+              Rows per page
+              <select
+                aria-label="Rows per page"
+                value={liveSearchState.pageSize}
+                onChange={(event)=>onLogPageSize(Number(event.target.value))}
+                className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-zinc-200 focus-visible:outline-2 focus-visible:outline-indigo-400"
+              >
+                {[5,10,20,50,100].map(size=><option key={size} value={size}>{size}</option>)}
+              </select>
+            </label>
+            <span className="px-1">Page {liveSearchState.page}</span>
+            <button type="button" aria-label="Previous history page"
+              disabled={!liveSearchState.hasPrevious || !!liveSearchState.notice}
+              onClick={()=>onLogPage(liveSearchState.page-1)}
+              className="rounded-md border border-zinc-700 bg-zinc-900 p-1.5 text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:hover:bg-zinc-900">
+              <ChevronLeft aria-hidden="true" className="size-4" />
+            </button>
+            <button type="button" aria-label="Next history page"
+              disabled={!liveSearchState.hasNext || !!liveSearchState.notice}
+              onClick={()=>onLogPage(liveSearchState.page+1)}
+              className="rounded-md border border-zinc-700 bg-zinc-900 p-1.5 text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:hover:bg-zinc-900">
+              <ChevronRight aria-hidden="true" className="size-4" />
+            </button>
+          </nav>
+        )}
       </div>
     </div>
   );
