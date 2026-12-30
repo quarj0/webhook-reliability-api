@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 const pages = [
   ["/", "Webhook Delivery Platform"],
   ["/how-it-works", "How Webhook Delivery Works"],
-  ["/integrations", "Webhook routing and integrations"],
+  ["/integrations", "Webhook Integrations and Event Routing"],
   ["/docs", "Developer documentation"],
   ["/docs/reference", "Webhook API Reference"],
   ["/support", "Webhook Developer Support"],
@@ -48,7 +48,7 @@ test("public pages have distinct search and share metadata", { tag: "@device-ind
 test("home and docs explain the product without requiring sign-in", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toContainText(/Webhook infrastructure/i);
-  await expect(page.getByRole("link", { name: "Explore docs" })).toHaveAttribute("href", "/docs");
+  await expect(page.getByRole("link", { name: "Explore documentation" })).toHaveAttribute("href", "/docs");
   await page.goto("/docs");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Every event\.\s*Accounted for\.$/);
 });

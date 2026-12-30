@@ -168,15 +168,39 @@ test("billing countdown respects UTC month boundaries and viewer time zones", ()
   }
 });
 
-test("public pricing cards show genuine plan benefits and aligned actions", async ({ page }) => {
-  await page.route("**/api/public-billing-catalog", route=>route.fulfill({json:{schema_version:1,currency:"GHS",free:{monthly_event_quota:1000},flex:{amount_minor:3000,credits_per_purchase:10000},team:{amount_minor:9900,monthly_event_quota:100000,period_days:30}}}));
-  await page.setViewportSize({width:1366,height:900});await page.goto("/pricing");
-  const cards=page.getByRole("region",{name:"Plan benefits and limits"}).locator("article");await expect(cards).toHaveCount(3);
-  for(const [index,[name,allowance,retention]] of [["Free","1,000","7-day"],["Flex","10,000","30-day"],["Team","100,000","90-day"]].entries()){
-    const card=cards.nth(index);await expect(card.getByRole("heading",{name,exact:true})).toBeVisible();await expect(card).toContainText(allowance);await expect(card).toContainText(retention+" terminal delivery history");
+test("public pricing cards show plan benefits and align their action dividers", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto("/#pricing");
+  const cards = page.locator("#pricing .pricing-grid article");
+  await expect(cards).toHaveCount(3);
+  for (const [index, [name, allowance, term]] of [
+    ["Free", "50,000 events", "7 days of terminal delivery history"],
+    ["Flex", "25,000 prepaid events", "30 days of terminal delivery history"],
+    ["Team", "250,000 events", "90 days of terminal delivery history"],
+  ].entries()) {
+    const card = cards.nth(index);
+    await expect(card.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(card.getByText(allowance, { exact: false })).toBeVisible();
+    await expect(card.getByText(term, { exact: true })).toBeVisible();
   }
-  const actions=await cards.getByRole("link").evaluateAll(links=>links.map(link=>link.getBoundingClientRect().bottom));expect(actions).toHaveLength(3);expect(Math.max(...actions)-Math.min(...actions)).toBeLessThanOrEqual(1);
-  await page.setViewportSize({width:390,height:844});const boxes=await cards.evaluateAll(items=>items.map(item=>item.getBoundingClientRect().toJSON()));expect(boxes[1].top).toBeGreaterThan(boxes[0].bottom);expect(boxes[2].top).toBeGreaterThan(boxes[1].bottom);expect(boxes.every(({left,right})=>left>=0&&right<=390)).toBe(true);
+  const dividerPositions = await cards.locator(".pricing-plan-action").evaluateAll(
+    (links) => links.map((link) => ({
+      top: link.getBoundingClientRect().top,
+      border: getComputedStyle(link).borderBlockStartWidth,
+    })),
+  );
+  expect(dividerPositions).toHaveLength(3);
+  expect(dividerPositions.map(({ border }) => border)).toEqual(["1px", "1px", "1px"]);
+  expect(Math.max(...dividerPositions.map(({ top }) => top)) -
+    Math.min(...dividerPositions.map(({ top }) => top))).toBeLessThanOrEqual(1);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const boxes = await cards.evaluateAll((items) =>
+    items.map((item) => item.getBoundingClientRect().toJSON()),
+  );
+  expect(boxes[1].top).toBeGreaterThan(boxes[0].bottom);
+  expect(boxes[2].top).toBeGreaterThan(boxes[1].bottom);
+  expect(boxes.every(({ left, right }) => left >= 0 && right <= 390)).toBe(true);
 });
 
 test("legacy dashboard billing shows purchase controls without promotional plan offers", () => {

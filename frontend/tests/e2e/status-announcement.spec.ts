@@ -47,7 +47,7 @@ test("no announcement leaves the public page usable", async ({ page }) => {
   );
   await page.goto("/integrations");
   await expect(
-    page.getByRole("heading", { name: "Connect the tools you already use.", level: 1 }),
+    page.getByRole("heading", { name: "Webhook integrations and event routing" }),
   ).toBeVisible();
   await expect(page.locator(".status-announcement")).toHaveCount(0);
 });

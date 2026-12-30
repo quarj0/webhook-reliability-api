@@ -23,7 +23,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           </Link>
           <nav className="site-nav" aria-label="Main navigation">
             <Link href="/how-it-works">How it works</Link>
-            <Link href="/pricing">Pricing</Link>
+            <Link href="/#pricing">Pricing</Link>
             <Link href="/integrations">Integrations</Link>
             <Link href="/docs">Documentation</Link>
             <Link href="/support">Contact</Link>
@@ -79,9 +79,6 @@ export function PublicShell({ children }: { children: ReactNode }) {
               <li>
                 <Link href="/docs">Developer docs</Link>
               </li>
-              <li><Link href="/docs/cli">CLI &amp; console</Link></li>
-              <li><Link href="/docs/sdks">Language SDKs</Link>
-              </li>
               <li>
                 <Link href="/docs/reference">API reference</Link>
               </li>
@@ -102,8 +99,6 @@ export function PublicShell({ children }: { children: ReactNode }) {
               </li>
               <li>
                 <Link href="/support">Support</Link>
-              </li>
-              <li><Link href="/changelog">Changelog</Link>
               </li>
               <li>
                 <a href="https://discord.gg/G9TPsSbcrf" target="_blank" rel="noopener noreferrer">

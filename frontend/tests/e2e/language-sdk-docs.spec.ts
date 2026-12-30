@@ -29,12 +29,12 @@ test("docs show the published Go SDK and eight language examples", async ({ page
   const languages = [
     ["python", "Python", "python -m pip install ./sdk/python"],
     ["node", "Node.js", "npm install /absolute/path/to/hookstride-sdks/sdk/node"],
-    ["go", "Go", "go mod edit -replace github.com/quarj0/hookstride-sdks/sdk/go=/absolute/path/to/hookstride-sdks/sdk/go"],
+    ["go", "Go", "go get github.com/quarj0/hookstride-sdks/sdk/go@v0.1.0"],
     ["php", "PHP", "composer install"],
     ["java", "Java", "mvn -f sdk/java/pom.xml install"],
     ["rust", "Rust", 'hookstride = { path = "/absolute/path/to/hookstride-sdks/sdk/rust" }'],
     ["cpp", "C++", "cmake --install build/hookstride-cpp"],
-    ["ruby", "Ruby", "gem install --local ./hookstride-0.2.0.gem"],
+    ["ruby", "Ruby", "gem install --local ./hookstride-0.1.0.pre.1.gem"],
   ] as const;
   await expect(section.locator("details")).toHaveCount(languages.length);
   for (const [id, name, command] of languages) {
@@ -50,13 +50,13 @@ test("docs show the published Go SDK and eight language examples", async ({ page
     await guide.getByRole("button", { name: "Copy " + name + " example", exact: true }).click();
     await expect(clipboard).toHaveAttribute("data-sdk-clipboard", (await example.textContent())!.trim());
     if (id === "go") {
-      await guide.getByRole("button", { name: "Copy Go install current source command", exact: true }).click();
-      await expect(clipboard).toHaveAttribute("data-sdk-clipboard", (await install.textContent())!.trim());
+      await guide.getByRole("button", { name: "Copy Go install command", exact: true }).click();
+      await expect(clipboard).toHaveAttribute("data-sdk-clipboard", command);
       await expect(guide.getByRole("link", { name: "Go release notes" })).toHaveAttribute("href", "https://github.com/quarj0/hookstride-sdks/releases/tag/sdk%2Fgo%2Fv0.1.0");
       await expect(example).toContainText("github.com/quarj0/hookstride-sdks/sdk/go");
     }
     await expect(guide.getByRole("link", { name: name + " source on GitHub" }))
-      .toHaveAttribute("href", "https://github.com/quarj0/hookstride-sdks/tree/22793b656bd1564818fd3a5336a5fda0e5c1d385/sdk/" + id);
+      .toHaveAttribute("href", "https://github.com/quarj0/hookstride-sdks/tree/main/sdk/" + id);
     await summary.click();
   }
 });

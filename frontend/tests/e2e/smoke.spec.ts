@@ -103,15 +103,13 @@ test("landing page and sign-in are accessible", async ({ page }) => {
     page.getByRole("heading", { name: /Webhook infrastructure\s*for both directions\./i, level: 1 }),
   ).toBeVisible();
   await page
-    .getByRole("link", { name: /Start building free/i })
+    .getByRole("link", { name: /Get started for free/i })
     .first()
     .click();
-  await expect(page).toHaveURL(/\/login\?signup=1$/);
+  await expect(page).toHaveURL(/\/login$/);
   await expect(
-    page.getByRole("heading", { name: "Start sending webhooks", exact: true }),
+    page.getByRole("heading", { name: "Sign in to your workspace" }),
   ).toBeVisible();
-  await page.goto("/login");
-  await expect(page.getByRole("heading",{name:"Sign in to your workspace",exact:true})).toBeVisible();
 });
 
 test("email verification transitions privileged members to MFA", async ({
@@ -645,16 +643,15 @@ test("Frontend: sign-in and signup cards fit desktop and mobile without hidden G
   }
 });
 
-test("frontend-owned styles render the redesigned homepage and pricing layout", async ({ page, isMobile }) => {
+test("frontend-owned styles render the homepage and pricing layout", async ({ page }) => {
   await page.goto("/");
-  const shell = page.locator(".public-shell");
-  await expect(shell.locator("header")).toHaveCSS("position", "sticky");
-  const nav = shell.getByRole("navigation", {name:isMobile?"Mobile navigation":"Main navigation",exact:true});
-  if(isMobile) await shell.getByLabel("Open site navigation").tap();
-  await expect(nav.getByRole("link",{name:"Pricing",exact:true})).toHaveAttribute("href","/pricing");
-  await expect(page.getByRole("region",{name:"Plan benefits and limits"})).toHaveCSS("display","grid");
-  await expect(page.getByRole("region",{name:"Plan benefits and limits"}).getByRole("heading")).toHaveCount(3);
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(3);
+  await expect(page.locator(".site-nav")).toHaveCSS("display", "flex");
+  const headerPosition =
+    (page.viewportSize()?.width ?? 1024) <= 750 ? "relative" : "sticky";
+  await expect(page.locator(".site-header")).toHaveCSS("position", headerPosition);
+  await expect(page.locator(".hero-grid")).toHaveCSS("display", "grid");
+  await expect(page.locator("#pricing .plan-feature-list").first()).toHaveCSS("display", "grid");
+  await expect(page.locator("#pricing .plan-feature-list").first()).toHaveCSS("list-style-type", "none");
 });
 
 for (const route of ["/docs", "/docs/reference"]) {
@@ -811,7 +808,7 @@ test("mobile theme toggle is keyboard accessible and does not overflow header", 
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const route of ["/login", "/docs"]) {
+  for (const route of ["/", "/login", "/docs"]) {
     await page.goto(route);
     const toggle = page.getByRole("button", { name: "Switch to dark mode" });
     await expect(toggle).toBeVisible();
@@ -899,9 +896,8 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
         const match = value.match(
           /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/,
         );
-        if (match) return match.slice(1, 4).map(Number);
-        const canvas=document.createElement("canvas");canvas.width=canvas.height=1;const context=canvas.getContext("2d")!;
-        context.fillStyle=value;context.fillRect(0,0,1,1);return [...context.getImageData(0,0,1,1).data].slice(0,3);
+        if (!match) throw new Error("Cannot parse browser color: " + value);
+        return match.slice(1, 4).map(Number);
       };
       const luminance = (value: number[]) => {
         const rgb = value
@@ -946,15 +942,21 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
     ).toBeGreaterThanOrEqual(4.5);
   }
 
-  // The redesigned public homepage follows the operating-system theme;
-  // the legacy help pages above retain the saved shared theme.
-  await page.emulateMedia({colorScheme:"dark"});
+  // Keep the same preference across routes, including the prepaid plan cards.
   await page.goto("/#pricing");
-  await expect(page.locator(".public-shell")).toHaveCSS("color-scheme","dark");
-  for(const selector of ["#plan-comparison h3", "#plan-comparison p", "#plan-comparison .font-bold"]) {
-    expect(await contrastFor(selector),selector+" needs >= 4.5:1 contrast").toBeGreaterThanOrEqual(4.5);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  for (const selector of [
+    ".pricing-grid .feature p",
+    ".pricing-grid .pricing-price",
+    ".pricing-grid .pricing-price small",
+    ".featured-price .pricing-price",
+    ".feature-grid .feature p",
+  ]) {
+    expect(
+      await contrastFor(selector),
+      selector + " needs >= 4.5:1 contrast",
+    ).toBeGreaterThanOrEqual(4.5);
   }
-
 });
 
 test("mobile workspace shell fits viewport and the navigation can expand", async ({

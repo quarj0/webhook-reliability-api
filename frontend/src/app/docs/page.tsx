@@ -7,7 +7,7 @@ import { DocsFooter } from "@/components/docs-footer";
 import { ReferenceContent } from "@/components/docs-reference-content";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoDocsExamples } from "@/data/django-docs-examples";
-import { languageSdkExamples, languageSdkSetup, sdkSourceCheckout, sdkSourceRevision } from "@/data/language-sdk-examples";
+import { languageSdkExamples, languageSdkSetup } from "@/data/language-sdk-examples";
 
 export const metadata: Metadata = publicMetadata(
   "Developer documentation",
@@ -378,7 +378,7 @@ export default async function DocsPage() {
                 <code>--api-version v1</code> or <code>--api-version v2</code> only when the selected origin supports it. The CLI does not switch versions on errors. The console
                 prompt shows <code>[production]</code> or{" "}
                 <code>[production:project-id]</code>. Install from PyPI using
-                the command above to install the latest release; use <code>uv tool upgrade hookstride-cli</code> to upgrade. For reproducible builds, optionally pin <code>hookstride-cli==1.2.0</code>. See the <Link href="/docs/cli" className="guide-link">dedicated CLI guide</Link>. Check development API v2 readiness with{" "}
+                the command above to install the latest release; use <code>uv tool upgrade hookstride-cli</code> to upgrade. For reproducible builds, optionally pin <code>hookstride-cli==1.2.0</code>. Check development API v2 readiness with{" "}
                 <code>hookstride --env dev --api-version v2 status</code>.
               </p>
             </div>
@@ -394,13 +394,14 @@ export default async function DocsPage() {
               </div>
             </div>
             <p>
-              Choose a language for source installation, setup, and a first event example. Registry version 0.2 publication is not confirmed here. The historical Go v0.1.0 package targets API v1 only. See the dedicated <Link href="/docs/sdks" className="guide-link">SDK guides</Link>.
+              Choose a language for installation, setup, and a first event example.
+              For an SDK installed from source, clone the repository once.
             </p>
             <h3 className="guide-subheading">
               Get the SDK source{" "}
               <SdkCopyButton target="sdk-source-clone" label="Copy SDK source checkout commands" />
             </h3>
-            <CodeBlock id="sdk-source-clone">{sdkSourceCheckout}</CodeBlock>
+            <CodeBlock id="sdk-source-clone">{`git clone https://github.com/quarj0/hookstride-sdks.git\ncd hookstride-sdks`}</CodeBlock>
             <p>
               Set <code>HOOKSTRIDE_API_KEY</code> to your project delivery key and use
               a destination ID from the same project. Keep the key on your server.
@@ -412,7 +413,7 @@ export default async function DocsPage() {
                   <summary>{name}</summary>
                   <p>{runtime}. {setup.note}</p>
                   {setup.commands.map(([label, command], index) => {
-                    const target = id === "go" && index === 0 ? "sdk-install-go" : `sdk-install-${id}-${index}`;
+                    const target = id === "go" ? "sdk-install-go" : `sdk-install-${id}-${index}`;
                     return (
                       <div key={label}>
                         <h3 className="guide-subheading">
@@ -429,7 +430,7 @@ export default async function DocsPage() {
                   </h3>
                   <CodeBlock id={`sdk-example-${id}`}>{code}</CodeBlock>
                   <p>
-                    <Link className="guide-link" href={`https://github.com/quarj0/hookstride-sdks/tree/${sdkSourceRevision}/sdk/${id}`}>
+                    <Link className="guide-link" href={`https://github.com/quarj0/hookstride-sdks/tree/main/sdk/${id}`}>
                       {name} source on GitHub
                     </Link>
                     {id === "go" && <>

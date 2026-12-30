@@ -31,7 +31,10 @@ test("public pages link directly to the official status page without polling the
   });
   await page.goto("/integrations");
   await expect(
-    page.getByRole("navigation", { name: "Footer navigation" }).getByRole("link", { name: /^(Service )?Status$/i }),
+    page.getByRole("link", { name: "Service status", exact: true }),
+  ).toHaveAttribute("href", "https://status.hookstride.com/");
+  await expect(
+    page.getByRole("link", { name: /Check service status/ }),
   ).toHaveAttribute("href", "https://status.hookstride.com/");
   expect(requests).toBe(0);
 });
@@ -87,8 +90,8 @@ test("public footer shows the production status badge on its dark background in 
   await expect(badge).toHaveAttribute("loading", "lazy");
   await expect(badge).toHaveAttribute("referrerpolicy", "no-referrer");
 
-  await page.emulateMedia({ colorScheme: "dark" });
-  await expect(page.locator(".public-shell")).toHaveCSS("color-scheme", "dark");
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(badge).toHaveAttribute(
     "src",
     "https://status.hookstride.com/badge?theme=dark",
