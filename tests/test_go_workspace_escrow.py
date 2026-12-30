@@ -777,7 +777,10 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
 
             with (
                 patch("apps.controlplane.go_fleet_commission._target_grant", check_order),
-                patch("apps.controlplane.go_fleet_commission.mark_scoped_event_key_projection", check_counter),
+                patch(
+                    "apps.controlplane.go_fleet_commission.mark_scoped_event_key_projection",
+                    check_counter,
+                ),
             ):
                 self.assertEqual(commission_workspace(self.target, **args), "refreshed")
             self.assertCountEqual(projected, scope)
