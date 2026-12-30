@@ -40,8 +40,11 @@ func (w deliveryWorker) run(ctx context.Context, concurrency int) {
 }
 
 func (w deliveryWorker) runClaims(ctx context.Context, concurrency int, claim func(context.Context) (bool, error)) {
+	w.runClaimsWithWakeups(ctx, concurrency, claim, newDeliveryWakeups())
+}
+
+func (w deliveryWorker) runClaimsWithWakeups(ctx context.Context, concurrency int, claim func(context.Context) (bool, error), wake *deliveryWakeups) {
 	var slots sync.WaitGroup
-	wake := newDeliveryWakeups()
 	if w.notify {
 		listenerCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
