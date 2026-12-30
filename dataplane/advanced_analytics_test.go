@@ -267,3 +267,50 @@ func TestAdvancedAnalyticsPrivateRouteBudget(t *testing.T) {
 		t.Fatalf("wrong concurrent response: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestAdvancedAnalyticsLargeRetainedCohort(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	tenant := seedTenant(t, ctx, pool, 20)
+	digest := sha256.Sum256([]byte(tenant.project))
+	if _, err := pool.Exec(ctx, "INSERT INTO hookstride_data.dashboard_read_keys(project_id,digest) VALUES($1::uuid,$2)", tenant.project, digest[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE hookstride_data.projects SET config_expires_at=now()+interval '1 day',log_retention_days=90 WHERE id=$1::uuid", tenant.project); err != nil {
+		t.Fatal(err)
+	}
+	// A quiet last hour followed by a dense retained cohort. Exercise the
+	// same aggregate and joins as the dashboard without sending webhooks.
+	_, err := pool.Exec(ctx, `WITH seeded AS (
+		INSERT INTO hookstride_data.events(project_id,destination_id,event_type,payload,status,created_at)
+		SELECT $1::uuid,$2::uuid,'test','{}','delivered',now()-interval '4 hours'
+		FROM generate_series(1,15331) RETURNING id,created_at
+	)
+	INSERT INTO hookstride_data.delivery_attempts(event_id,attempt_number,http_status,outcome,event_age_ms,internal_pre_dispatch_us,receiver_response_us,dispatch_duration_us,finished_at)
+	SELECT id,1,200,'delivered',300,100,200000,250000,created_at+interval '300 milliseconds' FROM seeded`, tenant.project, tenant.endpoints[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := postgresStore{pool}
+	for _, window := range []string{"1h", "7d"} {
+		raw, err := store.advancedAnalytics(ctx, digest, tenant.project, window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var report struct {
+			Current struct {
+				Events   struct{ Accepted, Delivered int }
+				Attempts struct{ Total int }
+			}
+		}
+		if err := json.Unmarshal(raw, &report); err != nil {
+			t.Fatal(err)
+		}
+		want := 15331
+		if window == "1h" {
+			want = 0
+		}
+		if report.Current.Events.Accepted != want || report.Current.Events.Delivered != want || report.Current.Attempts.Total != want {
+			t.Fatalf("%s: %+v", window, report.Current)
+		}
+	}
+}
