@@ -11,6 +11,7 @@
     #connected = false;
     #selected = "";
     #pendingCreate;
+    #definitiveFailure = false;
     #historyPage = 1;
 
     connectedCallback() {
@@ -37,7 +38,7 @@
         [aria-pressed=true] span{color:#34d399}footer{margin-top:24px;border-top:1px solid #27272a;padding-top:18px;justify-content:space-between}
         #test{background:var(--accent);font-weight:600}#status{margin-bottom:0;color:#d4d4d8}
       </style><section><header><img hidden alt=""><h1>Webhook preferences</h1></header>
-      <div hidden id="body"><p id="receiver"></p><h2>Event subscriptions</h2><div id="events"></div>
+      <div hidden id="body"><p id="receiver"></p><h2>Primary endpoint subscriptions</h2><div id="events"></div>
       <footer><button id="test">Send test event</button><small id="expires"></small></footer>
       <small>This sends one signed test to the configured receiver.</small>
       <div id="self"></div><div id="secret"></div></div>
@@ -55,6 +56,7 @@
     async #action(body) {
       if(this.#busy||!this.#token)return null;
       this.#busy=true;
+      this.#definitiveFailure=false;
       const status=this.#get("#status");
       status.textContent="Working…";
       try {
@@ -65,7 +67,10 @@
         });
         if([401,403,404].includes(response.status)){this.#expire();return null;}
         const data=await response.json();
-        if(!response.ok){status.textContent=data.detail||"Could not confirm the action. Try again.";return null;}
+        if(!response.ok){
+          this.#definitiveFailure=[400,409,422].includes(response.status);
+          status.textContent=data.detail||"Could not confirm the action. Try again.";return null;
+        }
         status.textContent="";
         return data;
       }catch{status.textContent="Action unconfirmed. Retry the same request or refresh.";return null;}
@@ -182,6 +187,8 @@
             this.#pendingCreate=undefined;this.#selected=result.destination;
             this.#showSecret(result.signing_secret);await this.#request({action:"read"});
             if(result.existing)this.#get("#status").textContent="Endpoint already created. Rotate its secret if the original response was lost.";
+          }else if(this.#definitiveFailure){
+            this.#pendingCreate=undefined;create.textContent="Create endpoint";
           }else create.textContent="Retry same creation";
         };
       }
