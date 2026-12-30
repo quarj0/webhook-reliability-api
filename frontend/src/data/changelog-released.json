@@ -1,5 +1,140 @@
 [
   {
+    "id": "2026-12-30-integration-directory",
+    "date": "2026-12-30",
+    "category": "Improvement",
+    "title": "A searchable directory for webhook integrations",
+    "summary": "Explore provider-specific setup guidance from a single, searchable integration directory.",
+    "highlights": [
+      "Filter the catalog by category and find each provider’s signing and setup requirements.",
+      "Check the individual setup guide for availability before connecting a source."
+    ],
+    "links": [
+      {
+        "label": "Explore integrations",
+        "href": "/integrations"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-30-developer-installation-guides",
+    "date": "2026-12-30",
+    "category": "Documentation",
+    "title": "Dedicated CLI and SDK guides",
+    "summary": "Separate guides cover installation, authentication, event submission and signature verification.",
+    "highlights": [
+      "Use the CLI guide for published installation commands and API-version selection.",
+      "Compare language requirements and distribution status in the SDK guide."
+    ],
+    "links": [
+      {
+        "label": "CLI guide",
+        "href": "/docs/cli"
+      },
+      {
+        "label": "SDK guide",
+        "href": "/docs/sdks"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-30-webhook-tools",
+    "date": "2026-12-30",
+    "category": "New",
+    "title": "Local webhook debugging tools",
+    "summary": "Work through common webhook development tasks in the browser using synthetic samples.",
+    "highlights": [
+      "Compare HMAC-SHA256 digests against a raw JSON body without sending it to a receiver.",
+      "Calculate retry backoff and prepare an idempotent v2 request for testing."
+    ],
+    "links": [
+      {
+        "label": "Open developer tools",
+        "href": "/tools"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-30-architecture-resources",
+    "date": "2026-12-30",
+    "category": "Documentation",
+    "title": "Architecture and performance references",
+    "summary": "The public guides explain the event lifecycle, delivery boundaries and the scope of published performance measurements.",
+    "highlights": [
+      "Follow an event from application commit to delivery receipt and recovery.",
+      "Review the isolated benchmark methodology and its limits; it is not a production SLA."
+    ],
+    "links": [
+      {
+        "label": "How it works",
+        "href": "/how-it-works"
+      },
+      {
+        "label": "Performance reference",
+        "href": "/docs/performance"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-30-platform-comparison",
+    "date": "2026-12-30",
+    "category": "Documentation",
+    "title": "Compare webhook workflows and billing models",
+    "summary": "Review how Hookstride, Svix and Hookdeck approach sending, receiving and operating webhooks.",
+    "highlights": [
+      "Compare capabilities and pricing models with their different billing units in mind.",
+      "Read the billing policy for the authoritative terms on credits and renewals."
+    ],
+    "links": [
+      {
+        "label": "Compare platforms",
+        "href": "/compare"
+      },
+      {
+        "label": "Billing policy",
+        "href": "/billing-policy"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-26-cli-1-2",
+    "date": "2026-12-26",
+    "category": "New",
+    "title": "Hookstride CLI 1.2.0 is available",
+    "summary": "The published CLI brings delivery inspection and project workflows to the terminal.",
+    "highlights": [
+      "Install the current published package using the CLI guide.",
+      "Select a supported API version explicitly when needed; errors do not trigger automatic version fallback."
+    ],
+    "links": [
+      {
+        "label": "Install the CLI",
+        "href": "/docs/cli"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-14-dashboard-workflows",
+    "date": "2026-12-14",
+    "category": "Improvement",
+    "title": "A reconciled dashboard for delivery operations",
+    "summary": "The dashboard brings project-scoped delivery inspection and recovery workflows together.",
+    "highlights": [
+      "Inspect event metadata and delivery attempts from the Delivery Inspector.",
+      "Use the recovery views to distinguish failed deliveries from active work."
+    ],
+    "links": [
+      {
+        "label": "Delivery documentation",
+        "href": "/docs"
+      },
+      {
+        "label": "API reference",
+        "href": "/docs/reference"
+      }
+    ]
+  },
+  {
     "id": "2026-12-13-compact-support",
     "date": "2026-12-13",
     "category": "Improvement",
