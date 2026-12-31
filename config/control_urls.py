@@ -6,7 +6,13 @@ from django.urls import include, path
 
 def control_urlpatterns():
     """Use identical views and authorization; never redirect authenticated writes."""
-    routes = []
+    from apps.ingress.routing_preview import IncomingRoutingPreviewView
+
+    routes = [
+        path("control/v2/projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/"
+             "routing-preview/", IncomingRoutingPreviewView.as_view(),
+             name="control-routing-preview"),
+    ]
     if settings.CONTROL_V1_COMPAT_ENABLED:
         # A separate reverse namespace prevents generating new v1 links.
         routes.append(path(
@@ -14,6 +20,7 @@ def control_urlpatterns():
             include(("apps.controlplane.urls", "legacy_control"), namespace="legacy_control"),
         ))
     routes.append(path("control/v2/", include("apps.controlplane.urls")))
+    routes.append(path("control/v2/", include("apps.destinations.portal_urls")))
     return routes
 
 

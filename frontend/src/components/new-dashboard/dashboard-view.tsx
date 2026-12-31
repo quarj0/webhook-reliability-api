@@ -69,7 +69,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     handleReplayEvent,
     handleBulkReplay,
     handleSimulateRecovery,
-    canLiveReplay, canLiveBulk, bulkCount, pendingBulkRetry, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts, clearBulkResult,
+    canLiveReplay, canLiveBulk, eligibleIds, bulkCount, pendingBulkRetry, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts, clearBulkResult,
     canDestination,
     handleToggleEndpoint,
     handleUpdateEndpointAutoReplay,
@@ -691,7 +691,8 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
 
                 {!showNoProjectEmptyState && activeNav === "dlq" && (
                   <DeadLetterQueueSection
-                    dlqEvents={dlqEvents}
+                    key={JSON.stringify([activeProjectId,deadLetterQueue.page])}
+                    eligibleIds={eligibleIds} dlqEvents={dlqEvents}
                     autoReplayEnabledCount={autoReplayEnabledCount}
                     endpoints={endpoints}
                     setActiveNav={setActiveNav}
@@ -937,6 +938,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* API keys, MFA and delivery hardening */}
                 {!showNoProjectEmptyState && activeNav === "security" && (
                   <SecuritySection
+                    authProvider={userAccount.authProvider}
                     live={live}
                     authenticated={authenticated}
                     scope={scope}

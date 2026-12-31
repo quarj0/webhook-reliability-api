@@ -136,6 +136,7 @@ def private_history_v2_url(path):
     if path not in {
         "events/dead-letter/", "delivery-metrics/", "advanced-analytics/",
         "workspace-allowance/", "delivery-security/",
+        "delivery-throughput/", "delivery-history-revision/", "destinations/observability/",
     }:
         raise ValueError("Unknown private dashboard read route")
     legacy = go_api_url(path)

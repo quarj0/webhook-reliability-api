@@ -83,3 +83,4 @@ def active_project_limits():
 # Canonical custom-contract product entitlements. Negotiated event/project
 # quotas are not defined by this feature package and are never inferred.
 ENTERPRISE_CONTRACT_FEATURES = frozenset({"saml_sso", "mtls"})
+CUSTOMER_PORTAL_PLANS = frozenset({"flex", "team", "custom"})

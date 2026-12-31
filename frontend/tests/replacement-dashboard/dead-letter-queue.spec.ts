@@ -56,6 +56,12 @@ test("overview and loaded DLQ pages use canonical total; accepted bulk does not 
     await expect(page.getByRole("button",{name:"Previous Page"})).toBeDisabled();
     await expect(page.locator("tbody tr")).toHaveCount(25);
     await expect(page.getByText(eventId(999),{exact:true})).toHaveCount(0);
+    await page.getByLabel("Filter this page by event ID").fill(eventId(1));
+    await expect(page.locator("tbody tr")).toHaveCount(1);
+    await expect(page.getByRole("button",{name:"Bulk Replay Failed (1)",exact:true})).toBeEnabled();
+    await page.getByLabel("Filter this page by event ID").clear();
+    await page.getByLabel("Select event "+eventId(1)).check();
+    await expect(page.getByRole("button",{name:"Bulk Replay Failed (1)",exact:true})).toBeEnabled();
     await page.getByRole("button",{name:"Next Page"}).click();
     await expect(page.getByText("Showing 26–50 of 460 actionable deliveries")).toBeVisible();
     await expect(page.getByRole("button",{name:"Bulk Replay Failed (25)",exact:true})).toBeEnabled();

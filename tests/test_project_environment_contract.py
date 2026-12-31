@@ -111,3 +111,22 @@ class ProjectEnvironmentContractTests(TestCase):
         self.project.refresh_from_db()
         self.assertEqual(self.project.environment, Project.Environment.PRODUCTION)
         self.assertEqual(self.client.get(f"{self.url}{self.foreign.pk}/").status_code, 404)
+
+    def test_reports_are_opt_in_and_exclude_other_tenants(self):
+        from apps.webhooks.models import Endpoint, UsageMonthly
+        from apps.webhooks.usage import current_period_start
+
+        for project, count in ((self.project, 7), (self.foreign, 50)):
+            Endpoint.objects.create(project=project, name="Destination", url="https://example.com")
+            UsageMonthly.objects.create(
+                project=project, period_start=current_period_start(),
+                events_ingested=count, go_events_ingested=3,
+            )
+        self.assertNotIn("report", self.client.get(self.url).data[0])
+        response = self.client.get(
+            self.url, {"environment": "production"}, HTTP_X_HOOKSTRIDE_PROJECT_REPORT="1",
+        )
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]["report"], {
+            "synced_at": None, "events": 10, "destinations": 1, "sources": 0, "active_keys": 0,
+        })

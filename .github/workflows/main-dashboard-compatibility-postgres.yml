@@ -68,8 +68,10 @@ jobs:
           from xml.etree import ElementTree
           cases = ElementTree.parse(sys.argv[1]).findall(".//testcase")
           names = {case.attrib["name"].split(" (", 1)[0] for case in cases}
-          assert len(names) == 21
+          assert len(names) == 22
           assert {
+              "test_detail_reports_persisted_environment_and_rejects_changes",
+              "test_reports_are_opt_in_and_exclude_other_tenants",
               "test_receipt_requires_successful_authorization_and_unambiguous_environment",
               "test_actual_provider_acceptance_and_resend",
               "test_failure_never_claims_success_or_replaces_valid_pending_invitation",
