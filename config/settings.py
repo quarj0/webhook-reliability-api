@@ -334,8 +334,6 @@ REST_FRAMEWORK = {
             "WEBHOOK_REGISTRATION_RATE", "120/min"
         ),
         "mfa_rotation": "5/hour",
-        "backup_passkey_list": "60/hour",
-        "backup_passkey_complete": "15/hour",
         "account_erasure": "20/hour",
         "account_email_change": "10/hour",
     },

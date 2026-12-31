@@ -214,9 +214,17 @@ def _login(request, data, *, attempt=False):
     return user, device, key
 
 
+class BackupPasskeyThrottle(ScopedRateThrottle):
+    THROTTLE_RATES = {
+        **ScopedRateThrottle.THROTTLE_RATES,
+        "backup_passkey_list": "60/hour",
+        "backup_passkey_complete": "15/hour",
+    }
+
+
 class RecoveryDashboardView(ControlPlaneAuthenticatedView):
     throttle_scope = "mfa_rotation"
-    throttle_classes = [ScopedRateThrottle]
+    throttle_classes = [BackupPasskeyThrottle]
 
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)
