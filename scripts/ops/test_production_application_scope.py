@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from production_application_scope import (
+    BUILD_INPUT_BLOBS,
     IGNORE_BLOBS,
     application_scope,
     build_isolation_candidates,
@@ -48,12 +49,19 @@ class ApplicationScopeTests(unittest.TestCase):
             "dataplane/production_new_table.sql",
             "ops/reliability/cloudflare/.env",
         }
-        tree = {path: ("blob", "100644", sha) for path, sha in IGNORE_BLOBS.items()}
+        contracts = {**IGNORE_BLOBS, **BUILD_INPUT_BLOBS}
+        tree = {path: ("blob", "100644", sha) for path, sha in contracts.items()}
         self.assertEqual(isolated_build_paths(paths, tree), {
             "dataplane/new_observation_draft.sql",
             "ops/reliability/cloudflare/package.json",
             "dataplane/render_observation_contract.py",
         })
+        override = "dataplane/Dockerfile.dockerignore"
+        tree[override] = ("blob", "100644", "a" * 40)
+        self.assertEqual(isolated_build_paths(paths, tree), set())
+        tree.pop(override)
+        tree.pop("scripts/ci/rootless-docker.sh")
+        self.assertEqual(isolated_build_paths(paths, tree), set())
         tree.pop(".dockerignore")
         self.assertEqual(isolated_build_paths(paths, tree), set())
         self.assertEqual(build_isolation_candidates({"dataplane/production_new_table.sql"}), set())
