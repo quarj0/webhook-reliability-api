@@ -65,6 +65,9 @@ func (a api) registerProductionDashboardV3(mux *http.ServeMux) {
 	if a.dashboardV3 == nil {
 		return
 	}
+	for _, path := range []string{"delivery-throughput", "delivery-history-revision", "destinations/observability"} {
+		privateDashboardV3Route(mux, path, 2, a.observationRoute(path))
+	}
 	privateDashboardV3Route(mux, "events/dead-letter", 2, a.productionDashboardDLQV3)
 	privateDashboardV3Route(mux, "delivery-metrics", 2, a.productionDashboardMetricsV3)
 	// Advanced aggregate has its own 18s bounded DB context; use a dedicated
