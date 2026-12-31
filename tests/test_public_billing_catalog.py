@@ -79,3 +79,23 @@ class PublicBillingCatalogTests(SimpleTestCase):
         self.assertEqual(response.json()["free"]["monthly_event_quota"], 1000)
         self.assertEqual(response.json()["team"]["amount_minor"], 9900)
         self.assertEqual(response.json()["flex"]["credits_per_purchase"], 10_000)
+
+    @override_settings(
+        ALLOWED_HOSTS=["api.hookstride.com"], CONTROL_DEFAULT_EVENT_QUOTA=50_000,
+        HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com",
+    )
+    def test_production_v2_prices_are_usd_without_changing_legacy_catalog(self):
+        with patch.dict(os.environ, {"BILLING_PLANS_JSON": ""}):
+            options = {"secure": True, "HTTP_HOST": "api.hookstride.com"}
+            response = self.client.get("/control/v2/billing/catalog/", **options)
+            self.assertEqual(response.status_code, 200)
+            catalog = response.json()
+            self.assertEqual(catalog["currency"], "USD")
+            self.assertEqual(catalog["settlement_currency"], "GHS")
+            self.assertEqual(catalog["free"]["monthly_event_quota"], 50_000)
+            self.assertEqual(catalog["team"]["amount_minor"], 3500)
+            self.assertEqual(catalog["team"]["monthly_event_quota"], 250_000)
+            self.assertEqual([p["amount_minor"] for p in catalog["flex_packs"]],
+                             [500, 1250, 2450, 6200])
+            legacy = self.client.get(self.url, **options)
+            self.assertEqual(legacy.json()["currency"], "GHS")

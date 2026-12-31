@@ -35,7 +35,12 @@ from apps.billing.renewal import (
     reserve_checkout,
     workspace_team_change,
 )
-from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
+from apps.billing.views import (
+    _paystack,
+    _plan_catalog,
+    _reconcile_verified_payment,
+    production_quote_scope,
+)
 from apps.billing.workspace_downgrade import lock_workspace_renewal_owner, workspace_downgrade_state
 from apps.billing.workspace_entitlements import (
     flex_credits,
@@ -275,6 +280,8 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             or "expected_amount_minor" in serializer.validated_data
         ):
             raise ValidationError({"detail": "Unexpected notification pack quote."})
+        if code in ("flex", "team") and production_quote_scope():
+            return Response({"detail": "Request a current USD quote."}, status=409)
         plan = _plan_catalog().get(code)
         if not plan:
             raise ValidationError({"plan_code": "Unknown plan."})
