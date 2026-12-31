@@ -25,14 +25,14 @@ export function generateMetadata(): Metadata {
     openGraph: {
       type: "website",
       siteName: "Hookstride",
-      title: "Hookstride — Reliable Webhook Infrastructure",
+      title: "Hookstride — Inbound & Outbound Webhook Infrastructure",
       description: siteDescription,
       url: "https://hookstride.com",
       images: [socialImage],
     },
     twitter: {
       card: "summary_large_image",
-      title: "Hookstride — Reliable Webhook Infrastructure",
+      title: "Hookstride — Inbound & Outbound Webhook Infrastructure",
       description: siteDescription,
       images: [socialImage],
     },

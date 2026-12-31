@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const siteDescription =
-  "Send signed webhooks with automatic retries, replay and delivery history. Focus on building your product, not managing delivery infrastructure.";
+  "Hookstride is webhook infrastructure for receiving, verifying and routing inbound webhooks and sending signed outbound webhooks with retries, replay and delivery history.";
 const publicSiteOrigin =
   process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN || "https://hookstride.com";
 
