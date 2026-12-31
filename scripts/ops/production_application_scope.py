@@ -26,8 +26,8 @@ def _safe(path):
 # These are build-context contracts, not per-feature source pins. Changing
 # either ignore file requires a separate infrastructure review.
 IGNORE_BLOBS = {
-    ".dockerignore": "5719bfd5081f535ba8ee7b0e1c4a87546c8ff324",
-    "dataplane/.dockerignore": "e70012883d843f75928abae2cf5f7345e99f4672",
+    ".dockerignore": "23a5bc62e022823e80c965548aec94aa9f812910",
+    "dataplane/.dockerignore": "201c23a696d6d4b83770f423e9a24967f4deb694",
 }
 BUILD_INPUT_BLOBS = {
     ".github/workflows/ci.yml": "94e6a4941faa180e997fec2ddc227f0c239d81ab",
@@ -61,10 +61,13 @@ def build_isolation_candidates(paths):
 def isolated_build_paths(paths, tree):
     """Only exclude files when both exact build-context contracts are present."""
     contracts = {**IGNORE_BLOBS, **BUILD_INPUT_BLOBS}
-    if (any(path in tree for path in IGNORE_OVERRIDES)
-            or not all(tree.get(path) == ("blob", "100644", sha)
-                       for path, sha in contracts.items())):
+    executable = "scripts/ci/production-go-images.sh"
+    if any(path in tree for path in IGNORE_OVERRIDES):
         return set()
+    for path, sha in contracts.items():
+        mode = "100755" if path == executable else "100644"
+        if tree.get(path) != ("blob", mode, sha):
+            return set()
     return build_isolation_candidates(paths)
 
 
