@@ -10,8 +10,8 @@ from unittest.mock import Mock, patch
 from production_full_stack_docker import MANAGED
 from production_full_stack_host import (
     CURRENT_RETAINED_DJANGO_GATEWAY,
-    LEGACY_RETAINED_DJANGO_GATEWAY,
     INDEPENDENT_MONITOR_DEPENDENCY_TRANSITION,
+    LEGACY_RETAINED_DJANGO_GATEWAY,
     OFFLINE_OBSERVATION_BLOBS,
     SETTINGS_PATH,
     TESTING_SCHEDULE_ADDITION,
@@ -538,7 +538,9 @@ class RuntimeEntryTests(unittest.TestCase):
             remaining = without_reviewed_nonruntime_artifacts(None, "old", "new", mixed)
         self.assertEqual(remaining, {"dataplane/main.go", "dataplane/production_unreviewed.sql"})
         self.assertFalse(supported_runtime_paths(remaining))
-        self.assertTrue(supported_runtime_paths(remaining - {"dataplane/production_unreviewed.sql"}))
+        self.assertTrue(supported_runtime_paths(
+            remaining - {"dataplane/production_unreviewed.sql"},
+        ))
 
         for path in paths:
             for old, new in (
@@ -584,7 +586,9 @@ class RuntimeEntryTests(unittest.TestCase):
     def test_unreviewed_paths_never_skip_runtime_validation(self):
         paths = {"dataplane/another_draft.sql", "dataplane/main.go"}
         with patch("production_full_stack_host._revision_tree") as tree:
-            self.assertEqual(without_reviewed_nonruntime_artifacts(None, "old", "new", paths), paths)
+            self.assertEqual(
+                without_reviewed_nonruntime_artifacts(None, "old", "new", paths), paths,
+            )
             tree.assert_not_called()
         self.assertFalse(supported_runtime_paths(paths))
 
