@@ -214,7 +214,7 @@ class DestinationMTLSPreparationTests(TestCase):
         self.grant()
         self.project.django_admission_epoch = uuid4()
         self.project.save(update_fields=["django_admission_epoch"])
-        polling = Endpoint(
+        polling = Endpoint.objects.create(
             project=self.project,
             name="Polling",
             url="",
@@ -222,7 +222,6 @@ class DestinationMTLSPreparationTests(TestCase):
             auto_replay_epoch=None,
             auto_replay_preference=False,
         )
-        Endpoint.objects.bulk_create([polling])
         path = self.url(self.project, polling)
         self.assertEqual(self.client.get(path, secure=True).status_code, 404)
         self.assertEqual(
