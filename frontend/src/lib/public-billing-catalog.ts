@@ -49,3 +49,27 @@ export function parsePublicBillingCatalog(input: unknown): PublicBillingCatalog 
     flex: { amount_minor: flex.amount_minor, credits_per_purchase: flex.credits_per_purchase },
   };
 }
+
+// Project only public list prices. Settlement details stay on the owner's quote.
+export function parseUsdCatalog(input: unknown) {
+  const value = record(input);
+  const free = record(value?.free);
+  const team = record(value?.team);
+  if (value?.schema_version !== 2 || value.currency !== "USD" || value.settlement_currency !== "GHS" ||
+      !positive(free?.monthly_event_quota) || !positive(team?.amount_minor) ||
+      !positive(team?.monthly_event_quota) || team.period_days !== 30 ||
+      !Array.isArray(value.flex_packs) || value.flex_packs.length !== 4) return null;
+  const packs: { amount_minor: number; credits_per_purchase: number }[] = [];
+  for (const item of value.flex_packs) {
+    const pack = record(item);
+    if (!positive(pack?.amount_minor) || !positive(pack?.credits_per_purchase) ||
+        pack.credits_per_purchase !== [25000, 100000, 250000, 1000000][packs.length]) return null;
+    packs.push({ amount_minor: pack.amount_minor, credits_per_purchase: pack.credits_per_purchase });
+  }
+  return {
+    schema_version: 2, currency: "USD", settlement_currency: "GHS",
+    free: { monthly_event_quota: free.monthly_event_quota },
+    team: { amount_minor: team.amount_minor, monthly_event_quota: team.monthly_event_quota, period_days: 30 },
+    flex_packs: packs,
+  };
+}

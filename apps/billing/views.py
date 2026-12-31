@@ -227,6 +227,8 @@ def paystack_checkout(request, project_id):
         return HttpResponseForbidden("Enable MFA before changing billing.")
     project = _project_for_owner(request.user, project_id)
     plan_code = request.POST.get("plan_code", "")
+    if plan_code in ("flex", "team") and production_quote_scope():
+        return HttpResponseForbidden("Review a current USD quote in workspace billing.")
     plan = _plan_catalog().get(plan_code)
     if not plan:
         return HttpResponseForbidden("Plan not available.")
@@ -686,3 +688,12 @@ def paystack_webhook(request):
             return JsonResponse({"ok": True})
         return HttpResponse(status=409)
     return HttpResponse(status=400)
+
+
+def production_quote_scope():
+    """Canonical production only. Preserve explicit operator offer overrides."""
+    return (
+        settings.HOOKSTRIDE_FRONTEND_ORIGIN == "https://hookstride.com"
+        and "api.hookstride.com" in settings.ALLOWED_HOSTS
+        and not os.getenv("BILLING_PLANS_JSON", "").strip()
+    )

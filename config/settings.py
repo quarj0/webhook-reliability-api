@@ -440,6 +440,13 @@ if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG:
 _catalog_default_quota, HOOKSTRIDE_DIRECT_PLANS = catalog_defaults(
     revised=HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG,
 )
+_quoted_production = (
+    HOOKSTRIDE_FRONTEND_ORIGIN == "https://hookstride.com"
+    and "api.hookstride.com" in ALLOWED_HOSTS
+    and not os.getenv("BILLING_PLANS_JSON", "").strip()
+)
+if _quoted_production:
+    _catalog_default_quota = 50_000
 CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int(
     "CONTROL_DEFAULT_EVENT_QUOTA", _catalog_default_quota,
 )
@@ -464,7 +471,8 @@ HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = True
 HOOKSTRIDE_FREE_PLAN = {
     "code": "free",
     "monthly_event_quota": (
-        CONTROL_DEFAULT_EVENT_QUOTA if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG else 1000
+        CONTROL_DEFAULT_EVENT_QUOTA
+        if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG or _quoted_production else 1000
     ),
     "currency": "GHS",
 }

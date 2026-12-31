@@ -168,3 +168,37 @@ class UsdCheckoutTests(TestCase):
         self.assertEqual(team.data["monthly_event_quota"], 250_000)
         self.assertEqual(team.data["list_amount_minor"], 3500)
         self.assertFalse(BillingRecord.objects.exists())
+
+    @override_settings(
+        ALLOWED_HOSTS=["api.hookstride.com"],
+        HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com",
+        HOOKSTRIDE_DIRECT_PLANS=catalog_defaults()[1],
+        PAYSTACK_SECRET_KEY="sk_live_fixture_never_sent",
+    )
+    @patch(f"{API}._paystack", return_value={
+        "authorization_url": "https://checkout.paystack.com/mock",
+    })
+    def test_production_requires_explicit_mode_and_pins_quote(self, provider):
+        self.client = APIClient(HTTP_HOST="api.hookstride.com")
+        self.client.force_authenticate(self.owner)
+        self.url = self.url.replace("/v1/", "/v2/")
+        response = self.quote(plan_code="team")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["payment_mode"], "live")
+        self.assertEqual(response.data["monthly_event_quota"], 250_000)
+        quote_id = response.json()["quote_id"]
+        self.assertEqual(self.confirm(quote_id).status_code, 409)
+        provider.assert_not_called()
+        self.assertFalse(BillingRecord.objects.exists())
+        data = {"quote_id": quote_id, "payment_mode": "live"}
+        url = f"{self.url}/usd-checkout/"
+        with override_settings(PAYSTACK_SECRET_KEY="sk_live_rotated_fixture"):
+            rotated = self.client.post(url, data, format="json", secure=True)
+            self.assertEqual(rotated.status_code, 409)
+        provider.assert_not_called()
+        self.assertEqual(self.client.post(url, data, format="json", secure=True).status_code, 201)
+        self.assertEqual(self.client.post(url, data, format="json", secure=True).status_code, 200)
+        provider.assert_called_once()
+        record = BillingRecord.objects.get()
+        self.assertEqual(record.reserved_plan["monthly_event_quota"], 250_000)
+        self.assertEqual(record.amount_minor, 41654)
