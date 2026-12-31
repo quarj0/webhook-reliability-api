@@ -187,7 +187,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "What can Hookstride do?",
-    a: "Hookstride handles bidirectional webhook delivery: signed outbound events with retries, searchable logs, idempotency, and replay, plus inbound verification and routing for supported providers and compatible custom HMAC senders across payments, commerce, developer tools, messaging and more.",
+    a: "Hookstride handles bidirectional webhook delivery: signed outbound events with retries, searchable logs, idempotency, and replay, plus inbound verification and routing for catalog sources across payments, commerce, developer tools, messaging and more, including Standard Webhooks and custom HMAC.",
   },
   {
     q: "Can Hookstride deliver notification events from a chat app?",
