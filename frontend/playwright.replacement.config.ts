@@ -34,6 +34,7 @@ export default defineConfig({
     "public-source-design.spec.ts",
     "public-support.spec.ts",
     "public-system-theme.spec.ts",
+    "public-use-cases.spec.ts",
     "saml-login.spec.ts",
     "source-design-screenshots.spec.ts",
     "support-handoff.spec.ts",
