@@ -18,7 +18,11 @@ import time
 import production_go_forward_manifest as go_forward
 import production_proxy_attachment as proxy_attachment
 from discover_production_candidate import discover_runtime_release, main_revision
-from production_application_scope import application_scope
+from production_application_scope import (
+    application_scope,
+    build_isolation_candidates,
+    isolated_build_paths,
+)
 from production_deploy_host import ProductionHost, discover_release
 from production_deploy_orchestration import (
     HOST_CONTROL,
@@ -1288,9 +1292,14 @@ def run_runtime(host, github, *, apply_changes=False, explicit=None):
         # Application source is released through the verified image and runtime
         # transaction, not a host-side list of feature filenames. Infrastructure
         # changes and schema writes still require their separate authority.
-        testing_schedule = reviewed_testing_schedule(host.github, active["revision"], revision, paths)
-        admission_paths = without_reviewed_nonruntime_artifacts(
+        testing_schedule = reviewed_testing_schedule(
             host.github, active["revision"], revision, paths,
+        )
+        isolated = set()
+        if build_isolation_candidates(paths):
+            isolated = isolated_build_paths(paths, _revision_tree(github, revision))
+        admission_paths = without_reviewed_nonruntime_artifacts(
+            host.github, active["revision"], revision, paths - isolated,
         )
         verified_go_paths = ({entry["path"] for entry in go_manifest["files"]}
                              if go_manifest is not None else set())
