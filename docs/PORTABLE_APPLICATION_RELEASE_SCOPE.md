@@ -4,8 +4,8 @@ The installed host controller verifies the exact current-main CI result and
 immutable image receipts, then stages the Django and Go peers and uses its
 existing journal, health checks and rollback transaction. Application file
 names are not host configuration. The application scope classifier admits
-ordinary code, settings, assets, dependency locks and source-only tooling
-without a per-file host hash update.
+ordinary code, assets, dependency locks and source-only tooling
+without a per-file host hash update for ordinary application code.
 
 ## Boundaries
 
@@ -23,9 +23,10 @@ without a per-file host hash update.
   separate infrastructure changes. They are not silently applied by an
   application rollout. Changing a controller source file in the repository
   does not install it on the host.
-- Source-only docs, tests, other workflows and independent monitoring
-  artifacts need no per-release host blob pins. Their presence in the image
-  does not cause the host to execute them.
+- Security-sensitive settings, ownership/authority code and runtime-imported
+  policy modules retain the existing guarded review path. The exact offline
+  artifact exceptions remain checked against immutable source blobs. Changing
+  those files is not equivalent to an ordinary application code change.
 
 ## Verification
 
