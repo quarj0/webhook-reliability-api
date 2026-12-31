@@ -21,27 +21,40 @@ class DashboardRouteInventoryTests(TestCase):
         self.project = Project.objects.create(account=account, name="Dev", slug="route-dev")
         self.other = Project.objects.create(account=account, name="Other", slug="route-other")
         self.member = AccountMembership.objects.create(
-            account=account, user=get_user_model().objects.create_user("route-lifecycle"),
+            account=account,
+            user=get_user_model().objects.create_user("route-lifecycle"),
             role="developer",
         )
         _, token = ControlToken.issue(
-            user=self.member.user, name="Routing QA",
+            user=self.member.user,
+            name="Routing QA",
             expires_at=timezone.now() + timedelta(minutes=5),
         )
         self.api = APIClient()
         self.api.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
         self.source = IncomingSource.objects.create(
-            project=self.project, provider="custom", name="Source", routing="rules",
-            signing_secret="fixture-scope-secret", go_managed=True,
+            project=self.project,
+            provider="custom",
+            name="Source",
+            routing="rules",
+            signing_secret="fixture-scope-secret",
+            go_managed=True,
         )
         self.endpoint = Endpoint.objects.create(
-            project=self.project, name="Receiver", url="https://example.test/receiver",
+            project=self.project,
+            name="Receiver",
+            url="https://example.test/receiver",
         )
         self.foreign = Endpoint.objects.create(
-            project=self.other, name="Other", url="https://example.test/other",
+            project=self.other,
+            name="Other",
+            url="https://example.test/other",
         )
         self.subscription = ProjectSubscription.objects.create(
-            project=self.project, provider="direct", plan_code="team", status="active",
+            project=self.project,
+            provider="direct",
+            plan_code="team",
+            status="active",
         )
         self.path = f"/control/v2/projects/{self.project.pk}/incoming/route-lifecycle/"
 
@@ -52,12 +65,14 @@ class DashboardRouteInventoryTests(TestCase):
         self.assertEqual(result.data["project_id"], str(self.project.pk))
         self.assertEqual(result.data["count"], 1)
         self.assertEqual(result.data["routes"][0]["id"], str(route.pk))
-        self.assertEqual(result.data["routes"][0]["source_revision"], self.source.updated_at.isoformat())
+        self.assertEqual(
+            result.data["routes"][0]["source_revision"], self.source.updated_at.isoformat()
+        )
         self.assertNotIn("fixture-scope-secret", result.content.decode())
         self.assertNotIn("POST", result["Allow"])
         self.assertEqual(self.api.post(self.path, {}, format="json").status_code, 405)
         other = self.path.replace(str(self.project.pk), str(self.other.pk))
         self.assertEqual(self.api.get(other, {"route_id": route.pk}).data["routes"], [])
-        self.assertEqual(self.api.get(self.path+"?limit=1&limit=2").status_code, 400)
+        self.assertEqual(self.api.get(self.path + "?limit=1&limit=2").status_code, 400)
         self.member.delete()
         self.assertEqual(self.api.get(self.path).status_code, 404)

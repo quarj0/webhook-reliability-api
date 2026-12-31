@@ -14,23 +14,33 @@ from apps.webhooks.models import Account, Endpoint, Event, Project
 class DashboardDeliveryThroughputTests(TestCase):
     def setUp(self):
         user = get_user_model().objects.create_user(
-            username="throughput@example.test", email="throughput@example.test",
+            username="throughput@example.test",
+            email="throughput@example.test",
         )
         account = Account.objects.create(name="Traffic", slug="traffic")
         AccountMembership.objects.create(
-            account=account, user=user, role=AccountMembership.Role.VIEWER,
+            account=account,
+            user=user,
+            role=AccountMembership.Role.VIEWER,
         )
         self.project = Project.objects.create(account=account, name="Traffic", slug="traffic")
         other = Account.objects.create(name="Other", slug="traffic-other")
         self.other = Project.objects.create(account=other, name="Other", slug="other")
         self.endpoint = Endpoint.objects.create(
-            project=self.project, name="Active", url="https://example.com",
+            project=self.project,
+            name="Active",
+            url="https://example.com",
         )
         paused = Endpoint.objects.create(
-            project=self.project, name="Paused", url="https://example.com", is_active=False,
+            project=self.project,
+            name="Paused",
+            url="https://example.com",
+            is_active=False,
         )
         foreign = Endpoint.objects.create(
-            project=self.other, name="Other", url="https://example.com",
+            project=self.other,
+            name="Other",
+            url="https://example.com",
         )
         self.now = timezone.now()
         for endpoint, state, attempts, age in [
@@ -45,12 +55,17 @@ class DashboardDeliveryThroughputTests(TestCase):
             (foreign, Event.Status.FAILED, 1, 10),
         ]:
             event = Event.objects.create(
-                endpoint=endpoint, status=state, attempt_count=attempts,
-                event_type="test", payload={},
+                endpoint=endpoint,
+                status=state,
+                attempt_count=attempts,
+                event_type="test",
+                payload={},
             )
             Event.objects.filter(pk=event.pk).update(created_at=self.now - timedelta(minutes=age))
         _, token = ControlToken.issue(
-            user=user, name="Dashboard session", expires_at=self.now + timedelta(hours=1),
+            user=user,
+            name="Dashboard session",
+            expires_at=self.now + timedelta(hours=1),
         )
         self.client = APIClient()
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
@@ -61,8 +76,10 @@ class DashboardDeliveryThroughputTests(TestCase):
     @patch("apps.billing.workspace_entitlements.effective_resource_plan", return_value="flex")
     def test_windows_match_dashboard_and_exclude_new_pending_paused_and_foreign(self, _plan):
         for window, size, counts in [
-            ("1h", 6, (1, 1, 1)), ("24h", 6, (2, 1, 1)),
-            ("7d", 7, (2, 1, 2)), ("30d", 6, (3, 1, 2)),
+            ("1h", 6, (1, 1, 1)),
+            ("24h", 6, (2, 1, 1)),
+            ("7d", 7, (2, 1, 2)),
+            ("30d", 6, (3, 1, 2)),
         ]:
             with self.subTest(window=window):
                 response = self.client.get(self.path(self.project), {"window": window})
@@ -98,19 +115,24 @@ class DashboardDeliveryThroughputTests(TestCase):
     def test_retention_is_independent_of_advanced_reports(self):
         from apps.billing.models import WorkspaceEnterpriseContract
 
-
         path = self.path(self.project)
         for plan, days in (("flex", 30), ("team", 90)):
-            with patch("apps.billing.workspace_entitlements.effective_resource_plan",
-                       return_value=plan):
+            with patch(
+                "apps.billing.workspace_entitlements.effective_resource_plan", return_value=plan
+            ):
                 self.assertEqual(self.client.get(path, {"window": f"{days}d"}).status_code, 200)
-                self.assertEqual(self.client.get(path, {"window": f"{days+1}d"}).status_code, 403)
+                self.assertEqual(self.client.get(path, {"window": f"{days + 1}d"}).status_code, 403)
         now = timezone.now()
         WorkspaceEnterpriseContract.objects.create(
-            workspace=self.project.account, reference="custom-history",
-            valid_from=now, valid_until=now + timedelta(days=30),
+            workspace=self.project.account,
+            reference="custom-history",
+            valid_from=now,
+            valid_until=now + timedelta(days=30),
         )
         # Main contracts have no retention field. A contract alone cannot authorize extra history.
         self.assertEqual(self.client.get(path, {"window": "135d"}).status_code, 403)
-        with patch("apps.billing.workspace_entitlements.effective_resource_plan", side_effect=["team", "free"]):
+        with patch(
+            "apps.billing.workspace_entitlements.effective_resource_plan",
+            side_effect=["team", "free"],
+        ):
             self.assertEqual(self.client.get(path, {"window": "30d"}).status_code, 403)

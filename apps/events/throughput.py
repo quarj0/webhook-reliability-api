@@ -35,7 +35,8 @@ def retained_throughput(project, window):
     start = end - step * size
     events = Event.objects.filter(
         endpoint__project=project,
-        endpoint__is_active=True, endpoint__transport="http",
+        endpoint__is_active=True,
+        endpoint__transport="http",
         created_at__gte=start,
         created_at__lt=end,
     )
@@ -133,6 +134,7 @@ class ProjectDeliveryThroughputView(ControlPlaneAuthenticatedView):
             raise ValidationError(
                 {"window": "Choose 1h, 24h or 7–360 days within your retention period."}
             )
+
         def permitted():
             if not window.endswith("d"):
                 return True
@@ -144,13 +146,17 @@ class ProjectDeliveryThroughputView(ControlPlaneAuthenticatedView):
             return int(window[:-1]) <= days
 
         if not permitted():
-            raise PermissionDenied({"code": "PLAN_FEATURE_REQUIRED", "detail": "Range exceeds retained history."})
+            raise PermissionDenied(
+                {"code": "PLAN_FEATURE_REQUIRED", "detail": "Range exceeds retained history."}
+            )
         if go_history.uses_go_history(project):
             data = go_history._read_v3(project, "delivery-throughput/", {"window": window})
         else:
             data = retained_throughput(project, window)
         if not permitted():
-            raise PermissionDenied({"code": "PLAN_FEATURE_REQUIRED", "detail": "Range exceeds retained history."})
+            raise PermissionDenied(
+                {"code": "PLAN_FEATURE_REQUIRED", "detail": "Range exceeds retained history."}
+            )
         return Response(
             validate_throughput(data, project, window),
             headers={"Cache-Control": "private, no-store"},
