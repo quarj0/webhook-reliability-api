@@ -83,7 +83,8 @@ class RuntimeAdmissionTests(unittest.TestCase):
         with (
             patch.object(controller, "ensure_runtime_proxy_bridge"),
             patch.object(controller, "discover_runtime_release", return_value=self.candidate),
-            patch.object(controller, "changed_paths", return_value={"dataplane/production_new_table.sql"}),
+            patch.object(controller, "changed_paths",
+                         return_value={"dataplane/production_new_table.sql"}),
             patch.object(controller, "_revision_tree", return_value={}),
             patch.object(controller.go_forward, "load_host_manifest", return_value=None),
             patch.object(controller, "new_migration_files") as migrations,
