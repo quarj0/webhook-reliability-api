@@ -181,6 +181,7 @@ urlpatterns = [
     path("", include("config.studio_draft_urls")),
     path("", include("config.destination_secret_urls")),
     path("", include("config.dashboard_v3_urls")),
+    path("", include("config.dashboard_passkey_urls")),
     *control_urlpatterns(),
 ]
 
