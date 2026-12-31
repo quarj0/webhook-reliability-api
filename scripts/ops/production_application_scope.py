@@ -29,6 +29,18 @@ IGNORE_BLOBS = {
     ".dockerignore": "5719bfd5081f535ba8ee7b0e1c4a87546c8ff324",
     "dataplane/.dockerignore": "e70012883d843f75928abae2cf5f7345e99f4672",
 }
+BUILD_INPUT_BLOBS = {
+    ".github/workflows/ci.yml": "94e6a4941faa180e997fec2ddc227f0c239d81ab",
+    "scripts/ci/rootless-docker.sh": "15f7ff70d8185017f3ee13bf4b941f1f9bf506b8",
+    "scripts/ci/production-go-images.sh": "4ec4a550ef4aaafc36b64eaa2aded4380677f673",
+    "Dockerfile": "030c53719a0f18a074c4bca090744ca7e7b83950",
+    "dataplane/Dockerfile": "fb42eb825f51794023ffa227077811dac1915062",
+    "deploy/egress/Dockerfile.go-production": "a47a2d80a43c2528ce639653fc860fbf2e79ece8",
+}
+IGNORE_OVERRIDES = frozenset({
+    "Dockerfile.dockerignore", "dataplane/Dockerfile.dockerignore",
+    "deploy/egress/Dockerfile.go-production.dockerignore",
+})
 _DRAFT = re.compile(r"dataplane/[a-z0-9_]+_draft\.sql")
 
 
@@ -48,7 +60,10 @@ def build_isolation_candidates(paths):
 
 def isolated_build_paths(paths, tree):
     """Only exclude files when both exact build-context contracts are present."""
-    if not all(tree.get(path) == ("blob", "100644", sha) for path, sha in IGNORE_BLOBS.items()):
+    contracts = {**IGNORE_BLOBS, **BUILD_INPUT_BLOBS}
+    if (any(path in tree for path in IGNORE_OVERRIDES)
+            or not all(tree.get(path) == ("blob", "100644", sha)
+                       for path, sha in contracts.items())):
         return set()
     return build_isolation_candidates(paths)
 
