@@ -309,7 +309,8 @@ class GoStudioSessionView(ControlPlaneAuthenticatedView):
         )
 
     @extend_schema(
-        request=GoStudioSessionInput, responses={202: dict, 400: dict, 409: dict, 429: dict, 503: dict}
+        request=GoStudioSessionInput,
+        responses={202: dict, 400: dict, 409: dict, 429: dict, 503: dict}
     )
     @transaction.atomic
     def post(self, request, project_id, destination_id):
