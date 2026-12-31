@@ -191,3 +191,11 @@ def workspace_project_allowance(account_id, *, environment=Project.Environment.P
 def can_add_project(account_id):
     return workspace_project_allowance(account_id).can_create
 
+
+
+def commercial_plan(account_id):
+    from apps.billing.enterprise_contracts import active_enterprise_contract
+
+    if active_enterprise_contract(account_id):
+        return "custom"
+    return effective_resource_plan(account_id)
