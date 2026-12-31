@@ -7,10 +7,18 @@ from apps.destinations.observability import DestinationObservabilityView
 from apps.events.advanced_analytics import ProjectAdvancedAnalyticsView
 from apps.events.history_revision import ProjectDeliveryHistoryRevisionView
 from apps.events.throughput import ProjectDeliveryThroughputView
-from apps.ingress.dashboard_inventory import DashboardRouteInventoryView
+from apps.ingress.route_lifecycle import (
+    IncomingRouteLifecycleCollectionView,
+    IncomingRouteLifecycleDetailView,
+)
+from apps.ingress.source_lifecycle import IncomingSourceLifecycleView
 from apps.projects.dashboard_allowance import ProjectAllowanceView
 
 urlpatterns = [
+    path("control/v2/projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/lifecycle/",
+         IncomingSourceLifecycleView.as_view(), name="control-source-lifecycle"),
+    path("control/v2/projects/<uuid:project_id>/incoming/route-lifecycle/<uuid:route_id>/",
+         IncomingRouteLifecycleDetailView.as_view(), name="control-route-lifecycle-detail"),
     path(
         "control/v2/projects/<uuid:project_id>/billing/workspace-downgrade/",
         WorkspaceDowngradeView.as_view(),
@@ -18,7 +26,7 @@ urlpatterns = [
     ),
     path(
         "control/v2/projects/<uuid:project_id>/incoming/route-lifecycle/",
-        DashboardRouteInventoryView.as_view(),
+        IncomingRouteLifecycleCollectionView.as_view(),
         name="control-incoming-route-lifecycle",
     ),
     path(

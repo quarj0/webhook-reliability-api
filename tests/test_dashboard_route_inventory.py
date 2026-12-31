@@ -58,7 +58,7 @@ class DashboardRouteInventoryTests(TestCase):
         )
         self.path = f"/control/v2/projects/{self.project.pk}/incoming/route-lifecycle/"
 
-    def test_dashboard_route_read_is_scoped_and_never_advertises_writes(self):
+    def test_dashboard_route_read_is_scoped_and_validates_writes(self):
         route = EventRoute.objects.create(source=self.source, endpoint=self.endpoint)
         result = self.api.get(self.path, {"limit": 1, "offset": 0})
         self.assertEqual(result.status_code, 200)
@@ -69,10 +69,11 @@ class DashboardRouteInventoryTests(TestCase):
             result.data["routes"][0]["source_revision"], self.source.updated_at.isoformat()
         )
         self.assertNotIn("fixture-scope-secret", result.content.decode())
-        self.assertNotIn("POST", result["Allow"])
-        self.assertEqual(self.api.post(self.path, {}, format="json").status_code, 405)
+        self.assertIn("POST", result["Allow"])
+        self.assertEqual(self.api.post(self.path, {}, format="json").status_code, 400)
         other = self.path.replace(str(self.project.pk), str(self.other.pk))
         self.assertEqual(self.api.get(other, {"route_id": route.pk}).data["routes"], [])
         self.assertEqual(self.api.get(self.path + "?limit=1&limit=2").status_code, 400)
         self.member.delete()
+        self.assertEqual(self.api.post(self.path, {}, format="json").status_code, 404)
         self.assertEqual(self.api.get(self.path).status_code, 404)
