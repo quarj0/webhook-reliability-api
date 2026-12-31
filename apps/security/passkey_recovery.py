@@ -225,6 +225,8 @@ class RecoveryDashboardView(ControlPlaneAuthenticatedView):
 
 
 class RecoveryPasskeysView(RecoveryDashboardView):
+    throttle_scope = "backup_passkey_list"
+
     @extend_schema(responses={200: OpenApiTypes.OBJECT})
     def get(self, request):
         rp, origin = _rp()
@@ -279,6 +281,8 @@ class RecoveryRegistrationStartView(RecoveryDashboardView):
 
 
 class RecoveryRegistrationCompleteView(RecoveryDashboardView):
+    throttle_scope = "backup_passkey_complete"
+
     @extend_schema(request=BackupPasskeyRegistrationInput, responses={201: OpenApiTypes.OBJECT})
     @transaction.atomic
     def post(self, request):

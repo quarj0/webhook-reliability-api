@@ -258,6 +258,14 @@ class BackupPasskeyRecoveryTests(TestCase):
             consumed_at__isnull=True,
         ).exists())
 
+    @override_settings(ROOT_URLCONF="config.api_urls")
+    def test_api_only_listing_does_not_consume_registration_quota(self):
+        for _ in range(6):
+            response = self.control.get(ROOT + "security/authenticator/backup-passkeys/",
+                                        secure=True)
+            self.assertEqual(response.status_code, 200)
+        self.register()
+
     def test_settings_proof_is_not_a_login_challenge(self):
         challenge = issue_api_challenge(self.user, settings_session=self.token)
         response = self.post(self.anonymous, "auth/mfa/recovery/passkey/start/",
