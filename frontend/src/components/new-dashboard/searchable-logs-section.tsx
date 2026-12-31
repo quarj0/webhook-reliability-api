@@ -339,7 +339,13 @@ export function SearchableLogsSection({
             {(live ? ["invoice.paid","200","429","503"] : ["invoice.paid","200","429","503","USD"]).map((chip) => (
               <button
                 key={chip}
-                onClick={() => setLogQuery(chip)}
+                onClick={() => {
+                  if (live) {
+                    setLogSearchScope(/^\d{3}$/.test(chip) ? "response" : "all");
+                    setLogHttpClassFilter("All");
+                  }
+                  setLogQuery(chip);
+                }}
                 className="px-2 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 font-mono text-zinc-300 cursor-pointer"
               >
                 {chip}

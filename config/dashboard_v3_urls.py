@@ -2,6 +2,7 @@
 
 from django.urls import path
 
+from apps.billing.control_api import WorkspaceDowngradeView
 from apps.destinations.observability import DestinationObservabilityView
 from apps.events.advanced_analytics import ProjectAdvancedAnalyticsView
 from apps.events.history_revision import ProjectDeliveryHistoryRevisionView
@@ -10,6 +11,11 @@ from apps.ingress.dashboard_inventory import DashboardRouteInventoryView
 from apps.projects.dashboard_allowance import ProjectAllowanceView
 
 urlpatterns = [
+    path(
+        "control/v2/projects/<uuid:project_id>/billing/workspace-downgrade/",
+        WorkspaceDowngradeView.as_view(),
+        name="control-workspace-downgrade",
+    ),
     path(
         "control/v2/projects/<uuid:project_id>/incoming/route-lifecycle/",
         DashboardRouteInventoryView.as_view(),

@@ -7,6 +7,8 @@ import { allowanceUsed, flexBalance, validUnits } from "@/lib/dashboard-allowanc
 import { useInitialWorkspaceAllowance, useWorkspaceAllowance } from "../new-dashboard/use-workspace-allowance";
 
 import dynamic from 'next/dynamic';
+import { DashboardSidebar as SharedSidebar } from '../new-dashboard/dashboard-sidebar';
+import { buildDashboardNavigation, pageTitles as sharedTitles } from '../new-dashboard/dashboard-navigation';
 import { DashboardHeader } from './dashboard-header';
 import { AccountSection } from '../new-dashboard/account-section';
 import { accountPath, sessionDisplay, useLiveAccount } from '../new-dashboard/use-live-account';
@@ -2806,76 +2808,8 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
   // ============================================================================
   // NAVIGATION & TELEMETRY COMPUTATION
   // ============================================================================
-  const navSections = [
-    {
-      label: 'Observability & Delivery',
-      items: [
-        { id: 'overview', label: 'Overview', icon: Activity },
-        { id: 'logs', label: 'Delivery Inspector', icon: Search, badge: `${events.length}` },
-        {
-          id: 'dlq',
-          label: 'DLQ & Auto-Replay',
-          icon: AlertTriangle,
-          badge: dlqEvents.length > 0 ? `${dlqEvents.length}` : null,
-        },
-        { id: 'test-studio', label: 'Test Webhook Studio', icon: Terminal },
-      ],
-    },
-    {
-      label: 'Routing & Endpoints',
-      items: [
-        { id: 'sources', label: 'Inbound Sources', icon: Radio, badge: `${sources.length}` },
-        { id: 'destinations', label: 'Destinations', icon: Webhook },
-        { id: 'routing', label: 'Routing & Transforms', icon: GitBranch },
-        {
-          id: 'portal',
-          label: 'Customer Portal',
-          icon: Layers,
-          badge: null,
-        },
-      ],
-    },
-    {
-      label: 'Operations & Support',
-      items: [
-        {
-          id: 'alerts',
-          label: 'Alerts & Issues',
-          icon: Bell,
-          badge: `${issues.filter((i) => !i.muted).length}`,
-        },
-        { id: 'support', label: 'Support & Docs', icon: LifeBuoy },
-      ],
-    },
-    {
-      label: 'Administration',
-      items: [
-        { id: 'projects', label: 'Projects', icon: FolderKanban, badge: `${projects.length}` },
-        { id: 'workspace', label: 'Workspace & Team', icon: Building2 },
-        { id: 'security', label: 'API Keys & Security', icon: Key },
-        { id: 'billing', label: 'Billing & Quota', icon: CreditCard },
-        { id: 'account', label: 'Account Settings', icon: UserCog },
-      ],
-    },
-  ];
-
-  const pageTitles = {
-    overview: 'Delivery Overview & Telemetry',
-    logs: 'Delivery Inspector',
-    dlq: 'Dead Letter Queue & Auto-Replay Recovery',
-    'test-studio': 'Interactive Test Webhook Studio',
-    sources: 'Inbound Webhook Sources',
-    destinations: 'Outbound Destinations & Auto-Replay Policies',
-    routing: 'Conditional Routing & Payload Transforms',
-    portal: 'Customer-Facing Webhook Portal',
-    alerts: 'Failure Alerts & Notification Channels',
-    support: 'AI Troubleshooting & Support',
-    projects: 'Project Management & Provisioning',
-    workspace: 'Workspace Settings & Collaborators',
-    security: 'Scoped API Keys, MFA & Platform Security',
-    billing: 'Billing, Prepaid Credits & Plan Quota',
-    account: 'Personal Account, Email & Deletion',
-  };
+  const navSections = buildDashboardNavigation({ events, dlqEvents, sources, issues, projects, activeEnvironment });
+  const pageTitles = sharedTitles;
 
   const trafficSeries = useMemo(() => buildTrafficSeries(events,timeWindow,telemetryNow), [timeWindow,events,telemetryNow]);
 
@@ -2887,14 +2821,17 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
   return (
     <div data-dashboard-preview className="hs-dashboard min-h-screen lg:h-screen lg:overflow-hidden bg-[#09090b] text-zinc-100 flex flex-col lg:flex-row font-sans selection:bg-indigo-500/30 selection:text-indigo-200">
       {/* MODULAR LEFT SIDEBAR */}
-      <DashboardSidebar
+      <SharedSidebar
+        workspaceDisplayName={isSandboxEnv ? workspace.name || 'Testing' : liveWorkspaceMembership?.account_name || 'Workspace'}
+        live={!isSandboxEnv}
+        inventoryPhase={isSandboxEnv ? 'ready' : liveWorkspaceInventory.status}
         prepareProduction={prepareProduction}
-        currentPlan={currentPlan}
+        currentPlan={isSandboxEnv ? currentPlan : (PLAN_TIERS.find(plan => plan.id === liveAllowance?.effective_plan) ?? {id: "unknown", name: "Event"})}
         effectiveQuotaLimit={effectiveQuotaLimit}
         accountUsage={accountUsage}
-        liveAllowance={liveAllowance}
-        liveAllowancePhase={liveWorkspaceInventory.status==="loading" ? "loading" : liveAllowance ? "ready" : quotaInitial.phase==="loading" && quotaScope ? "loading" : "unavailable"}
-        liveAllowanceStale={liveAllowanceStale}
+        allowance={liveAllowance}
+        allowancePhase={liveWorkspaceInventory.status==="loading" ? "loading" : liveAllowance ? "ready" : quotaInitial.phase==="loading" && quotaScope ? "loading" : "unavailable"}
+        allowanceStale={liveAllowanceStale}
         projects={!isSandboxEnv ? liveWorkspaceInventory.projects : projectInventory}
         activeProjectId={!isSandboxEnv ? liveWorkspaceProject?.id ?? '' : activeProjectId}
         onSelectProject={!isSandboxEnv ? id => {

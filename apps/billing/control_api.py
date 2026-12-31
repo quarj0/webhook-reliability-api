@@ -36,6 +36,7 @@ from apps.billing.renewal import (
     workspace_team_change,
 )
 from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
+from apps.billing.workspace_downgrade import lock_workspace_renewal_owner, workspace_downgrade_state
 from apps.billing.workspace_entitlements import (
     flex_credits,
     lock_workspace,
@@ -48,6 +49,7 @@ from apps.controlplane.models import (
     BillingRecord,
     BillingRefund,
     ProjectSubscription,
+    WorkspaceAuditEvent,
 )
 from apps.destinations.auto_replay import AUTO_REPLAY_PLANS
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
@@ -183,7 +185,10 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                 ],
                 "workspace_allowance": usage_snapshot(project),
                 "workspace_plan_features": _workspace_plan_access(project, notification_credits),
-                "workspace_team_change": workspace_team_change(project.account_id),
+                "workspace_team_change": (team_change := workspace_team_change(project.account_id)),
+                "workspace_downgrade": workspace_downgrade_state(
+                    project.account_id, team=team_change,
+                ),
                 "notification_credits": notification_credits,
                 "subscription": {
                     "plan_code": subscription.plan_code,
@@ -452,8 +457,61 @@ class BillingRenewalView(ControlPlaneAuthenticatedView):
 class WorkspaceTeamRenewalView(ControlPlaneAuthenticatedView):
     @extend_schema(request=None, responses={200: dict})
     def delete(self, request, project_id):
-        project = _owner(request.user, project_id)
-        return Response(cancel_workspace_team_renewal(project.account_id))
+        with transaction.atomic():
+            project = lock_workspace_renewal_owner(request, project_id)
+            return Response(cancel_workspace_team_renewal(project.account_id))
+
+
+class WorkspaceDowngradeSerializer(serializers.Serializer):
+    target_plan = serializers.ChoiceField(choices=["free"])
+    expected_paid_until = serializers.DateTimeField()
+    confirm = serializers.BooleanField()
+
+    def validate(self, attrs):
+        if set(self.initial_data) != {"target_plan", "expected_paid_until", "confirm"}:
+            raise serializers.ValidationError("Confirm the exact Free fallback and paid end date.")
+        if self.initial_data["confirm"] is not True:
+            raise serializers.ValidationError("Explicit downgrade confirmation is required.")
+        return attrs
+
+
+class WorkspaceDowngradeView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=WorkspaceDowngradeSerializer, responses={200: dict, 409: dict})
+    def post(self, request, project_id):
+        serializer = WorkspaceDowngradeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        expected = serializer.validated_data["expected_paid_until"]
+        with transaction.atomic():
+            project = lock_workspace_renewal_owner(request, project_id)
+            before = workspace_downgrade_state(project.account_id)
+            if (
+                before["state"] not in {"available", "nonrenewing"}
+                or before["paid_until"] != expected
+            ):
+                return Response({
+                    "detail": "The workspace billing state changed; refresh before confirming.",
+                    "workspace_downgrade": before,
+                }, status=409)
+            if before["state"] == "available":
+                # Existing provider consent and every pending payment record
+                # remain historically auditable. Only future renewal authority
+                # is removed; do not contact Paystack or edit a paid grant.
+                cancel_workspace_team_renewal(project.account_id)
+                after = workspace_downgrade_state(project.account_id)
+                if after["state"] != "nonrenewing" or after["paid_until"] != expected:
+                    raise ValidationError(
+                        "The workspace billing state changed; no change was made."
+                    )
+                WorkspaceAuditEvent.objects.create(
+                    account_id=project.account_id, actor=request.user,
+                    action="workspace_team_nonrenewal", subject=str(project.pk),
+                    metadata={"paid_until": expected.isoformat(), "target_plan": "free"},
+                )
+            else:
+                # A duplicate confirmation cannot create another audit event
+                # or imply a new entitlement. The pass was already nonrenewing.
+                after = before
+            return Response({"workspace_downgrade": after})
 
 
 class BillingVerifyView(ControlPlaneAuthenticatedView):
