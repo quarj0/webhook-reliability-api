@@ -2,8 +2,11 @@ import type { Metadata } from "next";
 
 export const siteDescription =
   "Send signed webhooks with automatic retries, replay and delivery history. Focus on building your product, not managing delivery infrastructure.";
+const publicSiteOrigin =
+  process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN || "https://hookstride.com";
+
 export const socialImage = {
-  url: "https://hookstride.com/images/hookstride-social-v2.png",
+  url: new URL("/images/hookstride-social-v2.png", publicSiteOrigin).toString(),
   width: 1200,
   height: 630,
   alt: "Hookstride: receive, route and send webhooks",
