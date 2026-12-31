@@ -23,6 +23,36 @@ def _safe(path):
             and "\\" not in path and not any(ord(c) < 32 for c in path))
 
 
+# These are build-context contracts, not per-feature source pins. Changing
+# either ignore file requires a separate infrastructure review.
+IGNORE_BLOBS = {
+    ".dockerignore": "5719bfd5081f535ba8ee7b0e1c4a87546c8ff324",
+    "dataplane/.dockerignore": "e70012883d843f75928abae2cf5f7345e99f4672",
+}
+_DRAFT = re.compile(r"dataplane/[a-z0-9_]+_draft\.sql")
+
+
+def build_isolation_candidates(paths):
+    """Return paths excluded by the reviewed Django and Go build contexts."""
+    result = set()
+    for path in paths:
+        if (not _safe(path) or any(p.startswith(".env") for p in PurePosixPath(path).parts)
+                or path.lower().endswith((".pem", ".key", ".p12", ".pfx"))):
+            continue
+        if (path in IGNORE_BLOBS or path == "dataplane/render_observation_contract.py"
+                or path.startswith("ops/reliability/cloudflare/")
+                or (_DRAFT.fullmatch(path) and not _GO_FORWARD.fullmatch(path))):
+            result.add(path)
+    return result
+
+
+def isolated_build_paths(paths, tree):
+    """Only exclude files when both exact build-context contracts are present."""
+    if not all(tree.get(path) == ("blob", "100644", sha) for path, sha in IGNORE_BLOBS.items()):
+        return set()
+    return build_isolation_candidates(paths)
+
+
 def application_scope(paths, *, verified_go_paths=(), reviewed_settings=False, host_paths=()):
     """Check source scope after separately verified non-runtime exclusions.
 
