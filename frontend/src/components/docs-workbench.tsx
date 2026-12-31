@@ -16,15 +16,54 @@ type WorkbenchTab = "send" | "verify" | "replay";
 type CodeLang = "curl" | "go" | "python" | "ts";
 
 const RETRY_STEPS = [
-  { step: 0, label: "Attempt 1", delay: "0s", status: "502 Bad Gateway", state: "failed" },
-  { step: 1, label: "Retry 1", delay: "30s", status: "504 Timeout", state: "failed" },
-  { step: 2, label: "Retry 2", delay: "2m", status: "502 Bad Gateway", state: "failed" },
-  { step: 3, label: "Retry 3", delay: "10m", status: "429 Rate Limited", state: "failed" },
-  { step: 4, label: "Retry 4", delay: "1h", status: "500 Server Error", state: "failed" },
-  { step: 5, label: "Retry 5", delay: "6h", status: "Terminal failure (DLQ)", state: "dlq" },
+  {
+    step: 0,
+    label: "Attempt 1",
+    delay: "0s",
+    status: "502 Bad Gateway",
+    state: "failed",
+  },
+  {
+    step: 1,
+    label: "Retry 1",
+    delay: "30s",
+    status: "504 Timeout",
+    state: "failed",
+  },
+  {
+    step: 2,
+    label: "Retry 2",
+    delay: "2m",
+    status: "502 Bad Gateway",
+    state: "failed",
+  },
+  {
+    step: 3,
+    label: "Retry 3",
+    delay: "10m",
+    status: "429 Rate Limited",
+    state: "failed",
+  },
+  {
+    step: 4,
+    label: "Retry 4",
+    delay: "1h",
+    status: "500 Server Error",
+    state: "failed",
+  },
+  {
+    step: 5,
+    label: "Retry 5",
+    delay: "6h",
+    status: "Terminal failure (DLQ)",
+    state: "dlq",
+  },
 ] as const;
 
-async function computeHmacSha256Hex(secret: string, message: string): Promise<string> {
+async function computeHmacSha256Hex(
+  secret: string,
+  message: string,
+): Promise<string> {
   const enc = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
@@ -52,10 +91,16 @@ export function DocsWorkbench({ baseUrl }: { baseUrl: string }) {
   const targetOrigin = (() => {
     try {
       const url = new URL(baseUrl);
-      const deployed = url.protocol === "https:" && ["api.hookstride.com", "api-dev.hookstride.com"].includes(url.host);
-      const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && ["http:", "https:"].includes(url.protocol);
+      const deployed =
+        url.protocol === "https:" &&
+        ["api.hookstride.com", "api-dev.hookstride.com"].includes(url.host);
+      const local =
+        ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) &&
+        ["http:", "https:"].includes(url.protocol);
       return (deployed || local) && url.origin === baseUrl ? url.origin : null;
-    } catch { return null; }
+    } catch {
+      return null;
+    }
   })();
   const canCopyRequest = !!targetOrigin && safeEvent && safeKey;
 
@@ -65,12 +110,33 @@ export function DocsWorkbench({ baseUrl }: { baseUrl: string }) {
   const [rawBody, setRawBody] = useState(
     '{"id":"evt_01J9","type":"invoice.paid","data":{"amount":4900,"currency":"usd"}}',
   );
-  const [computed, setComputed] = useState<{ secret: string; timestamp: string; rawBody: string; value: string } | null>(null);
-  const computedSig = computed?.secret === secret && computed.timestamp === timestamp && computed.rawBody === rawBody ? computed.value : "";
+  const [computed, setComputed] = useState<{
+    secret: string;
+    timestamp: string;
+    rawBody: string;
+    value: string;
+  } | null>(null);
+  const computedSig =
+    computed?.secret === secret &&
+    computed.timestamp === timestamp &&
+    computed.rawBody === rawBody
+      ? computed.value
+      : "";
   const [providedSig, setProvidedSig] = useState("");
-  const [verification, setVerification] = useState<{ secret: string; timestamp: string; rawBody: string; signature: string; result: string } | null>(null);
-  const result = verification?.secret === secret && verification.timestamp === timestamp &&
-    verification.rawBody === rawBody && verification.signature === providedSig ? verification.result : "";
+  const [verification, setVerification] = useState<{
+    secret: string;
+    timestamp: string;
+    rawBody: string;
+    signature: string;
+    result: string;
+  } | null>(null);
+  const result =
+    verification?.secret === secret &&
+    verification.timestamp === timestamp &&
+    verification.rawBody === rawBody &&
+    verification.signature === providedSig
+      ? verification.result
+      : "";
   const signatureSyntaxValid = /^v1=[0-9a-f]{64}$/i.test(providedSig);
 
   async function verifySample() {
@@ -78,15 +144,36 @@ export function DocsWorkbench({ baseUrl }: { baseUrl: string }) {
     const snapshot = { secret, timestamp, rawBody, signature: providedSig };
     try {
       const encoder = new TextEncoder();
-      const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-      const tag = Uint8Array.from(providedSig.slice(3).match(/../g) ?? [], (octet) => Number.parseInt(octet, 16));
-      const matches = await crypto.subtle.verify("HMAC", key, tag, encoder.encode(`${timestamp}.${rawBody}`));
-      setVerification({ ...snapshot, result: matches ? "Signature matches the sample." : "Signature does not match the sample." });
+      const key = await crypto.subtle.importKey(
+        "raw",
+        encoder.encode(secret),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["verify"],
+      );
+      const tag = Uint8Array.from(
+        providedSig.slice(3).match(/../g) ?? [],
+        (octet) => Number.parseInt(octet, 16),
+      );
+      const matches = await crypto.subtle.verify(
+        "HMAC",
+        key,
+        tag,
+        encoder.encode(`${timestamp}.${rawBody}`),
+      );
+      setVerification({
+        ...snapshot,
+        result: matches
+          ? "Signature matches the sample."
+          : "Signature does not match the sample.",
+      });
     } catch {
-      setVerification({ ...snapshot, result: "Signature verification is unavailable in this browser." });
+      setVerification({
+        ...snapshot,
+        result: "Signature verification is unavailable in this browser.",
+      });
     }
   }
-
 
   // Replay simulator state
   const [simStep, setSimStep] = useState(0);
@@ -97,10 +184,17 @@ export function DocsWorkbench({ baseUrl }: { baseUrl: string }) {
     const payload = `${timestamp}.${rawBody}`;
     computeHmacSha256Hex(secret, payload)
       .then((hex) => {
-        if (active) setComputed({ secret, timestamp, rawBody, value: `v1=${hex}` });
+        if (active)
+          setComputed({ secret, timestamp, rawBody, value: `v1=${hex}` });
       })
       .catch(() => {
-        if (active) setComputed({ secret, timestamp, rawBody, value: "Unavailable in this browser context" });
+        if (active)
+          setComputed({
+            secret,
+            timestamp,
+            rawBody,
+            value: "Unavailable in this browser context",
+          });
       });
     return () => {
       active = false;
@@ -117,19 +211,20 @@ export function DocsWorkbench({ baseUrl }: { baseUrl: string }) {
     2,
   );
 
-  const snippets: Record<CodeLang, string> = canCopyRequest ? {
-    curl: `curl -X POST '${targetOrigin ?? "https://api.hookstride.com"}/api/v2/events/' \\
+  const snippets: Record<CodeLang, string> = canCopyRequest
+    ? {
+        curl: `curl -X POST '${targetOrigin ?? "https://api.hookstride.com"}/api/v2/events/' \\
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
   -H "Idempotency-Key: ${idempotencyKey}" \\
   -H "Content-Type: application/json" \\
   -d '${JSON.stringify({ endpoint: "DESTINATION_UUID", event_type: eventType, payload: { invoice_id: "inv_1042", amount_cents: 4900, currency: "USD" } })}'`,
-    go: `body := []byte(\`${jsonPayload}\`)
+        go: `body := []byte(\`${jsonPayload}\`)
 req, _ := http.NewRequest("POST", "${targetOrigin ?? "https://api.hookstride.com"}/api/v2/events/", bytes.NewReader(body))
 req.Header.Set("Authorization", "Bearer "+os.Getenv("HOOKSTRIDE_API_KEY"))
 req.Header.Set("Idempotency-Key", "${idempotencyKey}")
 req.Header.Set("Content-Type", "application/json")
 resp, err := http.DefaultClient.Do(req)`,
-    python: `import os, requests
+        python: `import os, requests
 
 res = requests.post(
     "${targetOrigin ?? "https://api.hookstride.com"}/api/v2/events/",
@@ -145,7 +240,7 @@ res = requests.post(
     timeout=15,
 )
 res.raise_for_status()`,
-    ts: `const res = await fetch("${targetOrigin ?? "https://api.hookstride.com"}/api/v2/events/", {
+        ts: `const res = await fetch("${targetOrigin ?? "https://api.hookstride.com"}/api/v2/events/", {
   method: "POST",
   headers: {
     Authorization: \`Bearer \${process.env.HOOKSTRIDE_API_KEY}\`,
@@ -158,7 +253,13 @@ res.raise_for_status()`,
     payload: { invoice_id: "inv_1042", amount_cents: 4900, currency: "USD" },
   }),
 });`,
-  } : { curl: "Enter valid example fields and a supported API origin.", go: "Enter valid example fields and a supported API origin.", python: "Enter valid example fields and a supported API origin.", ts: "Enter valid example fields and a supported API origin." };
+      }
+    : {
+        curl: "Enter valid example fields and a supported API origin.",
+        go: "Enter valid example fields and a supported API origin.",
+        python: "Enter valid example fields and a supported API origin.",
+        ts: "Enter valid example fields and a supported API origin.",
+      };
 
   async function copySnippet(text: string) {
     try {
@@ -177,7 +278,11 @@ res.raise_for_status()`,
     >
       {/* Task Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-[#111114] px-4 py-3">
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Interactive docs workbench">
+        <div
+          className="flex flex-wrap gap-1.5"
+          role="group"
+          aria-label="Interactive docs workbench"
+        >
           {[
             { id: "send", label: "Send Event", icon: Send },
             { id: "verify", label: "HMAC Verifier", icon: ShieldCheck },
@@ -217,10 +322,15 @@ res.raise_for_status()`,
                 Build an outbound request
               </h3>
               <p className="mt-1 text-xs text-zinc-400">
-                Edit the event type and idempotency key to generate a local example
-                targeting <code className="font-mono text-orange-300">/api/v2/events/</code>.
-                Replace DESTINATION_UUID with your project destination ID and use your project key from a secret store.
-                Availability depends on the environment; verify v2 health before migrating existing integrations.
+                Edit the event type and idempotency key to generate a local
+                example targeting{" "}
+                <code className="font-mono text-orange-300">
+                  /api/v2/events/
+                </code>
+                . Replace DESTINATION_UUID with your project destination ID and
+                use your project key from a secret store. Availability depends
+                on the environment; verify v2 health before migrating existing
+                integrations.
               </p>
             </div>
             <label className="block space-y-1.5">
@@ -247,13 +357,28 @@ res.raise_for_status()`,
                 className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 font-mono text-xs text-zinc-100 focus:border-orange-500 focus:outline-none"
               />
             </label>
-            {!canCopyRequest && <p role="status" className="text-xs text-amber-300">Use 1–128 characters for a key and 1–160 for an event type: letters, numbers, dot, colon, dash or underscore. Copy is available only for a supported Hookstride API origin or localhost.</p>}
+            {!canCopyRequest && (
+              <p role="status" className="text-xs text-amber-300">
+                Use 1–128 characters for a key and 1–160 for an event type:
+                letters, numbers, dot, colon, dash or underscore. Copy is
+                available only for a supported Hookstride API origin or
+                localhost.
+              </p>
+            )}
             <div className="flex items-center gap-2 rounded-lg border border-zinc-800/80 bg-[#09090b] px-3 py-2 text-[11px] text-zinc-400">
               <KeyRound className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-              <span className="min-w-0 break-words">
-                Requires project key (<code className="font-mono text-zinc-200">whrk_...</code>).
-                Returns <code className="whitespace-nowrap font-mono text-emerald-400">201</code> on accept or{" "}
-                <code className="whitespace-nowrap font-mono text-amber-300">409</code> on duplicate conflict.
+              <span className="min-w-0 wrap-break-word">
+                Requires project key (
+                <code className="font-mono text-zinc-200">whrk_...</code>).
+                Returns{" "}
+                <code className="whitespace-nowrap font-mono text-emerald-400">
+                  201
+                </code>{" "}
+                on accept or{" "}
+                <code className="whitespace-nowrap font-mono text-amber-300">
+                  409
+                </code>{" "}
+                on duplicate conflict.
               </span>
             </div>
           </div>
@@ -279,14 +404,31 @@ res.raise_for_status()`,
               </div>
             </div>
             <div className="docs-copy-box docs-copy-box-workbench">
-              <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-zinc-300" tabIndex={0} aria-label="Code example">
+              <pre
+                className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-zinc-300"
+                tabIndex={0}
+                aria-label="Code example"
+              >
                 <code>{snippets[lang]}</code>
               </pre>
-              <button type="button" disabled={!canCopyRequest}
-                onClick={() => { if (canCopyRequest) void copySnippet(snippets[lang]); }}
-                aria-label={copied ? "Copied" : "Copy"} title={copied ? "Copied" : "Copy code"}
-                className="mini-copy docs-copy-icon docs-copy-inside disabled:opacity-50 disabled:cursor-not-allowed">
-                {copied ? <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+              <button
+                type="button"
+                disabled={!canCopyRequest}
+                onClick={() => {
+                  if (canCopyRequest) void copySnippet(snippets[lang]);
+                }}
+                aria-label={copied ? "Copied" : "Copy"}
+                title={copied ? "Copied" : "Copy code"}
+                className="mini-copy docs-copy-icon docs-copy-inside disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {copied ? (
+                  <Check
+                    className="h-4 w-4 text-emerald-400"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Copy className="h-4 w-4" aria-hidden="true" />
+                )}
               </button>
             </div>
           </div>
@@ -302,14 +444,19 @@ res.raise_for_status()`,
                 Verify a sample legacy HMAC-SHA256 signature
               </h3>
               <p className="mt-1 text-xs text-zinc-400">
-                This local-only verifier uses sample data. Never paste production signing keys or customer payloads.
-                Legacy Hookstride HMAC signs <code className="font-mono text-orange-300">{`{timestamp}.{raw_body}`}</code>;
-                this is not the Standard Webhooks signature format. Verify the actual raw request bytes and timestamp in your receiver.
+                This local-only verifier uses sample data. Never paste
+                production signing keys or customer payloads. Legacy Hookstride
+                HMAC signs{" "}
+                <code className="font-mono text-orange-300">{`{timestamp}.{raw_body}`}</code>
+                ; this is not the Standard Webhooks signature format. Verify the
+                actual raw request bytes and timestamp in your receiver.
               </p>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block space-y-1">
-                <span className="font-mono text-[10px] uppercase text-zinc-500">Signing secret</span>
+                <span className="font-mono text-[10px] uppercase text-zinc-500">
+                  Signing secret
+                </span>
                 <input
                   type="password"
                   autoComplete="off"
@@ -319,7 +466,9 @@ res.raise_for_status()`,
                 />
               </label>
               <label className="block space-y-1">
-                <span className="font-mono text-[10px] uppercase text-zinc-500">Timestamp header</span>
+                <span className="font-mono text-[10px] uppercase text-zinc-500">
+                  Timestamp header
+                </span>
                 <input
                   value={timestamp}
                   inputMode="numeric"
@@ -330,7 +479,9 @@ res.raise_for_status()`,
               </label>
             </div>
             <label className="block space-y-1">
-              <span className="font-mono text-[10px] uppercase text-zinc-500">Raw JSON body</span>
+              <span className="font-mono text-[10px] uppercase text-zinc-500">
+                Raw JSON body
+              </span>
               <textarea
                 rows={4}
                 value={rawBody}
@@ -346,7 +497,11 @@ res.raise_for_status()`,
                 <div className="mb-1 font-mono text-[10px] uppercase text-zinc-500">
                   Signed string
                 </div>
-                <pre className="overflow-x-auto rounded-lg border border-zinc-800 bg-[#111114] p-2.5 font-mono text-[11px] text-zinc-300" tabIndex={0} aria-label="Code example">
+                <pre
+                  className="overflow-x-auto rounded-lg border border-zinc-800 bg-[#111114] p-2.5 font-mono text-[11px] text-zinc-300"
+                  tabIndex={0}
+                  aria-label="Code example"
+                >
                   <code>{`${timestamp}.${rawBody}`}</code>
                 </pre>
               </div>
@@ -355,26 +510,50 @@ res.raise_for_status()`,
                   Expected signature header
                 </div>
                 <div className="docs-copy-box docs-copy-box-signature rounded-lg border border-emerald-500/30 bg-emerald-500/10">
-                  <div className="break-all p-3 font-mono text-xs text-emerald-300">{computedSig || "Calculating…"}</div>
-                  <button type="button" disabled={!/^v1=[0-9a-f]{64}$/.test(computedSig)}
+                  <div className="break-all p-3 font-mono text-xs text-emerald-300">
+                    {computedSig || "Calculating…"}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!/^v1=[0-9a-f]{64}$/.test(computedSig)}
                     onClick={() => void copySnippet(computedSig)}
-                    aria-label={copied ? "Copied signature" : "Copy signature"} title={copied ? "Copied signature" : "Copy signature"}
-                    className="mini-copy docs-copy-icon docs-copy-inside disabled:opacity-50 disabled:cursor-not-allowed">
-                    {copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+                    aria-label={copied ? "Copied signature" : "Copy signature"}
+                    title={copied ? "Copied signature" : "Copy signature"}
+                    className="mini-copy docs-copy-icon docs-copy-inside disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {copied ? (
+                      <Check className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Copy className="h-4 w-4" aria-hidden="true" />
+                    )}
                   </button>
                 </div>
               </div>
               <label className="block space-y-1">
-                <span className="font-mono text-[10px] uppercase text-zinc-500">Sample signature header</span>
-                <input value={providedSig} maxLength={67} autoComplete="off"
-                  placeholder="v1=…" onChange={(event) => setProvidedSig(event.target.value)}
-                  className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-zinc-100" />
+                <span className="font-mono text-[10px] uppercase text-zinc-500">
+                  Sample signature header
+                </span>
+                <input
+                  value={providedSig}
+                  maxLength={67}
+                  autoComplete="off"
+                  placeholder="v1=…"
+                  onChange={(event) => setProvidedSig(event.target.value)}
+                  className="w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-1.5 font-mono text-xs text-zinc-100"
+                />
               </label>
-              <button type="button" disabled={!signatureSyntaxValid} onClick={() => void verifySample()}
-                className="rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">Verify sample signature</button>
-              <p role="status" className="text-xs text-zinc-300">{result}</p>
+              <button
+                type="button"
+                disabled={!signatureSyntaxValid}
+                onClick={() => void verifySample()}
+                className="rounded-lg bg-orange-500 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+              >
+                Verify sample signature
+              </button>
+              <p role="status" className="text-xs text-zinc-300">
+                {result}
+              </p>
             </div>
-
           </div>
         </div>
       )}
@@ -388,16 +567,19 @@ res.raise_for_status()`,
                 Simulate delivery backoff &amp; DLQ replay
               </h3>
               <p className="mt-1 text-xs text-zinc-400">
-                Step through the default exponential retry schedule (30s → 6h) and replay
-                once the destination recovers.
+                Step through the default exponential retry schedule (30s → 6h)
+                and replay once the destination recovers.
               </p>
             </div>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => {
-                  if (replayed) { setReplayed(false); setSimStep(0); }
-                  else setSimStep((s) => Math.min(s + 1, RETRY_STEPS.length - 1));
+                  if (replayed) {
+                    setReplayed(false);
+                    setSimStep(0);
+                  } else
+                    setSimStep((s) => Math.min(s + 1, RETRY_STEPS.length - 1));
                 }}
                 disabled={simStep === RETRY_STEPS.length - 1 && !replayed}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
@@ -408,7 +590,9 @@ res.raise_for_status()`,
               <button
                 type="button"
                 disabled={simStep !== RETRY_STEPS.length - 1 || replayed}
-                onClick={() => { if (simStep === RETRY_STEPS.length - 1) setReplayed(true); }}
+                onClick={() => {
+                  if (simStep === RETRY_STEPS.length - 1) setReplayed(true);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -436,7 +620,9 @@ res.raise_for_status()`,
                           : "border-zinc-800/60 bg-[#09090b] opacity-40"
                   }`}
                 >
-                  <div className="font-mono text-[10px] text-zinc-500">{item.label}</div>
+                  <div className="font-mono text-[10px] text-zinc-500">
+                    {item.label}
+                  </div>
                   <div className="mt-1 font-mono text-sm font-semibold text-zinc-100">
                     +{item.delay}
                   </div>
@@ -454,8 +640,11 @@ res.raise_for_status()`,
 
           {replayed && (
             <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-300">
-              <strong className="font-semibold">Simulated receiver response (200 OK):</strong>{" "}
-              Manual replay creates a new event linked to the original; it is not an automatic retry. A real manual replay uses allowance.
+              <strong className="font-semibold">
+                Simulated receiver response (200 OK):
+              </strong>{" "}
+              Manual replay creates a new event linked to the original; it is
+              not an automatic retry. A real manual replay uses allowance.
             </div>
           )}
         </div>
