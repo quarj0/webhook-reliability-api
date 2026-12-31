@@ -269,8 +269,8 @@ export default function TermsPage() {
       </LegalSection>
       <LegalSection id="s10" title="10. Third-party services">
         <p>
-          Integrating Paystack, GitHub, Stripe, Google sign-in, or another
-          provider may require a separate agreement with that provider. You are
+          Integrating a third-party webhook provider or sign-in service may require
+          a separate agreement with that provider. You are
           responsible for securing provider credentials and complying with its
           rules. Hookstride does not guarantee a third party's uptime, security,
           event formats, or continued compatibility. Incoming provider

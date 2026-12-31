@@ -82,7 +82,7 @@ export default function AcceptableUsePage() {
           parties or endpoints designed to exploit redirects or DNS behavior.
         </p>
         <p>
-          When connecting Paystack, Stripe, GitHub or a custom sender, you are
+          When connecting a supported provider or custom sender, you are
           responsible for the lawful use of its verification credentials. Some
           providers use high-trust full-access API keys to sign their webhooks;
           assess the risk before storing such credentials in any intermediary.
