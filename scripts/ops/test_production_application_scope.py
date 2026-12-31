@@ -1,9 +1,16 @@
 """Regression tests for portable application release scope."""
+import hashlib
 import unittest
 from contextlib import nullcontext
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from production_application_scope import application_scope
+from production_application_scope import (
+    IGNORE_BLOBS,
+    application_scope,
+    build_isolation_candidates,
+    isolated_build_paths,
+)
 
 
 class ApplicationScopeTests(unittest.TestCase):
@@ -25,6 +32,31 @@ class ApplicationScopeTests(unittest.TestCase):
                 self.assertFalse(application_scope({path}))
         self.assertTrue(application_scope({"config/settings.py"}, reviewed_settings=True))
         self.assertFalse(application_scope({"config/settings_prod.py"}, reviewed_settings=True))
+
+    def test_build_context_contracts_match_repository_files(self):
+        root = Path(__file__).resolve().parents[2]
+        for path, expected in IGNORE_BLOBS.items():
+            data = (root / path).read_bytes()
+            blob = b"blob " + str(len(data)).encode() + bytes(1) + data
+            self.assertEqual(hashlib.sha1(blob).hexdigest(), expected, path)
+
+    def test_build_exclusions_require_both_exact_ignore_files(self):
+        paths = {
+            "dataplane/new_observation_draft.sql",
+            "ops/reliability/cloudflare/package.json",
+            "dataplane/render_observation_contract.py",
+            "dataplane/production_new_table.sql",
+            "ops/reliability/cloudflare/.env",
+        }
+        tree = {path: ("blob", "100644", sha) for path, sha in IGNORE_BLOBS.items()}
+        self.assertEqual(isolated_build_paths(paths, tree), {
+            "dataplane/new_observation_draft.sql",
+            "ops/reliability/cloudflare/package.json",
+            "dataplane/render_observation_contract.py",
+        })
+        tree.pop(".dockerignore")
+        self.assertEqual(isolated_build_paths(paths, tree), set())
+        self.assertEqual(build_isolation_candidates({"dataplane/production_new_table.sql"}), set())
 
     def test_django_migrations_remain_subject_to_separate_checks(self):
         self.assertTrue(application_scope({
