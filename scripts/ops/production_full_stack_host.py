@@ -927,6 +927,54 @@ def reviewed_testing_schedule(github, before, after, paths):
     return True
 
 
+# These newly added files are reviewed offline observation tooling, not
+# runtime schema authority. Pin both the path and Git blob; never execute
+# these SQL files or the renderer as part of a rollout.
+OFFLINE_OBSERVATION_BLOBS = {
+    "dataplane/dashboard_observability_v3_draft.sql": "92d6831205f1017b1427a15e9b66110b9296596a",
+    "dataplane/dashboard_revision_counters_draft.sql": "92747b7cb358f28eaf0ca5761755e8c28c3e9182",
+    "dataplane/render_observation_contract.py": "d39af601be1c5415d1a114e15da4bea2a8616601",
+}
+
+
+# The independent monitor is deployed separately. Accept only this exact
+# reviewed dependency-only transition, never arbitrary ops or package changes.
+INDEPENDENT_MONITOR_DEPENDENCY_TRANSITION = {
+    "ops/reliability/cloudflare/package.json": (
+        "58ce83a63125fabbbe1275402a610550c610b871",
+        "dd1b18cc8c95f7ed3526b46a2f44d86d86b6185e",
+    ),
+    "ops/reliability/cloudflare/package-lock.json": (
+        "b5c35191d8f2a1fd1c550dbc7fc2723eec237411",
+        "a94cf2eb47d2d3ffa554cd652436f0a675e50a49",
+    ),
+}
+
+
+def without_reviewed_nonruntime_artifacts(github, before, after, paths):
+    """Exclude only pinned offline additions and the exact monitor lock pair."""
+    paths = set(paths)
+    reviewed = paths.intersection(OFFLINE_OBSERVATION_BLOBS)
+    monitor = paths.intersection(INDEPENDENT_MONITOR_DEPENDENCY_TRANSITION)
+    if not reviewed and not monitor:
+        return paths
+    old_tree = _revision_tree(github, before)
+    new_tree = _revision_tree(github, after)
+    excluded = {
+        path for path in reviewed
+        if path not in old_tree
+        and new_tree.get(path) == ("blob", "100644", OFFLINE_OBSERVATION_BLOBS[path])
+    }
+    # Both files must move together, with exact old and new regular-blob IDs.
+    if monitor == set(INDEPENDENT_MONITOR_DEPENDENCY_TRANSITION) and all(
+        old_tree.get(path) == ("blob", "100644", old_sha)
+        and new_tree.get(path) == ("blob", "100644", new_sha)
+        for path, (old_sha, new_sha) in INDEPENDENT_MONITOR_DEPENDENCY_TRANSITION.items()
+    ):
+        excluded.update(monitor)
+    return paths - excluded
+
+
 def supported_runtime_paths(paths, *, go_manifest=None, testing_schedule=False):
     # Application Go code is eligible; schema, infrastructure, and ownership
     # protocol changes must still receive dedicated compatibility review.
@@ -1235,7 +1283,10 @@ def run_runtime(host, github, *, apply_changes=False, explicit=None):
                 tree=_revision_tree(github, revision),
             )
         testing_schedule = reviewed_testing_schedule(github, active["revision"], revision, paths)
-        require(supported_runtime_paths(paths, go_manifest=go_manifest,
+        admission_paths = without_reviewed_nonruntime_artifacts(
+            github, active["revision"], revision, paths,
+        )
+        require(supported_runtime_paths(admission_paths, go_manifest=go_manifest,
                                         testing_schedule=testing_schedule),
                 "Runtime diff requires compatibility review")
         migrations = new_migration_files(github, active["revision"], revision, paths)
@@ -1284,7 +1335,10 @@ def run_full_stack(host, github, explicit=None):
         if explicit is not None:
             require(explicit == revision, "Operator approval is not current main")
         paths = changed_paths(github, active["revision"], revision)
-        require(supported_paths(paths, allow_expansion=True),
+        admission_paths = without_reviewed_nonruntime_artifacts(
+            github, active["revision"], revision, paths,
+        )
+        require(supported_paths(admission_paths, allow_expansion=True),
                 "Runtime diff requires manual release planning")
         migrations = new_migration_files(github, active["revision"], revision, paths)
         adapter = FullStackHost(host, revision)

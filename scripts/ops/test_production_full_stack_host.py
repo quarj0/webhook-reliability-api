@@ -11,6 +11,8 @@ from production_full_stack_docker import MANAGED
 from production_full_stack_host import (
     CURRENT_RETAINED_DJANGO_GATEWAY,
     LEGACY_RETAINED_DJANGO_GATEWAY,
+    INDEPENDENT_MONITOR_DEPENDENCY_TRANSITION,
+    OFFLINE_OBSERVATION_BLOBS,
     SETTINGS_PATH,
     TESTING_SCHEDULE_ADDITION,
     TESTING_SCHEDULE_ANCHOR,
@@ -29,6 +31,7 @@ from production_full_stack_host import (
     superseded_runtime_plan,
     supported_paths,
     supported_runtime_paths,
+    without_reviewed_nonruntime_artifacts,
 )
 from production_full_stack_transaction import RETAINED_ROLES, RUNTIME_ROLES, Journal
 from production_route_transaction import encode, encode_runtime
@@ -524,6 +527,66 @@ class RuntimeEntryTests(unittest.TestCase):
         for path in ("dataplane/schema.sql", "dataplane/authority.go", "dataplane/Dockerfile",
                      "deploy/egress/squid.conf", "config/settings.py"):
             self.assertFalse(supported_runtime_paths({path, "README.md", "dataplane/main.go"}))
+
+    def test_only_exact_new_offline_observation_artifacts_are_excluded(self):
+        paths = set(OFFLINE_OBSERVATION_BLOBS)
+        new_tree = {
+            path: ("blob", "100644", sha) for path, sha in OFFLINE_OBSERVATION_BLOBS.items()
+        }
+        mixed = paths | {"dataplane/main.go", "dataplane/production_unreviewed.sql"}
+        with patch("production_full_stack_host._revision_tree", side_effect=[{}, new_tree]):
+            remaining = without_reviewed_nonruntime_artifacts(None, "old", "new", mixed)
+        self.assertEqual(remaining, {"dataplane/main.go", "dataplane/production_unreviewed.sql"})
+        self.assertFalse(supported_runtime_paths(remaining))
+        self.assertTrue(supported_runtime_paths(remaining - {"dataplane/production_unreviewed.sql"}))
+
+        for path in paths:
+            for old, new in (
+                ({path: ("blob", "100644", "a" * 40)}, new_tree),
+                ({}, {**new_tree, path: ("blob", "100755", OFFLINE_OBSERVATION_BLOBS[path])}),
+                ({}, {**new_tree, path: ("blob", "100644", "b" * 40)}),
+                ({}, {key: value for key, value in new_tree.items() if key != path}),
+            ):
+                with (
+                    self.subTest(path=path, old=old, new=new),
+                    patch("production_full_stack_host._revision_tree", side_effect=[old, new]),
+                ):
+                    remaining = without_reviewed_nonruntime_artifacts(None, "old", "new", {path})
+                    self.assertEqual(remaining, {path})
+                    self.assertFalse(supported_runtime_paths(remaining))
+
+    def test_independent_monitor_requires_exact_paired_transition(self):
+        pins = INDEPENDENT_MONITOR_DEPENDENCY_TRANSITION
+        old = {path: ("blob", "100644", pair[0]) for path, pair in pins.items()}
+        new = {path: ("blob", "100644", pair[1]) for path, pair in pins.items()}
+        paths = set(pins) | {"dataplane/main.go"}
+        with patch("production_full_stack_host._revision_tree", side_effect=[old, new]):
+            self.assertEqual(
+                without_reviewed_nonruntime_artifacts(None, "old", "new", paths),
+                {"dataplane/main.go"},
+            )
+        first, second = sorted(pins)
+        for changed, before, after in (
+            ({first}, old, new),
+            (set(pins), {**old, first: ("blob", "100644", "a" * 40)}, new),
+            (set(pins), old, {**new, second: ("blob", "100755", pins[second][1])}),
+            (set(pins), old, {**new, second: ("blob", "100644", "b" * 40)}),
+        ):
+            with (
+                self.subTest(changed=changed, before=before, after=after),
+                patch("production_full_stack_host._revision_tree", side_effect=[before, after]),
+            ):
+                self.assertEqual(
+                    without_reviewed_nonruntime_artifacts(None, "old", "new", changed), changed,
+                )
+                self.assertFalse(supported_runtime_paths(changed))
+
+    def test_unreviewed_paths_never_skip_runtime_validation(self):
+        paths = {"dataplane/another_draft.sql", "dataplane/main.go"}
+        with patch("production_full_stack_host._revision_tree") as tree:
+            self.assertEqual(without_reviewed_nonruntime_artifacts(None, "old", "new", paths), paths)
+            tree.assert_not_called()
+        self.assertFalse(supported_runtime_paths(paths))
 
     def test_offline_bootstrap_renderer_is_not_a_runtime_migration(self):
         self.assertTrue(supported_runtime_paths({"deploy/go-production/render-fleet-bootstrap.sh"}))
