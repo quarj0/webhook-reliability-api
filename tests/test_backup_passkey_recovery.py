@@ -152,6 +152,10 @@ class BackupPasskeyRecoveryTests(TestCase):
         key = self.register()
         legacy_client = Client()
         legacy_client.force_login(self.user)
+        old_session = legacy_client.session
+        other_client = Client()
+        other_client.force_login(get_user_model().objects.create_user("other-session"))
+        other_session = other_client.session
         self.assertEqual(legacy_client.session["hookstride_recovery_epoch"], "unrecovered")
         challenge = issue_api_challenge(self.user, login_method="email_code")
         availability = self.post(self.anonymous, "auth/mfa/recovery/passkey/status/", {
@@ -195,6 +199,8 @@ class BackupPasskeyRecoveryTests(TestCase):
         key.refresh_from_db()
         self.assertFalse(self.token.is_active)
         self.assertFalse(self.management.is_active)
+        self.assertFalse(old_session.exists(old_session.session_key))
+        self.assertTrue(other_session.exists(other_session.session_key))
         legacy_client.get("/app/", secure=True)
         self.assertNotIn("_auth_user_id", legacy_client.session)
         self.assertEqual(_decrypt(self.device.encrypted_secret), new_secret)

@@ -14,7 +14,8 @@ from datetime import timedelta
 from urllib.parse import quote, urlsplit
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
+from django.contrib.auth import SESSION_KEY, get_user_model
+from django.contrib.sessions.models import Session
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -86,6 +87,23 @@ def _reply(value, status=200):
 def _invalid():
     # Return a generic response instead of raising after marking proof consumed.
     return _reply({"detail": ERROR}, 400)
+
+
+def _revoke_browser_sessions(user, now):
+    # Old replicas do not enforce recovery_epoch. Invalidate their database
+    # sessions in the recovery transaction, including non-admin sessions.
+    if settings.SESSION_ENGINE != "django.contrib.sessions.backends.db":
+        raise PermissionDenied("Session revocation is unavailable.")
+    active = Session.objects.filter(expire_date__gt=now)
+    keys = []
+    for row in active.iterator(chunk_size=256):
+        if row.get_decoded().get(SESSION_KEY) == str(user.pk):
+            keys.append(row.pk)
+            if len(keys) == 256:
+                Session.objects.filter(pk__in=keys).delete()
+                keys.clear()
+    if keys:
+        Session.objects.filter(pk__in=keys).delete()
 
 
 def _locked_user(user):
@@ -508,6 +526,7 @@ class RecoveryReenrollCompleteView(RecoveryLoginView):
             "encrypted_secret", "confirmed_at", "last_counter", "enrollment_deferred",
             "recovery_digests",
         ])
+        _revoke_browser_sessions(user, now)
         identity.recovery_epoch = uuid.uuid4()
         identity.recovered_at = now
         identity.save(update_fields=["recovery_epoch", "recovered_at"])
