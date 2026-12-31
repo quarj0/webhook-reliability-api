@@ -4,8 +4,8 @@ This is a source-scope check, not authorization to migrate a database, change
 host infrastructure, or install a new controller. The caller must still verify
 immutable CI/image receipts, migration/Go manifests, and runtime compatibility.
 """
-from pathlib import PurePosixPath
 import re
+from pathlib import PurePosixPath
 
 _GO_FORWARD = re.compile(r"dataplane/production_[a-z0-9_]{3,100}\.sql")
 _MIGRATION = re.compile(r"apps/[A-Za-z0-9_]+/migrations/(?:__init__|[0-9][A-Za-z0-9_]*)\.py")
