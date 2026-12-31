@@ -7,6 +7,7 @@ from uuid import UUID
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.billing.go_escrow import (
@@ -411,3 +412,15 @@ def _publish(target, allocation, scope, epoch, worker_login, publisher_login,
                 ):
                     raise GoEscrowConflict("An inbound source belongs to another project.")
 
+    # Only record the snapshot time after the target transaction commits.
+    _record_publication(workspace_id, scope, epoch, now)
+
+
+def _record_publication(workspace_id, scope, epoch, snapshot_at):
+    if not epoch:
+        return
+    Project.objects.filter(
+        Q(data_plane_synced_at__isnull=True) | Q(data_plane_synced_at__lt=snapshot_at),
+        account_id=workspace_id, pk__in=scope, django_admission_epoch=epoch,
+        environment=Project.Environment.PRODUCTION, is_active=True,
+    ).update(data_plane_synced_at=snapshot_at)
