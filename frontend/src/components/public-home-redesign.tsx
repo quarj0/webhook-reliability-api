@@ -17,9 +17,9 @@ import { PublicShell } from "@/components/public-shell";
 import { FLEX_PACKS } from "@/lib/billing-catalog";
 
 const CODE_SNIPPETS = {
-  curl: `# Development API v2 example. Use a development project delivery key.
-curl -X POST 'https://api-dev.hookstride.com/api/v2/events/' \\
-  -H "Authorization: Bearer $HOOKSTRIDE_DEV_API_KEY" \\
+  curl: `
+curl -X POST 'https://api.hookstride.com/api/v2/events/' \\
+  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
   -H 'Content-Type: application/json' \\
   -H 'Idempotency-Key: order-1042-paid' \\
   -d '{
@@ -27,7 +27,7 @@ curl -X POST 'https://api-dev.hookstride.com/api/v2/events/' \\
     "event_type": "order.paid",
     "payload": { "order_id": "1042", "amount": 4900, "currency": "usd" }
   }'`,
-  cli: `# Published CLI 1.2.0 (API v1 production, API v2 development)
+  cli: `
 uv tool install hookstride-cli
 hookstride --version
 
