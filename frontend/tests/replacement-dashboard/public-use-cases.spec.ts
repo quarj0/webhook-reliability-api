@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
 
 const cases = [
   ["saas-webhooks", "Send webhooks from your SaaS"],
@@ -29,3 +30,18 @@ for (const theme of ["light", "dark"] as const) {
     });
   }
 }
+
+test("public source positioning describes the catalog rather than a fixed provider shortlist", async ({ page }) => {
+  const catalog = JSON.parse(readFileSync(
+    new URL("../../src/data/public-provider-catalog.json", import.meta.url), "utf8",
+  )) as unknown[];
+  const label = catalog.length >= 100 ? "Explore 100+ webhook sources" : "Explore webhook sources";
+  await page.goto("/");
+  const catalogLink = page.getByRole("link", { name: label, exact: true });
+  await expect(catalogLink).toBeVisible();
+  await expect(catalogLink).toHaveAttribute("href", "/integrations");
+  await page.goto("/use-cases/incoming-webhooks");
+  await expect(page.getByRole("heading", {
+    level: 1, name: "Receive and route incoming webhooks",
+  })).toBeVisible();
+});

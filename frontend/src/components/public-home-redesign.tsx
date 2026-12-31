@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import { PublicShell } from "@/components/public-shell";
+import { publicSourceCatalogLabel } from "@/lib/public-source-positioning";
 import { FLEX_PACKS } from "@/lib/billing-catalog";
 
 const CODE_SNIPPETS = {
@@ -170,9 +171,9 @@ export default function HookstrideHomePage() {
             </h1>
 
             <p className="max-w-xl text-sm leading-relaxed text-zinc-400 sm:text-base">
-              Send signed outbound events, verify incoming webhooks from Stripe,
-              Paystack, and GitHub, and recover failed deliveries with automatic
-              retries and replay—without running your own queue workers.
+              Send signed outbound events, verify and route supported incoming
+              webhooks, and recover failed deliveries with automatic retries
+              and replay. <Link className="text-orange-400 underline" href="/integrations">Explore {publicSourceCatalogLabel}</Link>.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -330,7 +331,7 @@ export default function HookstrideHomePage() {
             {
               icon: ShieldCheck,
               title: "Inbound Gateway & Verification",
-              desc: "Verify raw payloads from Stripe, Paystack, GitHub, and custom HMAC senders before routing matching events to one or more services.",
+              desc: "Verify supported provider webhooks and custom HMAC senders before routing matching events to one or more services.",
             },
             {
               icon: RotateCcw,
