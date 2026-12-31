@@ -19,3 +19,9 @@ frontend/
 **/.venv/
 **/__pycache__/
 **/.pytest_cache/
+
+# Independently deployed monitoring and offline review artifacts.
+ops/reliability/cloudflare/
+dataplane/*_draft.sql
+dataplane/render_observation_contract.py
+!dataplane/production_*_draft.sql
