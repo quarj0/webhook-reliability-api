@@ -18,16 +18,17 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import BillingRecord, ProjectSubscription
 from config.billing_catalog import preserves_staging_legacy_settlement
 
+from .continuity_pricing import FLEX_PACKAGES, TEAM_BASE_CENTS, TEAM_INCLUDED_UNITS
 from .control_api import _owner
 from .models import UsdCheckoutQuote
-from .purchase_terms import FLEX_MAX_BUNDLES_PER_CHECKOUT, snapshot_plan
+from .purchase_terms import snapshot_plan
 from .renewal import (
     checkout_integration_identity,
     note_unissued_checkout,
     reserve_checkout,
 )
 from .usd_fx import FX_ATTRIBUTION_URL, FX_NAME, observed_rate
-from .usd_pricing import quote_offer, usd_offers
+from .usd_pricing import UsdOffer, preview_settlement
 from .views import _paystack, _plan_catalog
 from .workspace_entitlements import lock_workspace
 
@@ -37,7 +38,7 @@ QUOTE_VALIDITY = timedelta(minutes=10)
 class QuoteSerializer(serializers.Serializer):
     plan_code = serializers.ChoiceField(choices=("flex", "team"))
     flex_bundles = serializers.IntegerField(
-        min_value=1, max_value=FLEX_MAX_BUNDLES_PER_CHECKOUT, default=1,
+        min_value=1, max_value=FLEX_PACKAGES[-1][0] // FLEX_PACKAGES[0][0], default=1,
     )
 
 
@@ -57,7 +58,17 @@ def _guard():
 
 def _catalog():
     plans = _plan_catalog()
-    return plans, usd_offers(plans["flex"], plans["team"])
+    flex, team = plans["flex"], plans["team"]
+    unit = FLEX_PACKAGES[0][0]
+    if (
+        flex["billing_kind"] != "credits" or flex["credits_per_purchase"] != unit
+        or team["billing_kind"] != "period" or team["monthly_event_quota"] != TEAM_INCLUDED_UNITS
+    ):
+        raise NotFound()
+    return plans, (
+        *(UsdOffer("flex", units // unit, cents, units, None) for units, cents in FLEX_PACKAGES),
+        UsdOffer("team", 1, TEAM_BASE_CENTS, 0, TEAM_INCLUDED_UNITS),
+    )
 
 
 def _terms(plans, offer, amount_minor):
@@ -132,7 +143,12 @@ class UsdQuoteView(SandboxBillingView):
         try:
             observation = observed_rate()
             now = timezone.now()
-            settlement = quote_offer(offer, observation, now=now)
+            settlement = preview_settlement(
+                offer.plan_code, offer.credits_per_purchase or offer.monthly_event_quota,
+                observation, now=now,
+            )
+            if settlement.list_amount_minor != offer.list_amount_minor:
+                return _changed()
         except ValueError:
             return Response({"detail": "A fresh exchange rate is unavailable."}, status=503)
         # An available observation near the freshness limit does not extend that limit.

@@ -35,7 +35,12 @@ def _list_price(plan_code: str, bundles: int) -> int:
 
 def quote_settlement(plan_code: str, *, ghs_per_usd: Decimal, bundles: int = 1) -> SettlementQuote:
     """Round one aggregate USD order to pesewas using a trusted server rate."""
-    list_amount_minor = _list_price(plan_code, bundles)
+    return _convert_usd(_list_price(plan_code, bundles), ghs_per_usd)
+
+
+def _convert_usd(list_amount_minor: int, ghs_per_usd: Decimal) -> SettlementQuote:
+    if type(list_amount_minor) is not int or not 0 < list_amount_minor <= MAX_GATEWAY_AMOUNT_MINOR:
+        raise ValueError("Invalid USD amount.")
     if (
         not isinstance(ghs_per_usd, Decimal) or not ghs_per_usd.is_finite()
         or not Decimal("0.01") <= ghs_per_usd <= Decimal("1000")
@@ -94,11 +99,7 @@ class RateObservation:
 
 def quote_offer(offer: UsdOffer, observation: RateObservation, *, now: datetime) -> SettlementQuote:
     """Reject stale rates before computing the actual GHS checkout amount."""
-    if now.utcoffset() is None or observation.observed_at.utcoffset() is None:
-        raise ValueError("FX timestamps must include a time zone.")
-    age = now - observation.observed_at
-    if age < timedelta(0) or age > timedelta(hours=36):
-        raise ValueError("FX observation is stale or in the future.")
+    _validate_rate_age(observation, now)
     result = quote_settlement(
         offer.plan_code, ghs_per_usd=observation.ghs_per_usd, bundles=offer.bundles,
     )
@@ -108,3 +109,21 @@ def quote_offer(offer: UsdOffer, observation: RateObservation, *, now: datetime)
     ):
         raise ValueError("USD offer changed. Refresh before payment.")
     return result
+
+
+def _validate_rate_age(observation: RateObservation, now: datetime) -> None:
+    if now.utcoffset() is None or observation.observed_at.utcoffset() is None:
+        raise ValueError("FX timestamps must include a time zone.")
+    age = now - observation.observed_at
+    if age < timedelta(0) or age > timedelta(hours=36):
+        raise ValueError("FX observation is stale or in the future.")
+
+
+def preview_settlement(plan: str, units: int, observation: RateObservation, *,
+                       now: datetime, **configuration) -> SettlementQuote:
+    """Recompute a non-payable candidate using trusted rates and server list prices."""
+    from .continuity_pricing import planning_quote
+
+    _validate_rate_age(observation, now)
+    quote = planning_quote(plan, units, **configuration)
+    return _convert_usd(quote["amount_cents"], observation.ghs_per_usd)

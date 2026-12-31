@@ -72,8 +72,8 @@ class UsdCheckoutTests(TestCase):
         response = self.client.get(f"{self.url}/usd-quote/", secure=True)
         self.assertEqual(response.status_code, 200, response.data)
         totals = [offer["list_amount_minor"] for offer in response.data["offers"]]
-        self.assertEqual(totals[:4], [299, 599, 899, 1199])
-        self.assertEqual(totals[-1], 1699)
+        self.assertEqual(totals[:4], [500, 1250, 2450, 6200])
+        self.assertEqual(totals[-1], 3500)
         self.rate.assert_not_called()
         self.assertFalse(BillingRecord.objects.exists())
 
@@ -81,12 +81,12 @@ class UsdCheckoutTests(TestCase):
         "authorization_url": "https://checkout.paystack.com/test-session",
     })
     def test_checkout_consumes_quote_once_and_does_not_recalculate_it(self, provider):
-        quoted = self.quote(plan_code="flex", flex_bundles=2)
+        quoted = self.quote(plan_code="flex", flex_bundles=4)
         self.assertEqual(quoted.status_code, 201, quoted.data)
         data = quoted.json()
-        self.assertEqual(data["list_amount_minor"], 599)
-        self.assertEqual(data["amount_minor"], 7129)
-        self.assertEqual(data["credits_per_purchase"], 50000)
+        self.assertEqual(data["list_amount_minor"], 1250)
+        self.assertEqual(data["amount_minor"], 14876)
+        self.assertEqual(data["credits_per_purchase"], 100000)
         self.assertNotIn("fx_ghs_per_usd", data)
         self.rate.return_value = RateObservation(Decimal("23"), timezone.now())
         first = self.confirm(data["quote_id"])
@@ -96,13 +96,13 @@ class UsdCheckoutTests(TestCase):
         self.assertEqual(first.json(), second.json())
         provider.assert_called_once()
         self.assertEqual(provider.call_args.kwargs["payload"]["currency"], "GHS")
-        self.assertEqual(provider.call_args.kwargs["payload"]["amount"], "7129")
+        self.assertEqual(provider.call_args.kwargs["payload"]["amount"], "14876")
         record = BillingRecord.objects.get()
-        self.assertEqual(record.reserved_plan["credits_per_purchase"], 50000)
-        self.assertEqual(record.usdcheckoutquote.list_amount_minor, 599)
+        self.assertEqual(record.reserved_plan["credits_per_purchase"], 100000)
+        self.assertEqual(record.usdcheckoutquote.list_amount_minor, 1250)
         self.assertNotIn("renewal_reference", self.project.subscription.metadata)
         payment = {
-            "status": "success", "reference": record.external_id, "amount": 7129,
+            "status": "success", "reference": record.external_id, "amount": 14876,
             "currency": "GHS",
         }
         with patch("apps.billing.views._paystack", return_value=payment):
@@ -113,7 +113,7 @@ class UsdCheckoutTests(TestCase):
         self.assertEqual(result.status_code, 200, result.data)
         record.refresh_from_db()
         self.assertEqual(record.status, BillingRecord.Status.SUCCEEDED)
-        self.assertEqual(record.credits_granted, 50000)
+        self.assertEqual(record.credits_granted, 100000)
 
     @patch(f"{API}._paystack", side_effect=ValueError)
     def test_uncertain_provider_response_is_not_initialized_again(self, provider):
@@ -155,3 +155,16 @@ class UsdCheckoutTests(TestCase):
     def test_live_key_cannot_issue_a_quote(self):
         self.assertEqual(self.quote(plan_code="team").status_code, 404)
         self.rate.assert_not_called()
+
+
+    def test_only_current_pack_sizes_can_be_quoted(self):
+        self.assertEqual(self.quote(plan_code="flex", flex_bundles=2).status_code, 400)
+        large = self.quote(plan_code="flex", flex_bundles=40)
+        self.assertEqual(large.status_code, 201)
+        self.assertEqual(large.data["credits_per_purchase"], 1_000_000)
+        self.assertEqual(large.data["list_amount_minor"], 6200)
+        team = self.quote(plan_code="team")
+        self.assertEqual(team.status_code, 201)
+        self.assertEqual(team.data["monthly_event_quota"], 250_000)
+        self.assertEqual(team.data["list_amount_minor"], 3500)
+        self.assertFalse(BillingRecord.objects.exists())
