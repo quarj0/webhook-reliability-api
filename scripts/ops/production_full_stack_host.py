@@ -16,9 +16,9 @@ import sys
 import time
 
 import production_go_forward_manifest as go_forward
-from production_application_scope import application_scope
 import production_proxy_attachment as proxy_attachment
 from discover_production_candidate import discover_runtime_release, main_revision
+from production_application_scope import application_scope
 from production_deploy_host import ProductionHost, discover_release
 from production_deploy_orchestration import (
     HOST_CONTROL,
