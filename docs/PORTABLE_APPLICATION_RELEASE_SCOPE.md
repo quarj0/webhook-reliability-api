@@ -9,8 +9,9 @@ assets do not require per-file host hash updates.
 
 The Django and Go Docker build contexts exclude offline draft SQL and the
 observation renderer; the Django context also excludes the independently
-deployed Cloudflare monitor. The controller verifies both exact ignore-file
-blobs before treating those paths as non-runtime. This replaces per-artifact
+deployed Cloudflare monitor. The controller verifies the exact ignore files,
+Dockerfiles, CI workflow and build scripts, and rejects Dockerfile-specific
+ignore overrides before treating those paths as non-runtime. This replaces per-artifact
 pins with a build-context contract. A change to either ignore file requires
 separate review; production SQL is never excluded by the draft rule.
 
