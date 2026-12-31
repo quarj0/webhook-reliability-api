@@ -2826,7 +2826,7 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
         live={!isSandboxEnv}
         inventoryPhase={isSandboxEnv ? 'ready' : liveWorkspaceInventory.status}
         prepareProduction={prepareProduction}
-        currentPlan={currentPlan}
+        currentPlan={isSandboxEnv ? currentPlan : (PLAN_TIERS.find(plan => plan.id === liveAllowance?.effective_plan) ?? {id: "unknown", name: "Event"})}
         effectiveQuotaLimit={effectiveQuotaLimit}
         accountUsage={accountUsage}
         allowance={liveAllowance}
