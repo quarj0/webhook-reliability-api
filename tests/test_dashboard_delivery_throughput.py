@@ -136,3 +136,12 @@ class DashboardDeliveryThroughputTests(TestCase):
             side_effect=["team", "free"],
         ):
             self.assertEqual(self.client.get(path, {"window": "30d"}).status_code, 403)
+
+    def test_revoked_bearer_during_read_withholds_results(self):
+        def revoke(*args):
+            ControlToken.objects.filter(name="Dashboard session").update(is_active=False)
+            return {}
+
+        with patch("apps.events.throughput.retained_throughput", side_effect=revoke):
+            response = self.client.get(self.path(self.project), {"window": "1h"})
+        self.assertIn(response.status_code, (401, 403))

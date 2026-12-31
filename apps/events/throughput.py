@@ -16,6 +16,7 @@ from apps.billing import workspace_entitlements
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.events import go_history
+from apps.events.dashboard_v3_scope import revalidate_scope
 from apps.webhooks.models import Event, Project
 
 # Match the existing dashboard's Testing chart exactly.
@@ -125,7 +126,7 @@ class ProjectDeliveryThroughputView(ControlPlaneAuthenticatedView):
         responses=OpenApiTypes.OBJECT,
     )
     def get(self, request, project_id):
-        project, _ = get_project_membership(request.user, project_id)
+        project, membership = get_project_membership(request.user, project_id)
         if project.environment != Project.Environment.PRODUCTION:
             raise Http404
         params = request.query_params
@@ -153,6 +154,7 @@ class ProjectDeliveryThroughputView(ControlPlaneAuthenticatedView):
             data = go_history._read_v3(project, "delivery-throughput/", {"window": window})
         else:
             data = retained_throughput(project, window)
+        project, _ = revalidate_scope(request, project, membership)
         if not permitted():
             raise PermissionDenied(
                 {"code": "PLAN_FEATURE_REQUIRED", "detail": "Range exceeds retained history."}

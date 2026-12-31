@@ -12,6 +12,7 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.events import go_history
+from apps.events.dashboard_v3_scope import revalidate_scope
 from apps.webhooks.models import Project
 
 _REVISION = re.compile(r"[0-9a-f]{64}\Z")
@@ -41,6 +42,7 @@ class ProjectDeliveryHistoryRevisionView(ControlPlaneAuthenticatedView):
                 headers={"Cache-Control": "private, no-store"},
             )
         data = go_history._read_v3(project, "delivery-history-revision/", {})
+        revalidate_scope(request, project, membership)
         if (
             set(data) != {"project", "revision"}
             or data.get("project") != str(project.pk)

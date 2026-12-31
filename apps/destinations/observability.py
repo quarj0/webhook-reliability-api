@@ -18,6 +18,7 @@ from apps.controlplane.access import get_project_membership
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.destinations.recovery_health import _STATES
 from apps.events import go_history
+from apps.events.dashboard_v3_scope import revalidate_scope
 from apps.webhooks.models import DeliveryAttempt, Endpoint, Event, Project
 
 _MAX_DESTINATIONS = 50
@@ -157,7 +158,7 @@ class DestinationObservabilityView(ControlPlaneAuthenticatedView):
         responses={200: dict, 404: dict, 503: dict},
     )
     def get(self, request, project_id):
-        project, _ = get_project_membership(request.user, project_id)
+        project, membership = get_project_membership(request.user, project_id)
         if project.environment != Project.Environment.PRODUCTION:
             raise Http404
         raw = request.query_params.getlist("destination")
@@ -180,6 +181,7 @@ class DestinationObservabilityView(ControlPlaneAuthenticatedView):
             })
         else:
             value = _legacy_observations(project, ids, recovery)
+        project, _ = revalidate_scope(request, project, membership)
         if recovery and not plan_feature_available(project.account_id, "advanced_recovery"):
             raise go_history.GoHistoryUnavailable
         return Response(
