@@ -694,6 +694,9 @@ def production_quote_scope():
     """Canonical production only. Preserve explicit operator offer overrides."""
     return (
         settings.HOOKSTRIDE_FRONTEND_ORIGIN == "https://hookstride.com"
-        and "api.hookstride.com" in settings.ALLOWED_HOSTS
+        and isinstance(settings.ALLOWED_HOSTS, (tuple, list))
+        and any(host == "api.hookstride.com" for host in settings.ALLOWED_HOSTS)
+        and all(host not in {"*", ".hookstride.com", "api-dev.hookstride.com"}
+                for host in settings.ALLOWED_HOSTS)
         and not os.getenv("BILLING_PLANS_JSON", "").strip()
     )

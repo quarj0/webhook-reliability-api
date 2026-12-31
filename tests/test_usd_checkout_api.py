@@ -202,3 +202,14 @@ class UsdCheckoutTests(TestCase):
         record = BillingRecord.objects.get()
         self.assertEqual(record.reserved_plan["monthly_event_quota"], 250_000)
         self.assertEqual(record.amount_minor, 41654)
+
+    @override_settings(HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com")
+    def test_production_scope_rejects_ambiguous_hosts(self):
+        from apps.billing.views import production_quote_scope
+
+        for hosts in (
+            "api.hookstride.com", ["api.hookstride.com.example.org"],
+            ["api.hookstride.com", "*"], ["api.hookstride.com", "api-dev.hookstride.com"],
+        ):
+            with self.subTest(hosts=hosts), override_settings(ALLOWED_HOSTS=hosts):
+                self.assertFalse(production_quote_scope())

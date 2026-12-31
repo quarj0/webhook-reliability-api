@@ -1,8 +1,5 @@
 // Public display only. An authenticated project checkout still supplies its own quote.
 export const DEV_PRICING_HOST = "hookstride-dev.quarjoba.workers.dev";
-// Mirrors apps/billing/usd_pricing.py for public dev display only.
-// An authenticated sandbox quote is always authoritative at checkout.
-export const DEV_USD_LIST_CENTS = { flex: 299, team: 1699 } as const;
 
 export type PublicBillingCatalog = {
   schema_version: 1;
