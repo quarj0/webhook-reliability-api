@@ -56,7 +56,7 @@ def _invalid_json_constant(_):
     raise ValueError("JSON constants are not supported")
 
 
-class GoTestInput(serializers.Serializer):
+class GoStudioSessionInput(serializers.Serializer):
     request_id = serializers.UUIDField()
     workflow = serializers.ChoiceField(choices=(TEST_STUDIO_WORKFLOW,), required=False)
     event_type = StudioTextField(required=False, trim_whitespace=False, max_length=160)
@@ -309,7 +309,7 @@ class GoStudioSessionView(ControlPlaneAuthenticatedView):
         )
 
     @extend_schema(
-        request=GoTestInput, responses={202: dict, 400: dict, 409: dict, 429: dict, 503: dict}
+        request=GoStudioSessionInput, responses={202: dict, 400: dict, 409: dict, 429: dict, 503: dict}
     )
     @transaction.atomic
     def post(self, request, project_id, destination_id):
@@ -324,7 +324,7 @@ class GoStudioSessionView(ControlPlaneAuthenticatedView):
                 status=400,
                 headers=_headers,
             )
-        data = (GoQuickTestInput if self.quick else GoTestInput)(data=request.data)
+        data = (GoQuickTestInput if self.quick else GoStudioSessionInput)(data=request.data)
         data.is_valid(raise_exception=True)
         draft = data.validated_data
         if self.quick:
