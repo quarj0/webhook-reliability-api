@@ -249,7 +249,7 @@ export function DeliveryFlowDiagram() {
               External sources
             </div>
             <div className="mt-0.5 text-xs text-zinc-400">
-              Stripe · Shopify · GitHub
+              Supported providers + custom HMAC
             </div>
           </div>
         </div>
