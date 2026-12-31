@@ -27,15 +27,16 @@ from rest_framework.views import APIView
 from apps.billing.ingress_capacity import require_ingress_slot
 from apps.billing.models import PortalDomainTerm
 from apps.billing.plan_policy import CUSTOMER_PORTAL_PLANS
-from apps.billing.workspace_entitlements import commercial_plan as plan, lock_workspace
+from apps.billing.workspace_entitlements import commercial_plan as plan
+from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.destinations.portal_domains import PSL, normalized_domain
 from apps.ingress.models import EventRoute, IncomingSource
 from apps.ingress.route_lifecycle import _guard_last_route, _touch, _validate_runtime
 from apps.ingress.source_lifecycle import _authorize_locked
 from apps.security.mfa_policy import deferred_enrollment
-from apps.destinations.portal_domains import PSL, normalized_domain
 from apps.webhooks.models import Endpoint, Project
 
 from . import go_studio_session as studio
@@ -413,7 +414,7 @@ class PortalCustomer(APIView):
             )
         ):
             raise Http404
-        membership = get_object_or_404(
+        get_object_or_404(
             AccountMembership.objects.select_for_update(no_key=True),
             account_id=project.account_id,
             user=issuer.user,
