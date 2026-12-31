@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-ROOT = Path(__file__).parent
+ROOT = Path(__file__).resolve().parents[2] / "dataplane"
 START = "CREATE FUNCTION hookstride_data.publish_commissioned_workspace_config("
 END = "\nREVOKE ALL ON FUNCTION hookstride_data.publish_commissioned_workspace_config("
 ANCHOR = "    END LOOP;\n    -- Single-use witness:"
