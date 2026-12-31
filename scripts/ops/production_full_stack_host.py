@@ -16,6 +16,7 @@ import sys
 import time
 
 import production_go_forward_manifest as go_forward
+from production_application_scope import application_scope
 import production_proxy_attachment as proxy_attachment
 from discover_production_candidate import discover_runtime_release, main_revision
 from production_deploy_host import ProductionHost, discover_release
@@ -1282,13 +1283,13 @@ def run_runtime(host, github, *, apply_changes=False, explicit=None):
                 old_tree=_revision_tree(github, active["revision"]),
                 tree=_revision_tree(github, revision),
             )
-        testing_schedule = reviewed_testing_schedule(github, active["revision"], revision, paths)
-        admission_paths = without_reviewed_nonruntime_artifacts(
-            github, active["revision"], revision, paths,
-        )
-        require(supported_runtime_paths(admission_paths, go_manifest=go_manifest,
-                                        testing_schedule=testing_schedule),
-                "Runtime diff requires compatibility review")
+        # Application source is released through the verified image and runtime
+        # transaction, not a host-side list of feature filenames. Infrastructure
+        # changes and schema writes still require their separate authority.
+        verified_go_paths = ({entry["path"] for entry in go_manifest["files"]}
+                             if go_manifest is not None else set())
+        require(application_scope(paths, verified_go_paths=verified_go_paths),
+                "Release includes unrecognized infrastructure or schema changes")
         migrations = new_migration_files(github, active["revision"], revision, paths)
         if not apply_changes:
             return "eligible-for-runtime-staging"
