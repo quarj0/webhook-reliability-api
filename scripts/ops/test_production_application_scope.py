@@ -51,11 +51,16 @@ class ApplicationScopeTests(unittest.TestCase):
         }
         contracts = {**IGNORE_BLOBS, **BUILD_INPUT_BLOBS}
         tree = {path: ("blob", "100644", sha) for path, sha in contracts.items()}
+        script = "scripts/ci/production-go-images.sh"
+        tree[script] = ("blob", "100755", BUILD_INPUT_BLOBS[script])
         self.assertEqual(isolated_build_paths(paths, tree), {
             "dataplane/new_observation_draft.sql",
             "ops/reliability/cloudflare/package.json",
             "dataplane/render_observation_contract.py",
         })
+        tree[script] = ("blob", "100644", BUILD_INPUT_BLOBS[script])
+        self.assertEqual(isolated_build_paths(paths, tree), set())
+        tree[script] = ("blob", "100755", BUILD_INPUT_BLOBS[script])
         override = "dataplane/Dockerfile.dockerignore"
         tree[override] = ("blob", "100644", "a" * 40)
         self.assertEqual(isolated_build_paths(paths, tree), set())
@@ -64,7 +69,10 @@ class ApplicationScopeTests(unittest.TestCase):
         self.assertEqual(isolated_build_paths(paths, tree), set())
         tree.pop(".dockerignore")
         self.assertEqual(isolated_build_paths(paths, tree), set())
-        self.assertEqual(build_isolation_candidates({"dataplane/production_new_table.sql"}), set())
+        self.assertEqual(build_isolation_candidates({
+            "dataplane/production_new_table.sql",
+            "dataplane/production_timing_history_v2_draft.sql",
+        }), set())
 
     def test_django_migrations_remain_subject_to_separate_checks(self):
         self.assertTrue(application_scope({
