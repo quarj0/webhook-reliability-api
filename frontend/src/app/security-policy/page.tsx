@@ -39,8 +39,8 @@ export default function SecurityPolicyPage() {
             timestamp.
           </li>
           <li>
-            Incoming signature verification for Stripe, Paystack, GitHub and
-            custom HMAC senders.
+            Incoming signature verification for catalog sources, including Standard Webhooks
+            and custom HMAC.
           </li>
           <li>
             Destination URL validation, rate limits and controls to restrict
