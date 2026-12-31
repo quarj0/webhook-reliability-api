@@ -289,6 +289,14 @@ class Endpoint(models.Model):
         from .signing_secrets import encrypt_signing_secret
 
         pending = getattr(self, "_pending_signing_secret", None)
+        if self.transport == self.Transport.POLLING:
+            if (
+                pending is not None or self.signing_secret_legacy or self.signing_secret_ciphertext
+                or self.standard_signing_secret_ciphertext
+                or self.signing_protocol != self.SigningProtocol.HOOKSTRIDE_HMAC
+            ):
+                raise ValueError("Polling destinations do not use HTTP signing keys.")
+            return False
         if self._state.adding and pending is None:
             pending = generate_signing_secret()
         if pending is None:
