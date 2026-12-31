@@ -178,6 +178,7 @@ urlpatterns = [
     ),
     *legacy_webhook_urlpatterns(),
     path("", include("config.testing_workspace_urls")),
+    path("", include("config.dashboard_mtls_urls")),
     path("", include("config.studio_draft_urls")),
     path("", include("config.destination_secret_urls")),
     path("", include("config.dashboard_v3_urls")),
