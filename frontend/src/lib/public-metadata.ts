@@ -3,10 +3,10 @@ import type { Metadata } from "next";
 export const siteDescription =
   "Send signed webhooks with automatic retries, replay and delivery history. Focus on building your product, not managing delivery infrastructure.";
 export const socialImage = {
-  url: "/images/hookstride-social.png",
+  url: "https://hookstride.com/images/hookstride-social-v2.png",
   width: 1200,
   height: 630,
-  alt: "Hookstride — Reliable webhook infrastructure for event-driven applications",
+  alt: "Hookstride: receive, route and send webhooks",
 };
 
 // Each public page shares branding while keeping its own preview and URL.
