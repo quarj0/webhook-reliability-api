@@ -276,7 +276,7 @@ export function PublicComparisonMatrix() {
           <Link href="/compare/build-vs-buy" className="text-orange-400 underline">Build vs. buy</Link>
           <Link href="/compare/hook0" className="text-orange-400 underline">Hookstride vs Hook0</Link>
           <Link href="/pricing" className="font-mono text-orange-400 hover:text-orange-300">
-            Estimate your workload →
+            View current pricing →
           </Link>
         </section>
       </main>

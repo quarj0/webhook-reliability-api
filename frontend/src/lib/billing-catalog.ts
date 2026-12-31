@@ -1,4 +1,7 @@
-export const RETENTION_OPTIONS = [...Array.from({ length: 84 }, (_, i) => i + 7), ...Array.from({ length: 9 }, (_, i) => 120 + i * 30)];
+export const RETENTION_OPTIONS = [
+  ...Array.from({ length: 84 }, (_, i) => i + 7),
+  ...Array.from({ length: 9 }, (_, i) => 120 + i * 30),
+];
 
 export type PlanId = "free" | "flex" | "team" | "custom";
 
@@ -109,9 +112,15 @@ export function estimateCustomMonthlyUsd(input: CustomQuoteInput): {
 
 // backend-dev apps/billing/plan_policy.py WORKSPACE_EVENT_RATES applies only
 // to the Go fleet admission path, not the Django project request throttle.
-export const intakeScope = "These intake limits apply to workspaces with workspace-level API intake rate enforcement. Projects share the limit, and each destination counts separately. Individual projects and other API routes may have lower request limits.";
-export const WORKSPACE_EVENT_RATES = { free: 10, flex: 50, team: 100, custom: 200 } as const;
+export const intakeScope =
+  "These intake limits apply to workspaces with workspace-level API intake rate enforcement. Projects share the limit, and each destination counts separately. Individual projects and other API routes may have lower request limits.";
+export const WORKSPACE_EVENT_RATES = {
+  free: 10,
+  flex: 50,
+  team: 100,
+  custom: 200,
+} as const;
 
 export function apiIntakeLabel(plan: keyof typeof WORKSPACE_EVENT_RATES) {
-  return `API · up to ${WORKSPACE_EVENT_RATES[plan]} events/s`;
+  return `up to ${WORKSPACE_EVENT_RATES[plan]} events/s`;
 }

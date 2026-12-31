@@ -30,7 +30,7 @@ function Offers({ full }: { full: boolean }) {
     return () => controller.abort();
   }, [revision]);
   if (catalog === undefined) return <p role="status">Loading current prices…</p>;
-  if (!catalog) return <p role="alert">Current prices are unavailable. <button className="underline" onClick={() => { setCatalog(undefined); retry(v => v + 1); }}>Try again</button></p>;
+  if (!catalog) return <p role="alert">Current prices are unavailable. <button className="underline" onClick={() => { setCatalog(undefined); retry(v => v + 1); }}>Try again</button> · <Link className="underline" href="/billing-policy">Billing policies</Link></p>;
 
   const { free, flex, team, currency } = catalog;
   const number = (n: number) => n.toLocaleString("en-US");

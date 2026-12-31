@@ -119,8 +119,6 @@ const TIERS = [
   },
 ];
 
-
-
 const BILLING_FAQS = [
   {
     q: "Which credits carry forward?",
@@ -194,7 +192,10 @@ export default function HookstridePricingPage() {
         </section>
 
         {/* Shared subgrid rows align the price, feature group, capacity and CTA across each responsive row. */}
-        <section aria-label="Pricing plans" className="grid grid-cols-1 gap-x-4 gap-y-3 md:grid-cols-2 xl:grid-cols-4">
+        <section
+          aria-label="Pricing plans"
+          className="grid grid-cols-1 gap-x-4 gap-y-3 md:grid-cols-2 xl:grid-cols-4"
+        >
           {TIERS.map((tier) => (
             <div
               key={tier.id}
@@ -223,10 +224,14 @@ export default function HookstridePricingPage() {
 
               <div>
                 <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                  <span className={`font-mono font-bold text-zinc-50 whitespace-nowrap ${tier.id === "custom" ? "text-xl" : "text-3xl"}`}>
+                  <span
+                    className={`font-mono font-bold text-zinc-50 whitespace-nowrap ${tier.id === "custom" ? "text-xl" : "text-3xl"}`}
+                  >
                     {tier.priceUsd}
                   </span>
-                  <span className="text-xs text-zinc-500 whitespace-nowrap">{tier.cadence}</span>
+                  <span className="text-xs text-zinc-500 whitespace-nowrap">
+                    {tier.cadence}
+                  </span>
                 </div>
                 <p className="mt-1 font-mono text-xs text-emerald-400">
                   {tier.allowance}
@@ -249,13 +254,21 @@ export default function HookstridePricingPage() {
                   </p>
                 )}
               </div>
-              <div data-included-capacity="" className="min-w-0 rounded-xl border border-zinc-800/80 bg-[#09090b] p-3">
+              <div
+                data-included-capacity=""
+                className="min-w-0 rounded-xl border border-zinc-800/80 bg-[#09090b] p-3"
+              >
                 <div className="mb-1.5 font-mono text-[10px] uppercase text-zinc-500">
                   Included capacity
                 </div>
                 <ul className="space-y-1 font-mono text-[11px] leading-normal text-zinc-400">
                   {tier.limits.map((lim) => (
-                    <li key={lim} className="first:font-semibold first:text-orange-400">{lim}</li>
+                    <li
+                      key={lim}
+                      className="first:font-semibold first:text-orange-400"
+                    >
+                      {lim}
+                    </li>
                   ))}
                 </ul>
               </div>
@@ -277,7 +290,8 @@ export default function HookstridePricingPage() {
 
         <p className="text-xs leading-relaxed text-zinc-400">
           {intakeScope}
-          Delivery speed depends on your delivery settings and how quickly receivers respond.
+          Delivery speed depends on your delivery settings and how quickly
+          receivers respond.
         </p>
 
         <section className="space-y-6 rounded-2xl border border-zinc-800/90 bg-[#111113] p-6">
@@ -334,7 +348,9 @@ export default function HookstridePricingPage() {
                 step={1}
                 value={RETENTION_OPTIONS.indexOf(customRetention)}
                 aria-valuetext={`${customRetention} days`}
-                onChange={(e) => setCustomRetention(RETENTION_OPTIONS[Number(e.target.value)])}
+                onChange={(e) =>
+                  setCustomRetention(RETENTION_OPTIONS[Number(e.target.value)])
+                }
                 className="w-full accent-orange-500"
               />
             </label>
@@ -342,11 +358,19 @@ export default function HookstridePricingPage() {
             <label className="space-y-2 text-xs">
               <div className="flex justify-between">
                 <span className="text-zinc-400">Custom projects</span>
-                <span className="font-mono text-zinc-100">{customProjects}</span>
+                <span className="font-mono text-zinc-100">
+                  {customProjects}
+                </span>
               </div>
-              <input type="range" min={10} max={50} step={1}
-                value={customProjects} onChange={(e) => setCustomProjects(Number(e.target.value))}
-                className="w-full accent-orange-500" />
+              <input
+                type="range"
+                min={10}
+                max={50}
+                step={1}
+                value={customProjects}
+                onChange={(e) => setCustomProjects(Number(e.target.value))}
+                className="w-full accent-orange-500"
+              />
             </label>
 
             <label className="space-y-2 text-xs">
@@ -367,7 +391,10 @@ export default function HookstridePricingPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 border-t border-zinc-800/80 pt-5 sm:grid-cols-3">
-            <div id="flex-packs" className="scroll-mt-24 rounded-xl border border-zinc-800 bg-[#09090b] p-4">
+            <div
+              id="flex-packs"
+              className="scroll-mt-24 rounded-xl border border-zinc-800 bg-[#09090b] p-4"
+            >
               <div className="font-mono text-[10px] uppercase text-zinc-500">
                 Flex pack estimate
               </div>
@@ -379,7 +406,10 @@ export default function HookstridePricingPage() {
               </p>
             </div>
 
-            <div id="team-calculator" className="scroll-mt-24 rounded-xl border border-zinc-800 bg-[#09090b] p-4">
+            <div
+              id="team-calculator"
+              className="scroll-mt-24 rounded-xl border border-zinc-800 bg-[#09090b] p-4"
+            >
               <div className="font-mono text-[10px] uppercase text-zinc-500">
                 Team 30-day estimate
               </div>
@@ -393,7 +423,10 @@ export default function HookstridePricingPage() {
               </p>
             </div>
 
-            <div id="custom-configurator" className="scroll-mt-24 rounded-xl border border-zinc-800 bg-[#09090b] p-4">
+            <div
+              id="custom-configurator"
+              className="scroll-mt-24 rounded-xl border border-zinc-800 bg-[#09090b] p-4"
+            >
               <div className="font-mono text-[10px] uppercase text-zinc-500">
                 Custom monthly estimate
               </div>
@@ -425,7 +458,18 @@ export default function HookstridePricingPage() {
                   <span>{item.q}</span>
                 </div>
                 <p className="text-xs leading-relaxed text-zinc-400">
-                  {item.a}{item.policy && <>{" "}<Link href="/billing-policy" className="text-orange-400 hover:text-orange-300">Read the billing policy.</Link></>}
+                  {item.a}
+                  {item.policy && (
+                    <>
+                      {" "}
+                      <Link
+                        href="/billing-policy"
+                        className="text-orange-400 hover:text-orange-300"
+                      >
+                        Read the billing policy.
+                      </Link>
+                    </>
+                  )}
                 </p>
               </div>
             ))}
