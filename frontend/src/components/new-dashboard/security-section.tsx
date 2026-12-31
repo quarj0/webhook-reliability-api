@@ -12,7 +12,7 @@ import { LiveAccountMfa } from './live-account-mfa';
 
 export function SecuritySection({
   live, authenticated, scope, activeProjectId, activeEnvironment, apiKeys, setApiKeys,
-  mfaEnabled, setMfaEnabled,
+  mfaEnabled, setMfaEnabled, authProvider,
 }) {
   return (
                   <div className="space-y-6">
@@ -52,10 +52,11 @@ export function SecuritySection({
                         )}
                         <div className="flex items-center justify-between py-2">
                           <span className="text-zinc-300">
-                            Passwordless Email & Google OAuth
+                            {live ? "Signed in with" : "Passwordless Email & Google OAuth"}
                           </span>
                           <span className="font-mono text-emerald-400">
-                            {live ? "—" : "Active"}
+                            {live ? (authProvider && !["—", "Unknown"].includes(authProvider)
+                              ? authProvider : "Not recorded for this session") : "Active"}
                           </span>
                         </div>
                       </div>

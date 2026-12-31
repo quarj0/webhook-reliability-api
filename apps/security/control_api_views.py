@@ -4,7 +4,7 @@ from django.contrib.auth import authenticate
 from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers, status
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.permissions import AllowAny
@@ -118,6 +118,24 @@ class ProfileNameInput(serializers.Serializer):
         return first_name, last_name
 
 
+class AccountProfileSerializer(UserSerializer):
+    date_joined = serializers.DateTimeField(read_only=True)
+    authentication_method = serializers.SerializerMethodField()
+
+    class Meta(UserSerializer.Meta):
+        fields = [*UserSerializer.Meta.fields, "date_joined", "authentication_method"]
+
+    @extend_schema_field(
+        serializers.ChoiceField(choices=ControlToken.LoginMethod.choices, allow_null=True),
+    )
+    def get_authentication_method(self, user):
+        token = self.context["token"]
+        if token.user_id != user.pk or token.name != "Dashboard session":
+            return None
+        method = token.login_method
+        return method if method in ControlToken.LoginMethod.values else None
+
+
 class MeView(ControlPlaneAuthenticatedView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
@@ -128,7 +146,9 @@ class MeView(ControlPlaneAuthenticatedView):
         )
         response = Response(
             {
-                "user": UserSerializer(request.user).data,
+                "user": AccountProfileSerializer(
+                    request.user, context={"token": request.auth},
+                ).data,
                 "support_staff": bool(request.user.is_staff),
                 "memberships": AccountMembershipSerializer(memberships, many=True).data,
             }
@@ -136,7 +156,7 @@ class MeView(ControlPlaneAuthenticatedView):
         response["Cache-Control"] = "private, no-store"
         return response
 
-    @extend_schema(request=ProfileNameInput, responses={200: UserSerializer})
+    @extend_schema(request=ProfileNameInput, responses={200: AccountProfileSerializer})
     @transaction.atomic
     def patch(self, request):
         # Account identity is shared by environments. A project key or an
@@ -155,6 +175,6 @@ class MeView(ControlPlaneAuthenticatedView):
             raise PermissionDenied("Sign in again before editing your profile.")
         user.first_name, user.last_name = form.validated_data["full_name"]
         user.save(update_fields=["first_name", "last_name"])
-        response = Response(UserSerializer(user).data)
+        response = Response(AccountProfileSerializer(user, context={"token": request.auth}).data)
         response["Cache-Control"] = "private, no-store"
         return response

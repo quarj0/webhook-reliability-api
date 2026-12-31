@@ -4,6 +4,7 @@ from datetime import timedelta
 
 import pytest
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
 
 from apps.controlplane.base import User
@@ -36,7 +37,9 @@ def test_name_edit_is_account_scoped_and_persisted(customer):
     assert identity != str(UserPublicIdentity.for_user(other))
     response = client.patch(URL, {"full_name": "  Kofi  Mensah Boateng  "}, format="json")
     assert response.status_code == 200, response.content
+    assert parse_datetime(response.json()["date_joined"]) == user.date_joined
     assert response.json() == {
+        "date_joined": response.json()["date_joined"], "authentication_method": None,
         "id": user.pk, "email": "profile@example.test", "public_id": identity,
         "first_name": "Kofi", "last_name": "Mensah Boateng",
     }
@@ -94,3 +97,18 @@ def test_machine_credentials_and_expired_sessions_cannot_edit(customer):
     assert client.patch(URL, {"full_name": "Denied"}, format="json").status_code == 401
     user.refresh_from_db()
     assert user.get_full_name() == "Original Name"
+
+
+@pytest.mark.parametrize("method", ["email_code", "google", "password"])
+def test_current_session_method_on_read_and_edit(customer, method):
+    user, _, client = customer
+    _, raw = ControlToken.issue(
+        user=user, name="Dashboard session", login_method=method,
+        expires_at=timezone.now() + timedelta(hours=1),
+    )
+    client.credentials(HTTP_AUTHORIZATION="Bearer " + raw)
+    assert client.get(URL).json()["user"]["authentication_method"] == method
+    updated = client.patch(URL, {"full_name": "Updated"}, format="json")
+    assert updated.json()["authentication_method"] == method
+    assert client.patch(URL, {"full_name": "X", "authentication_method": "google"},
+                        format="json").status_code == 400

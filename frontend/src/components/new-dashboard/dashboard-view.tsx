@@ -938,6 +938,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* API keys, MFA and delivery hardening */}
                 {!showNoProjectEmptyState && activeNav === "security" && (
                   <SecuritySection
+                    authProvider={userAccount.authProvider}
                     live={live}
                     authenticated={authenticated}
                     scope={scope}
