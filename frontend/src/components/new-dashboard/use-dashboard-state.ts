@@ -823,6 +823,8 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
     clearEvents,
     events,
     selectedEventId,
+    followReplay: (source, id) => setSelectedDelivery(prev =>
+      prev?.scope === detailScope && prev.id === source ? {scope:detailScope,id} : prev),
     setSelectedEventId,
     liveEventDetail,
     sourceQuery,

@@ -11,7 +11,7 @@ import { replayRejection, parseReplayReceipt, parseReplayBatch, canonicalPending
 export function useDeliveryActions({
   isSandboxEnv, triggerToast, testEventType, endpoints, testPayloadJson,
   testDestId, testSimulateStatus, testSource, setEndpoints, setEvents,
-  recordAccepted, setSelectedEventId, events, replayAccess,
+  recordAccepted, followReplay, setSelectedEventId, events, replayAccess,
   live, scope, activeScopeRef, activeProjectId, liveResources, liveRequest, replayIdentity, activeNav, deadLetterQueue,
 }) {
   const replayRequests = useRef(new Map());
@@ -238,7 +238,9 @@ export function useDeliveryActions({
           try {sessionStorage.removeItem(cacheKey);replayRequests.current.delete(cacheKey);} catch {}
         }
         if(activeScopeRef.current===replayScope && currentDurableScope.current===durableScope) {
-          liveResources.refresh();
+          followReplay(eventId, receipt.id);
+          if (activeNav === "dlq") deadLetterQueue.refresh();
+          else void liveResources.refreshEvents().catch(() => triggerToast("Refresh unavailable", "Replay accepted. Check Delivery Inspector for the new event."));
           triggerToast("Replay accepted","New event "+receipt.id+" was queued; delivery is not yet confirmed.");
         }
       } catch(e) {
@@ -270,12 +272,12 @@ export function useDeliveryActions({
     triggerToast("Replay simulated", "Recorded a simulated delivery attempt.");
   };
 
-  const handleBulkReplay = async () => {
+  const handleBulkReplay = async (selection) => {
     if (live) {
       if(!canLiveBulk || replayWriting.current) return;
       const project=activeProjectId,replayScope=scope;
       const pending=bulkRequests.current.get(durableScope) ?? {key:crypto.randomUUID(),
-        ids:eligibleBulk.map(ev=>ev.id).slice(0,25).sort()};
+        ids:eligibleBulk.filter(ev=>Array.isArray(selection) && selection.includes(ev.id)).map(ev=>ev.id).slice(0,25).sort()};
       if(!pending.ids.length)return;
       try {storePendingReplay(sessionStorage,bulkStorageKey,pending);} catch {
         triggerToast("Replay unavailable","Cannot preserve the bulk replay request in this browser tab.");
@@ -319,7 +321,7 @@ export function useDeliveryActions({
         }
         if(activeScopeRef.current===replayScope && currentDurableScope.current===durableScope) {
           setBulkResult({scope:durableScope,receipts,queued});
-          liveResources.refresh();
+          deadLetterQueue.refresh();
           triggerToast("Bulk replay receipt",queued+" accepted, "+rejected+" rejected, "+unknown+" unconfirmed.");
         }
       } catch(e) {
@@ -370,7 +372,7 @@ export function useDeliveryActions({
 
   return {
     handleDispatchTestWebhook, handleReplayEvent, handleBulkReplay,
-    handleSimulateRecovery, canLiveReplay, canLiveBulk, bulkCount,
+    handleSimulateRecovery, canLiveReplay, canLiveBulk, eligibleIds:eligibleBulk.map(ev=>ev.id), bulkCount,
     pendingBulkRetry: pendingBulk ? (replayBusy ? "sending" : "pending") : null, acceptedBulkCount, acceptedTrackingUnavailable, bulkReplayReceipts: bulkResult?.scope===durableScope ? bulkResult.receipts : null,
     clearBulkResult,
   };

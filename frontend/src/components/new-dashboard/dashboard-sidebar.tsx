@@ -30,6 +30,7 @@ export interface SidebarUserAccount {
 }
 
 export interface DashboardSidebarProps {
+  prepareProduction?: () => void;
   workspaceDisplayName: string;
   currentPlan: { id: string; name: string };
   effectiveQuotaLimit: number | null;
@@ -58,6 +59,7 @@ function compactPreference() {
 }
 
 export function DashboardSidebar({
+  prepareProduction,
   workspaceDisplayName,
   currentPlan,
   effectiveQuotaLimit,
@@ -145,6 +147,7 @@ export function DashboardSidebar({
                 <button
                   key={env}
                   type="button"
+                  onPointerEnter={env === "Production" && activeEnvironment === "Testing" ? prepareProduction : undefined}
                   onClick={() => onSelectEnvironment(env)}
                   className={`py-1.5 px-2 rounded-md text-[11px] font-mono transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
                     selected
