@@ -3,7 +3,7 @@ import { publicMetadata, siteDescription } from "@/lib/public-metadata";
 import { ProductStructuredData } from "@/components/product-structured-data";
 import HookstrideHomePage from "@/components/public-home-redesign";
 export const metadata: Metadata = publicMetadata(
-  "Webhook Delivery Platform",
+  "Inbound & Outbound Webhook Infrastructure",
   siteDescription,
   "/",
 );
