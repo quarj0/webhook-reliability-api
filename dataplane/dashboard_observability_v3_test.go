@@ -16,6 +16,9 @@ type observationFixture struct {
 
 func (f *observationFixture) dashboardObservation(_ context.Context, _ [32]byte, project, kind string, args []string, recovery bool) (json.RawMessage, error) {
 	f.calls++
+	if kind == "source-state" && len(args) == 1 && !recovery {
+		return json.Marshal(map[string]string{"project": f.project, "source": args[0]})
+	}
 	return json.Marshal(map[string]string{"project": f.project})
 }
 func TestObservationRoutesPrivate(t *testing.T) {
@@ -56,5 +59,33 @@ func TestObservationRoutesPrivate(t *testing.T) {
 	f.project = "11000000-0000-4000-8000-000000000002"
 	if hit(root+"delivery-history-revision/", false) == 200 {
 		t.Fatal("foreign response accepted")
+	}
+}
+
+func TestPrivateSourceReceipt(t *testing.T) {
+	const project = "11000000-0000-4000-8000-000000000001"
+	const path = "inbound-sources/11000000-0000-4000-8000-000000000002/state/"
+	f := &observationFixture{project: project}
+	handler := api{dashboardV3: f, publicV2API: true}.routes()
+	for _, tc := range []struct {
+		path string
+		ok   bool
+	}{
+		{"/internal/v2/history/" + path, true},
+		{"/internal/v2/history/" + path + "?project=" + project, false},
+		{"/internal/v2/history/inbound-sources/bad/state/", false},
+		{"/api/v2/" + path, false},
+	} {
+		r := httptest.NewRequest("GET", tc.path, nil)
+		r.Header.Set("Authorization", "Bearer whdr_"+strings.Repeat("ab", 32))
+		r.Header.Set("X-Hookstride-Project", project)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if (w.Code == 200) != tc.ok {
+			t.Fatalf("%s returned %d", tc.path, w.Code)
+		}
+	}
+	if f.calls != 1 {
+		t.Fatal("unexpected private reads")
 	}
 }

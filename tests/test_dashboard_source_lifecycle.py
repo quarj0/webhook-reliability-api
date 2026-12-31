@@ -86,7 +86,7 @@ class SourceLifecycleTests(TestCase):
             "revision": managed.updated_at.isoformat(), "published": True,
             "paused": False, "has_history": False,
         }
-        with patch("apps.events.go_history._read", side_effect=lambda *a, **kw: response_data):
+        with patch("apps.events.go_history._read_v3", side_effect=lambda *a, **kw: response_data):
             response = self.client.patch(path, {"is_active": False}, format="json")
             self.assertEqual(response.status_code, 202, response.data)
             self.assertEqual(response.data["state"], "pending")
@@ -224,3 +224,14 @@ class SourceLifecycleTests(TestCase):
                 Project.objects.filter(pk=self.project.pk).update(is_active=True)
                 Account.objects.filter(pk=self.project.account_id).update(is_active=True)
                 get_user_model().objects.filter(pk=self.member.user_id).update(is_active=True)
+
+    @override_settings(GO_DASHBOARD_ORIGIN="http://private.invalid")
+    def test_source_state_requires_canonical_private_path(self):
+        from apps.events.go_history import private_history_v2_url
+
+        path = f"inbound-sources/{uuid4()}/state/"
+        url = "http://private.invalid/internal/v2/history/" + path
+        self.assertEqual(private_history_v2_url(path), url)
+        for invalid in (path + "?x=1", path + "../", path.upper(), "inbound-sources/not-id/state/"):
+            with self.assertRaises(ValueError):
+                private_history_v2_url(invalid)

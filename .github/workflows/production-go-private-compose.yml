@@ -551,11 +551,13 @@ jobs:
           sql -c 'REVOKE EXECUTE ON FUNCTION hookstride_data.api_event_details_v2(bytea,uuid[]), hookstride_data.api_event_list_v2(bytea,text,text,text,text,text,text,integer,timestamptz,timestamptz,bigint,bigint,boolean,text,text) FROM hookstride_prod_go_api'
           # Rehearse the expanded profile without changing the baseline fixture.
           test "$(sql -Atc "SELECT current_database(), session_user")" = 'hookstride_production_fixture|ci'
+          python3 tests/sql/render_source_publisher.py > "$RUNNER_TEMP/source-publisher.sql"
           python3 dataplane/render_observation_contract.py > "$RUNNER_TEMP/observations.sql"
           {
             echo 'BEGIN;'
             cat dataplane/dashboard_revision_counters_draft.sql \
                 dataplane/dashboard_observability_v3_draft.sql \
+                "$RUNNER_TEMP/source-publisher.sql" \
                 "$RUNNER_TEMP/observations.sql" tests/sql/verify_observation_profile.sql
           } | sql
           sql < dataplane/production_dashboard_reads_v3_activation.sql

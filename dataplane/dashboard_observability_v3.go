@@ -25,6 +25,11 @@ func (a api) observationRoute(kind string) http.HandlerFunc {
 		}
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		args, recovery, valid := observationParams(kind, q)
+		if kind == "source-state" {
+			id := r.PathValue("id")
+			valid = len(q) == 0 && uuidPattern.MatchString(id) && id == strings.ToLower(id)
+			args = []string{id}
+		}
 		if err != nil || !valid {
 			writeError(w, 400, "invalid observation filters")
 			return
@@ -41,8 +46,9 @@ func (a api) observationRoute(kind string) http.HandlerFunc {
 		}
 		var scope struct {
 			Project string `json:"project"`
+			Source  string `json:"source"`
 		}
-		if json.Unmarshal(data, &scope) != nil || scope.Project != project {
+		if json.Unmarshal(data, &scope) != nil || scope.Project != project || (kind == "source-state" && scope.Source != args[0]) {
 			writeStoreError(w, errAuthorization)
 			return
 		}

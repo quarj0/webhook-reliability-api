@@ -53,7 +53,7 @@ def _observe(project, source):
     if not source.uses_go:
         return ("active" if source.is_active else "paused"), None
     try:
-        data = go_history._read(project, f"inbound-sources/{source.pk}/state/")
+        data = go_history._read_v3(project, f"inbound-sources/{source.pk}/state/", {})
         if (
             data.get("project") != str(project.pk) or data.get("source") != str(source.pk)
             or any(type(data.get(key)) is not bool for key in (
