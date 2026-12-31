@@ -1,0 +1,3 @@
+# Offline review artifacts are never part of the Go build context.
+*_draft.sql
+render_observation_contract.py
