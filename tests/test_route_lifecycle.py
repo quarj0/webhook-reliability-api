@@ -106,7 +106,7 @@ class RouteLifecycleTests(TestCase):
 
         with (
             self.settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)),
-            patch("apps.ingress.source_lifecycle.go_history._read", side_effect=pending),
+            patch("apps.ingress.source_lifecycle.go_history._read_v3", side_effect=pending),
         ):
             before = self.source.updated_at
             created = self.api.post(self.path, self.data, format="json")
@@ -154,7 +154,7 @@ class RouteLifecycleTests(TestCase):
 
         with (
             self.settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)),
-            patch("apps.ingress.source_lifecycle.go_history._read", side_effect=acknowledged),
+            patch("apps.ingress.source_lifecycle.go_history._read_v3", side_effect=acknowledged),
         ):
             created = self.api.post(self.path, self.data, format="json")
             self.assertEqual(created.status_code, 201)
@@ -165,7 +165,7 @@ class RouteLifecycleTests(TestCase):
     def test_plan_role_association_and_legacy_scope_are_enforced(self):
         with (
             self.settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)),
-            patch("apps.ingress.source_lifecycle.go_history._read", return_value={}),
+            patch("apps.ingress.source_lifecycle.go_history._read_v3", return_value={}),
         ):
             self.assertEqual(self.api.post(
                 self.path, {**self.data, "endpoint": str(self.foreign.pk)}, format="json",

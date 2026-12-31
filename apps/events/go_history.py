@@ -1,6 +1,7 @@
 """Read-only access to Go delivery history after Django checks project membership."""
 
 import json
+import re
 from contextlib import suppress
 from time import monotonic
 from urllib.parse import urlsplit
@@ -137,7 +138,9 @@ def private_history_v2_url(path):
         "events/dead-letter/", "delivery-metrics/", "advanced-analytics/",
         "workspace-allowance/", "delivery-security/",
         "delivery-throughput/", "delivery-history-revision/", "destinations/observability/",
-    }:
+    } and not re.fullmatch(
+        r"inbound-sources/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/state/", path,
+    ):
         raise ValueError("Unknown private dashboard read route")
     legacy = go_api_url(path)
     return legacy.removesuffix("/api/v1/" + path) + "/internal/v2/history/" + path

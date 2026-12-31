@@ -1,5 +1,13 @@
 -- Review candidate only. No bootstrap, role or execution grant changes.
 -- Requires the scoped V3 contract and reviewed revision counters.
+CREATE TABLE hookstride_data.source_publication_receipts (
+ project_id uuid NOT NULL REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
+ source_id uuid NOT NULL, generation bigint NOT NULL, handoff uuid NOT NULL,
+ revision timestamptz NOT NULL, paused boolean NOT NULL,
+ PRIMARY KEY(project_id,source_id)
+);
+REVOKE ALL ON hookstride_data.source_publication_receipts FROM PUBLIC;
+
 CREATE FUNCTION hookstride_data.api_observation_v3(
  key_digest bytea, target uuid, kind text, filters text[], recovery boolean
 ) RETURNS TABLE(body jsonb, days integer, receipt jsonb)
@@ -23,7 +31,24 @@ BEGIN
    FROM hookstride_data.dashboard_analytics_authority_v3(key_digest,target) a;
    IF receipt IS NULL OR days IS DISTINCT FROM retained THEN RETURN; END IF;
  END IF;
- IF kind='delivery-history-revision' AND filters IS NULL THEN
+ IF kind='source-state' AND cardinality(filters)=1 THEN
+   SELECT jsonb_build_object('project',target,'source',r.source_id,'revision',r.revision,
+     'published',NOT r.paused,'paused',r.paused,
+     'has_history',EXISTS(SELECT FROM hookstride_data.inbound_receipts i
+        WHERE i.project_id=target AND i.source_id=r.source_id)
+       OR EXISTS(SELECT FROM hookstride_data.events e
+        WHERE e.project_id=target AND e.source_id=r.source_id))
+   INTO body
+   FROM hookstride_data.source_publication_receipts r
+   JOIN hookstride_data.projects p ON p.id=r.project_id
+     AND p.config_generation=r.generation AND p.delivery_authority_handoff_epoch=r.handoff
+   WHERE r.project_id=target AND r.source_id=filters[1]::uuid
+     AND ((r.paused AND NOT EXISTS(SELECT FROM hookstride_data.inbound_source_configs c
+          WHERE c.id=r.source_id AND c.project_id=target))
+       OR (NOT r.paused AND EXISTS(SELECT FROM hookstride_data.api_inbound_source(r.source_id) a
+          WHERE a.project=target::text)));
+   IF NOT FOUND THEN RETURN; END IF;
+ ELSIF kind='delivery-history-revision' AND filters IS NULL THEN
    SELECT jsonb_build_object('project',target,'revision',
      encode(sha256(convert_to(target::text||':'||coalesce(sum(r.revision),0)::text,'UTF8')),'hex'))
    INTO body FROM hookstride_data.delivery_history_revisions r WHERE r.project_id=target;
