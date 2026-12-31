@@ -71,6 +71,13 @@ func (a api) routes() http.Handler {
 	}
 	// Private dashboard route: never add a /go public alias.
 	if a.previewAuthorization != nil {
+		if a.managedSources != nil && a.managedSources.commissioned {
+			previewRoutes := bounded(make(chan struct{}, 2), a.inboundRoutingPreview)
+			mux.HandleFunc("POST /internal/v2/inbound-sources/{source}/routing-preview/{$}", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Hookstride-Private-Routing-Preview-V2", "1")
+				previewRoutes(w, r)
+			})
+		}
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
