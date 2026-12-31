@@ -4,13 +4,15 @@ import hashlib
 import json
 import time
 from datetime import timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import cbor2
 import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.contrib.auth import get_user_model
+from django.contrib.auth import get_user, get_user_model
+from django.contrib.sessions.backends.db import SessionStore
 from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
@@ -201,6 +203,12 @@ class BackupPasskeyRecoveryTests(TestCase):
         self.assertFalse(self.management.is_active)
         self.assertFalse(old_session.exists(old_session.session_key))
         self.assertTrue(other_session.exists(other_session.session_key))
+        # Exercise the old runtime's standard session authentication directly,
+        # without the new recovery-generation middleware.
+        legacy_request = SimpleNamespace(session=SessionStore(session_key=old_session.session_key))
+        self.assertFalse(get_user(legacy_request).is_authenticated)
+        other_request = SimpleNamespace(session=SessionStore(session_key=other_session.session_key))
+        self.assertTrue(get_user(other_request).is_authenticated)
         legacy_client.get("/app/", secure=True)
         self.assertNotIn("_auth_user_id", legacy_client.session)
         self.assertEqual(_decrypt(self.device.encrypted_secret), new_secret)
