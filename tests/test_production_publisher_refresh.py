@@ -24,6 +24,7 @@ NOW = datetime(2026, 12, 20, tzinfo=UTC)
 def grant(**kwargs):
     return SimpleNamespace(**{
         "pk": ALLOCATION, "workspace_id": WORKSPACE, "target_id": TARGET,
+        "project_ids": ["11000000-0000-4000-8000-000000000001"],
         "month": NOW.date().replace(day=1), "expires_at": NOW + timedelta(days=1),
         "source": "free", "consumed": None, "refund_seal_requested_at": None,
         **kwargs,
@@ -85,6 +86,7 @@ def sweep():
         patch(f"{MODULE}.reserve_commissioned_flex_extension") as extend,
         patch(f"{MODULE}.stage_commissioned_configuration", return_value=STAGE) as stage,
         patch(f"{MODULE}.publish_staged_configuration") as publish,
+        patch(f"{MODULE}._record_publication") as record,
         patch(f"{MODULE}.reconcile_commissioned_usage") as reconcile,
     ):
         extend.return_value = allocation
@@ -100,7 +102,7 @@ def sweep():
             target=target, allocation=allocation, bind=bind, paid=paid, calls=calls,
             activate=activate,
             reserve_paid=reserve_paid, reserve_free=reserve_free, extend=extend,
-            stage=stage, publish=publish, reconcile=reconcile,
+            stage=stage, publish=publish, reconcile=reconcile, record=record,
         )
 
 
@@ -142,6 +144,7 @@ def test_current_refresh_publishes_before_usage_snapshot(sweep, source):
     assert names == [
         "read", *(["extend"] if source == "flex" else []), "stage", "publish", "reconcile",
     ]
+    sweep.record.assert_called_once_with(WORKSPACE, sweep.allocation.project_ids, ALLOCATION, NOW)
     assert sweep.publish.call_args.kwargs["stage_id"] == STAGE
     assert sweep.publish.call_args.kwargs["allocation_id"] == ALLOCATION
     assert sweep.reconcile.call_args.kwargs["handoff_epoch"] == ALLOCATION
@@ -209,3 +212,4 @@ def test_publication_failure_does_not_observe_or_settle_new_usage(sweep):
     with pytest.raises(GoEscrowConflict, match="configuration changed"):
         refresh(sweep)
     sweep.reconcile.assert_not_called()
+    sweep.record.assert_not_called()
