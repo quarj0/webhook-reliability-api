@@ -189,6 +189,19 @@ class ConfigurableRecoverySettingsTests(TestCase):
                 "enabled": True, "destination_id": stream["id"],
             }, format="json").status_code, 400)
 
+    def test_polling_capability_rechecks_authority_after_readback(self):
+        from unittest.mock import patch
+
+        def revoked(*_):
+            AccountMembership.objects.filter(pk=self.membership.pk).update(is_active=False)
+            return 3
+
+        with patch("apps.destinations.polling_control_store.PollingControlStore.project_capability",
+                   side_effect=revoked):
+            response = self.client.get(f"/control/v2/projects/{self.project.pk}/destinations/")
+        self.assertEqual(response.status_code, 404)
+        self.assertNotIn("X-Hookstride-Polling-Consumer-Group-Limit", response)
+
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_production_dashboard_control_routes_share_the_authenticated_project(self):
         from apps.controlplane.models import UserMFA
