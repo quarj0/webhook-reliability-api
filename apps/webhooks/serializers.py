@@ -128,15 +128,17 @@ class EndpointSerializer(serializers.ModelSerializer):
             "name",
             "url",
             "is_active",
+            "transport",
+            "signing_protocol",
             "auto_replay_enabled",
             "auto_replay_available",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "transport", "signing_protocol", "created_at", "updated_at"]
 
     def get_auto_replay_available(self, obj: Endpoint) -> bool:
-        return self._auto_replay_available(obj.project)
+        return obj.transport == Endpoint.Transport.HTTP and self._auto_replay_available(obj.project)
 
     @staticmethod
     def _auto_replay_available(project):
@@ -146,6 +148,8 @@ class EndpointSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        if instance.transport == Endpoint.Transport.POLLING:
+            data["signing_protocol"] = None
         data["auto_replay_enabled"] = data["auto_replay_available"] and data["auto_replay_enabled"]
         return data
 

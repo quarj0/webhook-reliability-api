@@ -21,6 +21,7 @@ def control_urlpatterns():
         ))
     routes.append(path("control/v2/", include("apps.controlplane.urls")))
     routes.append(path("control/v2/", include("apps.destinations.portal_urls")))
+    routes.append(path("control/v2/", include("apps.destinations.polling_urls")))
     return routes
 
 
