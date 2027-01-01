@@ -10,13 +10,14 @@ from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, lock_project_control_actor
 from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.destinations.pacing import destination_pacing_available
 from apps.events.dashboard_v3_scope import revalidate_scope
-from apps.webhooks.models import Endpoint, Project
+from apps.webhooks.models import Endpoint
 
 
 def _scope(request, project_id):
     project, member = get_project_membership(request.user, project_id)
-    if project.environment != Project.Environment.PRODUCTION or not project.django_admission_epoch:
+    if not destination_pacing_available(project):
         raise Http404
     return project, member
 

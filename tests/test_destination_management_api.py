@@ -1,5 +1,6 @@
 """Destination edit/delete safeguards for the authenticated control plane."""
 
+import os
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -423,6 +424,7 @@ class DestinationManagementAPITests(TestCase):
                     {**snapshot, field: value}, self.project.pk, self.destination.pk
                 )
 
+    @patch.dict(os.environ, {"HOOKSTRIDE_DESTINATION_PACING": "verified-v1"})
     def test_production_dispatch_rate(self):
         from uuid import uuid4
 
@@ -431,6 +433,17 @@ class DestinationManagementAPITests(TestCase):
         )
         self.assertEqual(self.client.get(path).status_code, 404)
         Project.objects.filter(pk=self.project.pk).update(django_admission_epoch=uuid4())
+        inventory = f"/control/v2/projects/{self.project.pk}/destinations/"
+        with patch.dict(os.environ, {"HOOKSTRIDE_DESTINATION_PACING": ""}):
+            self.assertEqual(self.client.get(path).status_code, 404)
+            blocked = {
+                "revision": self.destination.updated_at.isoformat(), "requests_per_second": 12,
+            }
+            self.assertEqual(self.client.post(path, blocked, format="json").status_code, 404)
+            self.assertNotIn("X-Hookstride-Destination-Pacing", self.client.get(inventory))
+            self.destination.refresh_from_db()
+            self.assertIsNone(self.destination.dispatch_rps)
+        self.assertEqual(self.client.get(inventory)["X-Hookstride-Destination-Pacing"], "v1")
         response = self.client.get(path)
         self.assertEqual(response.status_code, 200, response.content)
         revision = response.json()["revision"]

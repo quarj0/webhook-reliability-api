@@ -260,12 +260,17 @@ export function DestinationsSection({
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
                               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                                {live ? "Dispatch concurrency" : "Rate & Concurrency"}
+                                {live && !canDestination("dispatchRate") ? "Dispatch concurrency" : "Rate & Concurrency"}
                               </span>
                               <span className="font-mono text-zinc-200 mt-0.5 block"
                                 title={live ? "Maximum simultaneous requests at the last observation. This does not set a requests-per-second limit." : undefined}>
                                 {recoveryMetricsLocked ? "Requires Team" : live ? ep.concurrency : `${ep.rateLimit} • ${ep.concurrency}`}
                               </span>
+                              {live && activeProjectId && ep.transport === "http" && ep.status === "Active" &&
+                                canDestination("dispatchRate") && (
+                                  <DestinationRate key={activeProjectId + ":" + ep.id}
+                                    project={activeProjectId} destination={ep.id} />
+                                )}
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
                               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
@@ -342,11 +347,6 @@ export function DestinationsSection({
                             </div>
                           </div>
 
-                          {live && activeProjectId && ep.transport === "http" && (
-                            <DestinationRate key={"rate:" + activeProjectId + ":" + ep.id + ":" + ep.status}
-                              project={activeProjectId} destination={ep.id}
-                              editable={canDestination("edit") && ep.status === "Active"} />
-                          )}
                           {live && activeProjectId && ep.transport === "http" && !recoveryMetricsLocked && (
                             <DestinationHealth key={activeProjectId + ":" + ep.id + ":" + ep.status}
                               project={activeProjectId} destination={ep.id} />

@@ -448,7 +448,7 @@ def test_sync_rolls_back_when_digest_belongs_to_another_project(staging_project,
 
 @pytest.mark.django_db(transaction=True)
 def test_payload_rollout_seals_v2_only_for_explicit_destination_contracts(
-    settings, staging_project,
+    settings, staging_project, monkeypatch,
 ):
     project = staging_project()
     settings.WEBHOOK_INGRESS_ENABLED = True
@@ -493,7 +493,13 @@ def test_payload_rollout_seals_v2_only_for_explicit_destination_contracts(
         "payload_format": "envelope", "field_map": {},
     }
     Endpoint.objects.filter(pk=mapped.pk).update(dispatch_rps=37)
-    paced = dict(read_configuration(project.id, key).delivery)[mapped.id]
+    monkeypatch.delenv("HOOKSTRIDE_DESTINATION_PACING", raising=False)
+    unchanged = dict(read_locked_configuration(project.id, key, None, fleet=True).delivery)
+    assert "dispatch_rps" not in decrypt(mapped, unchanged[mapped.id], "v2")
+    monkeypatch.setenv("HOOKSTRIDE_DESTINATION_PACING", "verified-v1")
+    pilot = dict(read_configuration(project.id, key).delivery)[mapped.id]
+    assert "dispatch_rps" not in decrypt(mapped, pilot, "v2")
+    paced = dict(read_locked_configuration(project.id, key, None, fleet=True).delivery)[mapped.id]
     aad = f"paced:hookstride:go-destination:v2:{project.id}:{mapped.id}".encode()
     assert json.loads(cipher.decrypt(paced[:12], paced[12:], aad))["dispatch_rps"] == 37
     Endpoint.objects.filter(pk=mapped.pk).update(dispatch_rps=None)

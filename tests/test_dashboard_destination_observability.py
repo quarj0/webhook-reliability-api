@@ -1,3 +1,4 @@
+import os
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -88,6 +89,7 @@ class DestinationObservabilityTests(TestCase):
             response = self.client.get(self.path, {"destination": str(self.first.pk)})
         self.assertEqual(response.status_code, 503)
 
+    @patch.dict(os.environ, {"HOOKSTRIDE_DESTINATION_PACING": "verified-v1"})
     def test_persisted_testing_project_cannot_read_production_observability_or_throughput(self):
         from django.db import connection
 

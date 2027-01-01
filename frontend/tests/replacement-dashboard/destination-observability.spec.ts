@@ -90,7 +90,7 @@ test('existing live cards distinguish measured destination telemetry from unavai
           observation:{...sample,observed_at:envelope.observed_at,recovery_available:true}},
         {id:otherId,name:'Unobserved receiver',url:'https://unobserved.example.invalid',is_active:true,transport:'http',
           observation:null},
-      ],count:2,page:1,hasNext:false,hasPrevious:false,capabilities:{edit:true},
+      ],count:2,page:1,hasNext:false,hasPrevious:false,capabilities:{edit:true,dispatchRate:true},
     }});
     if (query.get('section') === 'sources') return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
     if (query.get('section') === 'logs') return route.fulfill({json:{results:[],count:0}});

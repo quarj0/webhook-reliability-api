@@ -3,8 +3,8 @@
 import { useRef, useState } from "react";
 import { readRate } from "@/lib/destination-rate";
 
-export function DestinationRate({project, destination, editable}: {
-  project: string; destination: string; editable: boolean;
+export function DestinationRate({project, destination}: {
+  project: string; destination: string;
 }) {
   const [snapshot, setSnapshot] = useState<ReturnType<typeof readRate>>(null);
   const [input, setInput] = useState("");
@@ -40,15 +40,15 @@ export function DestinationRate({project, destination, editable}: {
       setBusy(false);
     }
   }
-  return <details className="rounded-lg border border-zinc-800 p-3 text-xs"
+  return <details className="mt-2 text-xs"
     onToggle={event => { if (event.currentTarget.open) void request(); }}>
     <summary className="cursor-pointer font-medium">Destination rate limit</summary>
     <div className="mt-3 flex flex-wrap items-center gap-3">
       <span role="status">{busy ? "Checking…" : message || (snapshot &&
         (snapshot.requests_per_second === null ? "No additional cap" : snapshot.requests_per_second + " requests/s") +
-        (snapshot.pending ? " · Awaiting sync" : " · Configured"))}</span>
+        (snapshot.pending ? " · Awaiting sync" : " · Saved"))}</span>
       <button type="button" disabled={busy} className="underline" onClick={() => request()}>Refresh rate</button>
-      {editable && snapshot && <>
+      {snapshot && <>
         <label>Requests per second (1–200)
           <input className="ml-2 w-20 rounded border border-zinc-700 bg-transparent p-1" type="number"
             min={1} max={200} step={1} value={input} disabled={busy} onChange={e => setInput(e.target.value)} />
