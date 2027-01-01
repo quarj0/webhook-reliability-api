@@ -2,6 +2,8 @@
 from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
@@ -29,7 +31,19 @@ def _snapshot(project, endpoint):
     }, headers={"Cache-Control": "private, no-store"})
 
 
+class DestinationRateUpdateSerializer(serializers.Serializer):
+    revision = serializers.CharField()
+    requests_per_second = serializers.IntegerField(min_value=1, max_value=200, allow_null=True)
+
+
+class DestinationRateSnapshotSerializer(DestinationRateUpdateSerializer):
+    project = serializers.UUIDField()
+    destination = serializers.UUIDField()
+    pending = serializers.BooleanField()
+
+
 class DestinationRateView(ControlPlaneAuthenticatedView):
+    @extend_schema(responses=DestinationRateSnapshotSerializer)
     def get(self, request, project_id, destination_id):
         project, member = _scope(request, project_id)
         endpoint = get_object_or_404(
@@ -38,6 +52,7 @@ class DestinationRateView(ControlPlaneAuthenticatedView):
         project, _ = revalidate_scope(request, project, member)
         return _snapshot(project, endpoint)
 
+    @extend_schema(request=DestinationRateUpdateSerializer, responses=DestinationRateSnapshotSerializer)
     @transaction.atomic
     def post(self, request, project_id, destination_id):
         project, _ = _scope(request, project_id)
