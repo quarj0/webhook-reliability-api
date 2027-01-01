@@ -11,6 +11,7 @@ from uuid import UUID
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, transaction
 from django.db.models.deletion import ProtectedError
 from django.http import Http404
@@ -23,16 +24,28 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from apps.billing.destination_capacity import destination_capacity
-from apps.controlplane.access import get_project_membership, require_role
+from apps.billing.workspace_entitlements import effective_resource_plan
+from apps.controlplane.access import (
+    get_project_membership,
+    lock_project_control_actor,
+    require_role,
+)
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA, WorkspaceAuditEvent
+from apps.destinations.auto_replay import runtime_replay_receipt, validate_auto_replay_configuration
 from apps.destinations.capabilities import (
     atomic_destination_contract_available,
     go_destination_payload_available,
 )
 from apps.destinations.models import DestinationSecretChallenge
+from apps.destinations.polling_destinations import (
+    create_polling_destination,
+    polling_destination_capability,
+    update_polling_destination,
+)
 from apps.destinations.reachability import require_reachable_destination
+from apps.events.dashboard_v3_scope import revalidate_scope
 from apps.events.go_history import uses_go_history
 from apps.ingress.models import EndpointDeliveryContract
 from apps.ingress.serializers import EndpointDeliveryContractSerializer
@@ -53,9 +66,33 @@ class DestinationPagination(PageNumberPagination):
 
 class DestinationProvisionSerializer(EndpointCreateSerializer):
     delivery_contract = EndpointDeliveryContractSerializer(required=False, write_only=True)
+    auto_replay_trigger = serializers.ChoiceField(
+        choices=Endpoint.AutoReplayTrigger.choices, required=False, write_only=True,
+    )
+    auto_replay_max_replays = serializers.IntegerField(
+        min_value=1, max_value=10, required=False, write_only=True,
+    )
 
     class Meta(EndpointCreateSerializer.Meta):
-        fields = [*EndpointCreateSerializer.Meta.fields, "delivery_contract"]
+        fields = [
+            *EndpointCreateSerializer.Meta.fields, "delivery_contract",
+            "auto_replay_trigger", "auto_replay_max_replays",
+        ]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        configurable = {"auto_replay_trigger", "auto_replay_max_replays"} & set(attrs)
+        if configurable and not (
+            configurable == {"auto_replay_trigger", "auto_replay_max_replays"}
+            and self.initial_data.get("auto_replay_enabled") is True
+            and type(self.initial_data.get("auto_replay_max_replays")) is int
+        ):
+            raise serializers.ValidationError({
+                "auto_replay_enabled": (
+                    "Enable automatic replay and choose both a trigger and an integer replay cap."
+                ),
+            })
+        return attrs
 
     def validate_delivery_contract(self, value):
         # An explicitly supplied contract must not silently discard a credential.
@@ -68,6 +105,22 @@ class DestinationProvisionSerializer(EndpointCreateSerializer):
     @transaction.atomic
     def create(self, validated_data):
         contract_data = validated_data.pop("delivery_contract", None)
+        if "auto_replay_trigger" in validated_data:
+            project = validated_data["project"]
+            plan = effective_resource_plan(project.account_id)
+            if runtime_replay_receipt(project, plan) is None:
+                raise PermissionDenied("This project has no verified configurable replay runtime.")
+            try:
+                config = validate_auto_replay_configuration(
+                    plan, validated_data["auto_replay_trigger"],
+                    validated_data["auto_replay_max_replays"],
+                )
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(
+                    exc.message_dict if hasattr(exc, "message_dict") else exc.messages,
+                ) from None
+            validated_data["auto_replay_trigger"] = config.trigger
+            validated_data["auto_replay_max_replays"] = config.max_replays_per_event
         endpoint = super().create(validated_data)
         if contract_data is not None:
             EndpointDeliveryContractSerializer().create({
@@ -79,7 +132,7 @@ class DestinationProvisionSerializer(EndpointCreateSerializer):
 class DestinationListView(ControlPlaneAuthenticatedView):
     @extend_schema(responses=EndpointSerializer(many=True))
     def get(self, request, project_id):
-        project, _ = get_project_membership(request.user, project_id)
+        project, member = get_project_membership(request.user, project_id)
         queryset = Endpoint.objects.filter(project=project).order_by("-created_at")
         paginator = DestinationPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
@@ -87,6 +140,20 @@ class DestinationListView(ControlPlaneAuthenticatedView):
             EndpointSerializer(page, many=True).data
         )
         response["Cache-Control"] = "private, no-store"
+        if (
+            request.path.startswith("/control/v2/")
+            and project.environment == Project.Environment.PRODUCTION
+            and project.django_admission_epoch
+            and member.role in {
+                AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN,
+                AccountMembership.Role.DEVELOPER,
+            }
+        ):
+            polling_limit = polling_destination_capability(project)
+            # The restricted Go read can outlive a membership change.
+            project, _ = revalidate_scope(request, project, member)
+            if polling_limit:
+                response["X-Hookstride-Polling-Consumer-Group-Limit"] = str(polling_limit)
         capacity = destination_capacity(project)
         if capacity is not None:
             response["X-Hookstride-Active-Destination-Count"] = str(capacity[0])
@@ -99,6 +166,19 @@ class DestinationListView(ControlPlaneAuthenticatedView):
     def post(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
+        if not isinstance(request.data, dict):
+            raise serializers.ValidationError("Expected a destination object.")
+        if request.data.get("transport", Endpoint.Transport.HTTP) not in Endpoint.Transport.values:
+            raise serializers.ValidationError("Invalid destination transport.")
+        if request.data.get("transport") == Endpoint.Transport.POLLING:
+            destination = create_polling_destination(request, project_id)
+            return Response(
+                {"destination": EndpointSerializer(destination).data},
+                status=status.HTTP_201_CREATED, headers={"Cache-Control": "private, no-store"},
+            )
+        protocol = Endpoint.SigningProtocol.HOOKSTRIDE_HMAC
+        if request.data.get("signing_protocol", protocol) != protocol:
+            raise serializers.ValidationError("Unsupported signing protocol.")
         serializer = DestinationProvisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         if "delivery_contract" in serializer.validated_data and not (
@@ -112,6 +192,8 @@ class DestinationListView(ControlPlaneAuthenticatedView):
         require_reachable_destination(project, serializer.validated_data["url"])
         # Keep the endpoint, contract and response materialization in one transaction.
         with transaction.atomic():
+            if "auto_replay_trigger" in serializer.validated_data:
+                project = lock_project_control_actor(request, project)
             endpoint = serializer.save(project=project)
             payload = {
                 "destination": EndpointSerializer(endpoint).data,
@@ -141,6 +223,9 @@ class DestinationDetailView(ControlPlaneAuthenticatedView):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        if endpoint.transport == Endpoint.Transport.POLLING:
+            destination = update_polling_destination(request, project_id, destination_id)
+            return Response(EndpointSerializer(destination).data)
         serializer = EndpointSerializer(endpoint, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         new_url = serializer.validated_data.get("url")
@@ -159,6 +244,11 @@ class DestinationDetailView(ControlPlaneAuthenticatedView):
             pk=destination_id,
             project=project,
         )
+        if endpoint.transport == Endpoint.Transport.POLLING:
+            return Response(
+                {"detail": "Pause this polling stream to preserve consumer offsets and history."},
+                status=status.HTTP_409_CONFLICT,
+            )
         try:
             endpoint.delete()
         except ProtectedError:

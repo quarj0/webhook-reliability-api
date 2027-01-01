@@ -475,8 +475,15 @@ def test_payload_rollout_seals_v2_only_for_explicit_destination_contracts(
         aad = f"hookstride:go-destination:{version}:{project.id}:{endpoint.id}".encode()
         return json.loads(cipher.decrypt(blob[:12], blob[12:], aad))
 
+    project.django_admission_epoch = uuid4()
+    project.save(update_fields=["django_admission_epoch"])
+    stream = Endpoint.objects.create(
+        project=project, transport=Endpoint.Transport.POLLING, name="Polling stream", url="",
+        auto_replay_epoch=None, auto_replay_preference=False,
+    )
     config = read_configuration(project.id, key)
     assert config.disabled_reason is None
+    assert stream.pk not in dict(config.destinations)
     blobs = dict(config.delivery)
     assert decrypt(legacy, blobs[legacy.id], "v1") == {
         "url": legacy.url,

@@ -125,7 +125,15 @@ async function inventory(token:string,root:string,sourcePage:number,routePage:nu
   const rp=pageInfo(route.data,rr.length,routePage,!defaultForwarding);
   if(!sp||!rp)return {error:fail(502)};
   const defaults=rr.filter(route=>route.is_source_default);
-  if((defaults.length&&!defaultForwarding)||new Set(defaults.map(route=>route.source)).size!==defaults.length)return {error:fail(502)};
+  // Existing default routes remain readable when the project cannot create new ones.
+  // Only accept them from a scoped, paginated inventory with an explicit policy.
+  if(defaults.length && !defaultForwarding && (
+    !record(sources.data) || sources.data.project_id!==project ||
+    !record(sources.data.connection_count_policy) ||
+    sources.data.connection_count_policy.default_forwarding!==false ||
+    !record(route.data) || route.data.project_id!==project || route.data.count===undefined
+  ))return {error:fail(502)};
+  if(new Set(defaults.map(route=>route.source)).size!==defaults.length)return {error:fail(502)};
   return {sources:ss,routes:rr,defaultForwarding,sourcePage,routePage,
     sourceHasNext:sp.hasNext,sourceHasPrevious:sp.hasPrevious,routeHasNext:rp.hasNext,routeHasPrevious:rp.hasPrevious};
 }

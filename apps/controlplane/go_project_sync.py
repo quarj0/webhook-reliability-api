@@ -104,7 +104,11 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         .order_by("key_hash")
         .values_list("key_hash", "expires_at", "scopes")
     )
-    destinations = Endpoint.objects.filter(project_id=project_id, is_active=True).order_by("id")
+    # This publisher only seals HTTPS receivers. Polling uses the separately
+    # authenticated polling projection and has no URL or signing secret.
+    destinations = Endpoint.objects.filter(
+        project_id=project_id, is_active=True, transport=Endpoint.Transport.HTTP,
+    ).order_by("id")
     invalid_digest = "The Django project has an invalid API key digest."
     try:
         rows = tuple((bytes.fromhex(digest), expiry, scopes) for digest, expiry, scopes in keys)
@@ -275,11 +279,13 @@ def sync_destinations(cursor, project_id, destinations):
         """INSERT INTO hookstride_data.destinations (project_id, id, name, active)
            SELECT %s, id, name, true FROM unnest(%s::uuid[], %s::text[]) AS d(id, name)
            ON CONFLICT (project_id, id) DO UPDATE SET active = true, name = EXCLUDED.name
-           WHERE NOT destinations.active OR destinations.name IS DISTINCT FROM EXCLUDED.name""",
+           WHERE destinations.transport = 'http'
+             AND (NOT destinations.active OR destinations.name IS DISTINCT FROM EXCLUDED.name)""",
         (project_id, ids, names),
     )
     cursor.execute(
         """UPDATE hookstride_data.destinations SET active = false
-           WHERE project_id = %s AND active AND NOT (id = ANY(%s::uuid[]))""",
+           WHERE project_id = %s AND transport = 'http' AND active
+             AND NOT (id = ANY(%s::uuid[]))""",
         (project_id, ids),
     )

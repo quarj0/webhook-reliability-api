@@ -15,7 +15,7 @@ const token='whrctl_fixture_test_only_session_token';
 const root='/control/v2/projects/'+project+'/';
 const destination={id:endpoint,name:'Receiver',is_active:true};
 const sourceRow={id:source,name:'Fixture source',provider:'custom',routing:'rules',is_active:true,advanced_conditions:true,runtime:'go'};
-let role='developer',version=1,current=null,ack=false,wrongScope=false,environment='production',sourceActive=true,sourceDeleted=false,largeInventory=false;
+let role='developer',version=1,current=null,ack=false,wrongScope=false,environment='production',sourceActive=true,sourceDeleted=false,largeInventory=false,limited=false;
 const writes=[];
 const revision=()=>`2026-12-21T02:00:0${version}.123456+00:00`;
 const publication=()=>({id:source,is_active:sourceActive,revision:revision(),state:ack?(sourceActive?'active':'paused'):'pending',acknowledged:ack});
@@ -37,7 +37,7 @@ const fixture=createServer(async(req,res)=>{
     ]:[primary];
     const matched=selected?all.filter(row=>row.id===selected):all;
     return send(200,{project_id:project,sources:matched.slice(offset,offset+limit),count:matched.length,limit,offset,
-      ...(largeInventory?{connection_count_policy:{unlimited:true,commercial_limit:null,default_forwarding:true}}:{})});
+      ...(limited?{connection_count_policy:{unlimited:false,commercial_limit:2,default_forwarding:false}}:largeInventory?{connection_count_policy:{unlimited:true,commercial_limit:null,default_forwarding:true}}:{})});
   }
   if(url.pathname===root+'destinations/')return send(200,{results:[destination],next:null,previous:null});
   if(url.pathname===root+'destinations/'+endpoint+'/')return send(200,destination);
@@ -141,6 +141,14 @@ try{
   assert.equal(data.publication.state,'paused');
   assert.equal(sourceActive,false);
   assert.equal((await post(baseline)).status,400);assert.equal(writes.length,before+1);
+  limited=true;
+  const persisted=await fetch(url+'?project='+project+'&sourcePage=11',{headers});
+  assert.equal(persisted.status,200);
+  const limitedInventory=await persisted.json();
+  assert.equal(limitedInventory.defaultForwarding,false);
+  assert.equal(limitedInventory.routes[0].is_source_default,true);
+  assert.equal((await post(baseline)).status,400);
+  assert.equal(writes.length,before+1);
   console.log('Routing adapter fixture passed: exact scope, revision, public/private, raw sample, mutations and bounded 1025-source lookup.');
 }finally{
   server.kill('SIGTERM');fixture.close();await Promise.race([once(server,'exit'),wait(5000)]);
