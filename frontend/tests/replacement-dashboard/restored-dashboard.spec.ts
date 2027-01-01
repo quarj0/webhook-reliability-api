@@ -1762,3 +1762,41 @@ test("Seven-day Custom retains the 100 dollar price through checkout",async ({br
     expect(attempts).toBe(1);
   } finally {await context.close();}
 });
+
+test('Production Billing sends high volumes only for scoped review without checkout', async ({browser}) => {
+  const site = 'https://127.0.0.1:3215';
+  const context = await browser.newContext({ignoreHTTPSErrors:true, viewport:{width:390,height:844}});
+  try {
+    await context.addCookies([{name:'hookstride_web_session',
+      value:signedFixtureCookie('whrctl_billing_usd_owner_fixture_only'),url:site,httpOnly:true}]);
+    const page = await context.newPage();
+    const requests: unknown[] = [];
+    const writes: string[] = [];
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().includes('/billing/')) writes.push(request.url());
+    });
+    await page.route('**/api/support/tickets', route => {
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({json:{reference:'volume-123'}});
+    });
+    await page.goto(site+'/dashboard?mode=production&section=billing');
+    const custom = page.getByRole('region',{name:'Custom plan'});
+    await custom.getByText('More than 10 million credits a month?').click();
+    const submit = custom.getByRole('button',{name:'Request volume review'});
+    await custom.getByLabel('Monthly credits').fill('10000000');
+    await custom.getByLabel('Peak deliveries per second').fill('4000');
+    await custom.getByLabel('Typical payload').fill('16');
+    await custom.getByLabel('Destinations per event').fill('1');
+    await custom.getByLabel('History (days)').fill('90');
+    await submit.click();
+    expect(requests).toHaveLength(0);
+    await custom.getByLabel('Monthly credits').fill('1000000000');
+    await submit.click();
+    await expect(custom).toContainText('volume-123');
+    await expect(submit).toHaveCount(0);
+    expect(requests).toEqual([expect.objectContaining({category:'billing',
+      project_id:'11111111-1111-1111-1111-111111111111',
+      description:expect.stringContaining('Monthly credits: 1000000000')})]);
+    expect(writes).toEqual([]);
+  } finally { await context.close(); }
+});

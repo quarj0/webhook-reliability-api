@@ -145,3 +145,17 @@ test("each tier shows workspace intake and omits uncapped resources", async ({ p
   await expect(page.getByText(/Incoming source connections carry no commercial count cap/)).toBeVisible();
   await expect(page.getByText(/accepted traffic, payload, verification and abuse controls remain in effect/)).toBeVisible();
 });
+
+test("high-volume examples show demand without changing the standard estimates", async ({page}) => {
+  await page.goto("/pricing");
+  const panel = page.getByRole("region", {name:"High-volume planning"});
+  const standard = page.locator("#custom-configurator");
+  const before = await standard.innerText();
+  await expect(panel).toContainText("38.58 deliveries/s");
+  await panel.getByRole("button",{name:"1B credits"}).click();
+  await expect(panel).toContainText("385.80 deliveries/s");
+  await expect(panel).toContainText("3,859 deliveries/s");
+  await expect(panel).not.toContainText("$");
+  await expect(panel.getByRole("link")).toHaveAttribute("href","/dashboard?mode=production&section=billing");
+  expect(await standard.innerText()).toBe(before);
+});
