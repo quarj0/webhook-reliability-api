@@ -203,6 +203,58 @@ class UsdCheckoutTests(TestCase):
         self.assertEqual(record.reserved_plan["monthly_event_quota"], 250_000)
         self.assertEqual(record.amount_minor, 41654)
 
+    @override_settings(
+        DEBUG=False, ALLOWED_HOSTS=["api.hookstride.com", "127.0.0.1"],
+        HOOKSTRIDE_FRONTEND_ORIGIN="", HOOKSTRIDE_DIRECT_PLANS=catalog_defaults()[1],
+        PAYSTACK_SECRET_KEY="sk_live_fixture_never_sent",
+    )
+    @patch(f"{API}._paystack", return_value={
+        "authorization_url": "https://checkout.paystack.com/mock",
+    })
+    def test_canonical_production_without_origin_pins_catalog_and_callback(self, provider):
+        self.client = APIClient(HTTP_HOST="api.hookstride.com")
+        self.client.force_authenticate(self.owner)
+        self.url = self.url.replace("/v1/", "/v2/")
+        catalog = self.client.get("/control/v2/billing/catalog/", secure=True).json()
+        packs = [(25_000, 500), (100_000, 1250), (250_000, 2450), (1_000_000, 6200)]
+        self.assertEqual(catalog["flex_packs"], [
+            {"credits_per_purchase": units, "amount_minor": cents} for units, cents in packs
+        ])
+        self.assertEqual(catalog["team"]["amount_minor"], 3500)
+        for units, cents in packs:
+            quote = self.quote(plan_code="flex", flex_bundles=units // 25_000)
+            self.assertEqual(quote.status_code, 201, quote.data)
+            self.assertEqual(quote.data["list_amount_minor"], cents)
+            self.assertEqual(quote.data["credits_per_purchase"], units)
+            if units == 25_000:
+                first = quote.json()["quote_id"]
+        provider.assert_not_called()
+        result = self.client.post(
+            f"{self.url}/usd-checkout/", {"quote_id": first, "payment_mode": "live"},
+            format="json", secure=True,
+        )
+        self.assertEqual(result.status_code, 201, result.data)
+        self.assertEqual(provider.call_args.kwargs["payload"]["callback_url"],
+                         f"https://hookstride.com/dashboard/projects/{self.project.pk}/billing")
+        self.assertEqual(BillingRecord.objects.get().reserved_plan["credits_per_purchase"], 25_000)
+
+    @override_settings(
+        DEBUG=False, ALLOWED_HOSTS=["api.hookstride.com"],
+        HOOKSTRIDE_FRONTEND_ORIGIN="", PAYSTACK_SECRET_KEY="sk_live_fixture_never_sent",
+    )
+    def test_origin_default_is_restricted_to_isolated_live_billing(self):
+        from apps.billing.views import production_quote_scope
+
+        for change in (
+            {"DEBUG": True}, {"PAYSTACK_SECRET_KEY": "sk_test_fixture"},
+            {"PAYSTACK_SECRET_KEY": ""}, {"HOOKSTRIDE_FRONTEND_ORIGIN": "https://other.example"},
+            {"ALLOWED_HOSTS": ["api.hookstride.com", "other.example"]},
+        ):
+            with self.subTest(change=change), override_settings(**change):
+                self.assertFalse(production_quote_scope())
+        with patch.dict("os.environ", {"BILLING_PLANS_JSON": "{}"}):
+            self.assertFalse(production_quote_scope())
+
     @override_settings(HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com")
     def test_production_scope_rejects_ambiguous_hosts(self):
         from apps.billing.views import production_quote_scope

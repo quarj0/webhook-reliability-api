@@ -29,7 +29,7 @@ from .renewal import (
 )
 from .usd_fx import FX_ATTRIBUTION_URL, FX_NAME, observed_rate
 from .usd_pricing import UsdOffer, preview_settlement
-from .views import _paystack, _plan_catalog, production_quote_scope
+from .views import PRODUCTION_CHECKOUT_ORIGIN, _paystack, _plan_catalog, production_quote_scope
 from .workspace_entitlements import lock_workspace
 
 QUOTE_VALIDITY = timedelta(minutes=10)
@@ -262,13 +262,17 @@ class UsdCheckoutView(SandboxBillingView):
             quote.integration_identity = identity
             quote.save(update_fields=["record", "integration_identity"])
         try:
+            origin = (
+                PRODUCTION_CHECKOUT_ORIGIN if mode == "live"
+                else settings.HOOKSTRIDE_FRONTEND_ORIGIN
+            )
             reply = _paystack("/transaction/initialize", payload={
                 "email": request.user.email,
                 "amount": str(record.amount_minor),
                 "currency": record.currency,
                 "reference": record.external_id,
                 "callback_url": (
-                    f"{settings.HOOKSTRIDE_FRONTEND_ORIGIN}/dashboard/projects/{project.pk}/billing"
+                    f"{origin}/dashboard/projects/{project.pk}/billing"
                 ),
             })
             url = reply["authorization_url"]
