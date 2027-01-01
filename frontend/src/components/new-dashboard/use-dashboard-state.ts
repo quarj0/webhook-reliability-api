@@ -14,7 +14,7 @@ import { usePersistentState, useScopedList, useScopedValue } from './use-preview
 import { useLiveAccount, sessionDisplay } from './use-live-account';
 import { accountProfileDisplay, publicAccountId } from '@/lib/account-profile';
 
-export function useDashboardState({ inventory, resourceCache, activeEnvironment, authenticated, live, activeNav, sectionId = activeNav, previewBilling, productionProject, setProductionProject }) {
+export function useDashboardState({ inventory, resourceCache, activeEnvironment, authenticated, live, activeNav, previewBilling, productionProject, setProductionProject }) {
   const INITIAL_SCOPE = 'Testing:' + INITIAL_PROJECTS[0].id;
   const localInventory = useLiveInventory(!inventory && authenticated, authenticated && activeEnvironment === "Testing");
   const liveInventory = inventory ?? localInventory;
@@ -156,7 +156,7 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
   // The only secret-action login return hint is a canonical project ID.
   // Consume it once, only after the new authenticated inventory establishes scope.
   useEffect(() => {
-    if (!live || sectionId !== "destinations" || liveInventory.status !== "ready") return;
+    if (!live || activeNav !== "destinations" || liveInventory.status !== "ready") return;
     const url = new URL(window.location.href);
     const project = url.searchParams.get("destination_project");
     if (!project) return;
@@ -164,7 +164,7 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
         liveInventory.projects.some(item => item.id === project)) setActiveProjectId(project);
     url.searchParams.delete("destination_project");
     window.history.replaceState(null, "", url);
-  }, [live, sectionId, liveInventory.status, liveInventory.projects, setActiveProjectId]);
+  }, [live, activeNav, liveInventory.status, liveInventory.projects, setActiveProjectId]);
   const [showCreateProjectModal, setShowCreateProjectModal] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
   const [projectToDelete, setProjectToDelete] = useState(null);
@@ -235,7 +235,7 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
   );
   const rawSources = live ? liveResources.sources : previewSources;
   const connections = live ? liveResources.connections : previewConnections;
-  const secretMemoryScope = live && sectionId === "destinations" && durableIdentity && liveResources.destinationPhase === "ready"
+  const secretMemoryScope = live && activeNav === "destinations" && durableIdentity && liveResources.destinationPhase === "ready"
     ? JSON.stringify([scope,durableIdentity]) : "";
   const [secretMemory, setSecretMemory] = useState({scope:"", values:{}});
   if (secretMemory.scope !== secretMemoryScope)
@@ -618,11 +618,11 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
   );
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
-    if (live && sectionId !== "destinations") {
+    if (live && activeNav !== "destinations") {
       setLiveSecrets({});
       setRevealedSecrets({});
     }
-  }, [live, sectionId]);
+  }, [live, activeNav]);
   // The selected project is external to these local draft controls; reset them when it changes.
   useEffect(() => {
     setSelectedDelivery(null);

@@ -9,7 +9,6 @@ import { DashboardToast } from "../dashboard-toast";
 import { DashboardHeader } from "../dashboard-preintegration/dashboard-header";
 import { INITIAL_USER_ACCOUNT } from "./dashboard-preview-data";
 
-import { productionSection } from "./production-sections";
 import { pageTitles } from "./dashboard-navigation";
 import { DashboardSidebar } from "./dashboard-sidebar";
 import { DeliveryOverviewSection } from "./delivery-overview-section";
@@ -91,7 +90,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     clearBillingReturn,
     activeEnvironment,
     setActiveEnvironment,
-    supportSession, activeNav, sectionId,
+    supportSession, activeNav,
     setActiveNav,
     live,
     authenticated,
@@ -402,7 +401,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
         allowance={testing ? null : allowance}
         allowanceStale={!testing && allowanceStale}
         allowancePhase={live && liveInventory.status === "loading" ? "loading" : testing || !activeProjectId ? "unavailable" : liveResources.usagePhase}
-        activeNav={sectionId}
+        activeNav={activeNav}
         onSelectNav={setActiveNav}
         mobileOpen={mobileNavOpen}
         onCloseMobile={() => setMobileNavOpen(false)}
@@ -414,7 +413,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
       {/* ===================================================================== */}
       <div className="flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-y-auto overscroll-contain">
         {/* Top Bar */}
-        <DashboardHeader title={productionSection(sectionId)?.title ?? pageTitles[activeNav]} activeEnvironment={activeEnvironment}
+        <DashboardHeader title={pageTitles[activeNav]} activeEnvironment={activeEnvironment}
           activeProject={testing ? testing.project : activeProject} setMobileNavOpen={setMobileNavOpen}
           projectLoading={live && liveInventory.status === "loading"}
           setActiveNav={setActiveNav} authenticated={authenticated} />
@@ -582,13 +581,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                   ].includes(activeNav)
                 }
               >
-                {live && !showNoProjectEmptyState && sectionId === "replays" && (
-                  <div className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-800 p-4 text-xs text-zinc-300">
-                    <span>Retry failed deliveries below or inspect individual events before replaying them.</span>
-                    <button className="text-indigo-300 underline" onClick={() => setActiveNav("logs")}>Inspect deliveries</button>
-                    <button className="text-indigo-300 underline" onClick={() => setActiveNav("destinations")}>Manage automatic replay</button>
-                  </div>
-                )}
+                {/* 1. OVERVIEW VIEW */}
                 {!showNoProjectEmptyState && activeNav === "overview" && (<>
                   {live && activeStepup && <DestinationSecretStepupDialog
                     pending={activeStepup} code={stepupCode} setCode={setStepupCode}
@@ -807,7 +800,6 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 )}
                 {!showNoProjectEmptyState && activeNav === "destinations" && (!live || liveResources.destinationPhase === "ready") && (
                   <DestinationsSection
-                    key={sectionId + activeProjectId} sectionId={sectionId}
                     testRequestIds={destinationTestRequestIds}
                     copyToClipboard={copyToClipboard}
                     copiedId={copiedId}
@@ -854,7 +846,6 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                 {/* Source connection rules and routing preview */}
                 {!showNoProjectEmptyState && activeNav === "routing" && (
                   <RoutingSection
-                    connectionsOnly={sectionId === "connections"}
                     live={live}
                     projectId={activeProjectId}
                     onRouteChange={liveResources.refresh}
@@ -1037,7 +1028,6 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
       </div>
 
       {(!testing || activeNav === "account") && <DashboardOverlays
-        startPolling={sectionId === "polling"}
         previewProviders={previewProviders}
         activeEnvironment={activeEnvironment}
         canCreateLive={canCreateLive}

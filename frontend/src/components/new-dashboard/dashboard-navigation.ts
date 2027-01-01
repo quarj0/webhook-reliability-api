@@ -1,5 +1,5 @@
 import {
-  Cable, RefreshCw, ShieldCheck, Rss, Activity, AlertTriangle, Bell, Building2, CreditCard, FolderKanban,
+  Activity, AlertTriangle, Bell, Building2, CreditCard, FolderKanban,
   GitBranch, Key, Layers, LifeBuoy, Radio, Search, Terminal, UserCog, Webhook,
 } from 'lucide-react';
 
@@ -22,7 +22,6 @@ export const pageTitles = {
 };
 
 export function buildDashboardNavigation({
-  live = false,
   events,
   dlqEvents,
   dlqCount,
@@ -31,7 +30,6 @@ export function buildDashboardNavigation({
   projects,
   activeEnvironment,
 }: {
-  live?: boolean;
   events: unknown[];
   dlqEvents: unknown[];
   dlqCount?: number | null;
@@ -59,7 +57,6 @@ export function buildDashboardNavigation({
           badge: dlqCount === undefined ? (dlqEvents.length > 0 ? String(dlqEvents.length) : null)
             : typeof dlqCount === "number" && dlqCount > 0 ? String(dlqCount) : null,
         },
-        ...(live ? [{ id: "replays", label: "Replays", icon: RefreshCw }] : []),
         { id: "test-studio", label: "Test Webhook Studio", icon: Terminal },
       ],
     },
@@ -73,11 +70,6 @@ export function buildDashboardNavigation({
           badge: `${sources.length}`,
         },
         { id: "destinations", label: "Destinations", icon: Webhook },
-        ...(live ? [
-          { id: "polling", label: "Polling Streams", icon: Rss },
-          { id: "mtls", label: "mTLS", icon: ShieldCheck },
-          { id: "connections", label: "Connections", icon: Cable },
-        ] : []),
         { id: "routing", label: "Routing & Transforms", icon: GitBranch },
         {
           id: "portal",

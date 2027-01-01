@@ -50,17 +50,9 @@ for (const ready of [false, true]) test(ready
     return route.fulfill({json:{group_limit:1,group_count:1,retained_from:'1',next_position:'1',groups:[{id:consumer,name:'default',retained_backlog:'0',lag:'0',oldest_unacknowledged_age_seconds:null,last_fetch_at:null,last_ack_at:null,acknowledged_position:'0',delivered_position:'0',retention_gap:false}]}});
   });
   await page.goto('/dashboard?mode=production&section=destinations');
-  if (ready) {
-    await page.locator('nav').getByRole('button',{name:'Polling Streams'}).click();
-    await expect(page).toHaveURL(/section=polling/);
-    await page.getByRole('button',{name:'Register Polling Stream'}).click();
-  } else {
-    await page.getByRole('button',{name:'Register Destination',exact:true}).click();
-  }
+  await page.getByRole('button',{name:'Register Destination',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Register Outbound Destination'});
-  const method=dialog.getByRole('radio',{name:'Polling Stream',exact:true});
-  if (ready) await expect(method).toBeChecked();
-  else await method.check();
+  await dialog.getByRole('radio',{name:'Polling Stream',exact:true}).check();
   await expect(dialog.getByLabel('HTTPS Receiver URL')).toHaveCount(0);
   if (!ready) {
     await expect(dialog.getByRole('status')).toContainText('currently unavailable for this project');
@@ -91,6 +83,4 @@ for (const ready of [false, true]) test(ready
   await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
   await expect(page.getByText(prefix,{exact:true})).toBeVisible();
   expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain(secret);
-  await page.getByRole("button",{name:"Testing",exact:true}).click();
-  await expect(page).toHaveURL(/mode=testing.*section=destinations/);
 });

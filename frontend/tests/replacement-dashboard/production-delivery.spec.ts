@@ -290,13 +290,6 @@ test("Production links connect routing, notifications, support and account token
   await expect(page.getByText("Delivery Transformations",{exact:true})).toBeVisible();
   await expect(page.getByText("Reference Routing",{exact:true})).toBeVisible();
   const nav=page.locator("aside nav");
-  await nav.getByRole("button",{name:"Connections",exact:true}).click();
-  await expect(page).toHaveURL(/section=connections/);
-  await expect(page.getByText("Active Source-to-Destination Connections",{exact:true})).toBeVisible();
-  await expect(page.getByText("Delivery Transformations",{exact:true})).toHaveCount(0);
-  await nav.getByRole("button",{name:"Replays",exact:true}).click();
-  await expect(page).toHaveURL(/section=replays/);
-  await expect(page.getByRole("button",{name:"Inspect deliveries",exact:true})).toBeVisible();
   await page.route("**/api/dashboard/live?section=local-preview&**",route=>route.fulfill({json:{available:true}}));
   await page.route("**/api/dashboard/live?section=sources&**",route=>{
     const params=new URL(route.request().url()).searchParams;

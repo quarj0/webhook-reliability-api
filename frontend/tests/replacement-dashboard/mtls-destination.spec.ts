@@ -38,10 +38,6 @@ test("Production destination certificate UI is capability gated, never persists 
   const button=page.getByRole("button",{name:"Client certificate Enterprise Receiver"});
   await expect(page.getByRole("heading",{name:"Enterprise Receiver"})).toBeVisible();
   await expect(button).toHaveCount(0);
-  await nav.getByRole("button",{name:"mTLS",exact:true}).click();
-  await expect(page).toHaveURL(/section=mtls/);
-  await expect(page.getByText("Polling Receiver",{exact:true})).toHaveCount(0);
-  await expect(button).toHaveCount(0);
   capability=true;
   await page.reload();
   await expect(button).toBeVisible();

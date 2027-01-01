@@ -8,9 +8,8 @@ const methods = [
   { id: 'polling', label: 'Polling Stream' },
 ] as const;
 
-export function DestinationRegistrationDialog({ startPolling, children, pollingFields, capacityNotice, pollingAvailable = false, canCreate, onClose, onCreate }: {
+export function DestinationRegistrationDialog({ children, pollingFields, capacityNotice, pollingAvailable = false, canCreate, onClose, onCreate }: {
   children: ReactNode;
-  startPolling?: boolean;
   pollingFields?: ReactNode;
   capacityNotice?: ReactNode;
   pollingAvailable?: boolean;
@@ -18,7 +17,7 @@ export function DestinationRegistrationDialog({ startPolling, children, pollingF
   onClose: () => void;
   onCreate: FormEventHandler<HTMLFormElement>;
 }) {
-  const [method, setMethod] = useState<'http' | 'polling'>(startPolling ? 'polling' : 'http');
+  const [method, setMethod] = useState<'http' | 'polling'>('http');
   const polling = method === 'polling';
 
   return (
@@ -45,7 +44,7 @@ export function DestinationRegistrationDialog({ startPolling, children, pollingF
         <fieldset>
           <legend className="mb-2 text-xs text-zinc-400">Delivery method</legend>
           <div className="grid grid-cols-1 min-[500px]:grid-cols-2 gap-2">
-            {methods.filter(method => !startPolling || method.id === "polling").map(({ id, label }) => (
+            {methods.map(({ id, label }) => (
               <label key={id} className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs ${method === id ? 'border-indigo-500/60 bg-indigo-500/10 text-indigo-100' : 'border-zinc-800 bg-[#09090b] text-zinc-300'}`}>
                 <input type="radio" name="delivery-method" value={id} checked={method === id}
                   onChange={() => setMethod(id)} aria-label={label}

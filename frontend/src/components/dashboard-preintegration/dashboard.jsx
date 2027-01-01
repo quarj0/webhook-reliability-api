@@ -8,7 +8,6 @@ import { useInitialWorkspaceAllowance, useWorkspaceAllowance } from "../new-dash
 
 import dynamic from 'next/dynamic';
 import { DashboardSidebar as SharedSidebar } from '../new-dashboard/dashboard-sidebar';
-import { productionSection, productionSections } from '../new-dashboard/production-sections';
 import { buildDashboardNavigation, pageTitles as sharedTitles } from '../new-dashboard/dashboard-navigation';
 import { DashboardHeader } from './dashboard-header';
 import { AccountSection } from '../new-dashboard/account-section';
@@ -1701,7 +1700,7 @@ const deliverySections = new Set([
   'sources', 'test-studio', 'support', 'alerts', 'routing', 'portal', 'billing',
 ]);
 const dashboardSections = new Set([
-  ...deliverySections, ...Object.keys(productionSections), 'account', 'workspace',
+  ...deliverySections, 'account', 'workspace',
 ]);
 const ProductionDelivery = dynamic(
   () => import('../new-dashboard/dashboard').then(module => module.ProductionDelivery),
@@ -1726,7 +1725,7 @@ export default function App({ initialEnvironment = 'Testing', initialProfile, pr
     const query = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
     const section = query.get('section') || 'overview';
     const mode = query.get('mode');
-    return (mode === 'production' || (mode === 'testing' && !productionSection(section))) && dashboardSections.has(section)
+    return (mode === 'production' || mode === 'testing') && dashboardSections.has(section)
       ? { section, environment: mode === 'production' ? 'Production' : 'Testing' }
       : null;
   });
@@ -1744,14 +1743,13 @@ export default function App({ initialEnvironment = 'Testing', initialProfile, pr
   }, []);
   const setActiveEnvironment = useCallback(next => {
     if (next !== 'Production') clearBillingReturn();
-    if (next === 'Testing') updateNav(id => productionSection(id)?.owner ?? id);
     updateEnvironment(next);
   }, [clearBillingReturn]);
   const setActiveNav = useCallback(next => {
     if (next !== 'billing') clearBillingReturn();
     updateNav(next);
   }, [clearBillingReturn]);
-  const isDelivery = activeEnvironment === 'Production' && (deliverySections.has(activeNav) || !!productionSection(activeNav));
+  const isDelivery = activeEnvironment === 'Production' && deliverySections.has(activeNav);
   useEffect(() => {
     const url = new URL(window.location.href);
     if (dashboardSections.has(activeNav)) {
@@ -2810,7 +2808,7 @@ function EnvironmentDashboard({ prepareProduction, inventory, productionProject,
   // ============================================================================
   // NAVIGATION & TELEMETRY COMPUTATION
   // ============================================================================
-  const navSections = buildDashboardNavigation({ live: !isSandboxEnv, events, dlqEvents, sources, issues, projects, activeEnvironment });
+  const navSections = buildDashboardNavigation({ events, dlqEvents, sources, issues, projects, activeEnvironment });
   const pageTitles = sharedTitles;
 
   const trafficSeries = useMemo(() => buildTrafficSeries(events,timeWindow,telemetryNow), [timeWindow,events,telemetryNow]);
