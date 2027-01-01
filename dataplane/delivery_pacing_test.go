@@ -4,6 +4,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"testing"
+	"time"
 )
 
 func TestDestinationPacing(t *testing.T) {
@@ -60,5 +61,30 @@ func TestDestinationPacedConfig(t *testing.T) {
 		if (rate == "17" && (err != nil || target.dispatchRPS != 17)) || (rate != "17" && err == nil) {
 			t.Fatalf("rate %s: %v", rate, err)
 		}
+	}
+}
+
+func TestDestinationPacingWake(t *testing.T) {
+	s := fleetPageSchedule{wake: newDeliveryWakeups()}
+	s.replace([]deliveryWorker{{}})
+	_, i, g := s.next()
+	started := time.Now()
+	s.unavailable(i, g)
+	signal := s.wake.next()
+	s.pacedReady(i, g)
+	select {
+	case <-signal:
+	default:
+		t.Fatal("missed wake")
+	}
+	s.unavailable(i, g, started)
+	if _, index, _ := s.next(); index != i {
+		t.Fatal("lost wake")
+	}
+	s.replace([]deliveryWorker{{}})
+	s.unavailable(0, s.generation)
+	s.pacedReady(i, g)
+	if _, index, _ := s.next(); index != -1 {
+		t.Fatal("stale page wake")
 	}
 }

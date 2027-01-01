@@ -13,7 +13,7 @@ func (s postgresStore) paceDestination(ctx context.Context, scope destinationSco
 	if rps < 1 || rps > 200 || job.destination != scope.destination {
 		return 0, errors.New("invalid destination pacing")
 	}
-	spacing := time.Duration((1_000_000+rps-1)/rps) * time.Microsecond
+	spacing := destinationSpacing(rps)
 	tag, err := s.db.Exec(ctx, `
         INSERT INTO hookstride_data.destination_dispatch_limits AS l
             (project_id,destination_id,blocked_until)
@@ -34,4 +34,8 @@ func (s postgresStore) paceDestination(ctx context.Context, scope destinationSco
 		return spacing, nil
 	}
 	return 0, nil
+}
+
+func destinationSpacing(rps int) time.Duration {
+	return time.Duration((1_000_000+rps-1)/rps) * time.Microsecond
 }
