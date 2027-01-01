@@ -102,7 +102,7 @@ test('existing live cards distinguish measured destination telemetry from unavai
       projects:[{id:projectId,account_id:workspaceId,account_name:'Fixture Workspace',name:'Live project',slug:'live-project',environment:'production',role:'owner',is_active:true}],
     }});
   });
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=production&section=overview');
   await expect(page.getByRole('row').filter({hasText:'Measured receiver'})).toContainText('90% • 123.45ms');
   await expect(page.getByRole('row').filter({hasText:'Unobserved receiver'})).toContainText('— • —');
   await page.locator('nav').getByRole('button',{name:/^Destinations/}).click();
