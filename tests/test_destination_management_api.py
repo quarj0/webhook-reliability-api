@@ -426,7 +426,9 @@ class DestinationManagementAPITests(TestCase):
     def test_production_dispatch_rate(self):
         from uuid import uuid4
 
-        path = f"/control/v2/projects/{self.project.pk}/destinations/{self.destination.pk}/rate-limit/"
+        path = (
+            f"/control/v2/projects/{self.project.pk}/destinations/{self.destination.pk}/rate-limit/"
+        )
         self.assertEqual(self.client.get(path).status_code, 404)
         Project.objects.filter(pk=self.project.pk).update(django_admission_epoch=uuid4())
         response = self.client.get(path)
@@ -434,7 +436,9 @@ class DestinationManagementAPITests(TestCase):
         revision = response.json()["revision"]
 
         def save(value):
-            return self.client.post(path, {"revision": revision, "requests_per_second": value}, format="json")
+            return self.client.post(
+                path, {"revision": revision, "requests_per_second": value}, format="json"
+            )
 
         for bad in (True, "10", 1.5, 0, 201):
             self.assertEqual(save(bad).status_code, 400)
@@ -448,7 +452,9 @@ class DestinationManagementAPITests(TestCase):
         self.authenticate(self.owner)
         self.assertEqual(save(None).status_code, 200)
         self.assertIsNone(self.client.get(path).json()["requests_per_second"])
-        foreign = Endpoint.objects.create(project=self.foreign, name="Other", url="https://example.com")
+        foreign = Endpoint.objects.create(
+            project=self.foreign, name="Other", url="https://example.com"
+        )
         other = path.replace(str(self.destination.pk), str(foreign.pk))
         self.assertEqual(self.client.get(other).status_code, 404)
         self.assertEqual(self.client.post(other, {}, format="json").status_code, 404)
