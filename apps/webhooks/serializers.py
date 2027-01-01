@@ -117,9 +117,20 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
         return None if remaining is None else remaining + credits
 
 
+@extend_schema_field({
+    "type": "string",
+    "enum": [*Endpoint.SigningProtocol.values, None],
+    "nullable": True,
+}, component_name="DestinationSigningProtocol")
+class DestinationSigningProtocolField(serializers.Field):
+    def to_representation(self, endpoint):
+        return endpoint.signing_protocol if endpoint.transport == Endpoint.Transport.HTTP else None
+
+
 class EndpointSerializer(serializers.ModelSerializer):
     auto_replay_enabled = serializers.BooleanField(required=False)
     auto_replay_available = serializers.SerializerMethodField()
+    signing_protocol = DestinationSigningProtocolField(source="*", read_only=True)
 
     class Meta:
         model = Endpoint
@@ -148,8 +159,6 @@ class EndpointSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        if instance.transport == Endpoint.Transport.POLLING:
-            data["signing_protocol"] = None
         data["auto_replay_enabled"] = data["auto_replay_available"] and data["auto_replay_enabled"]
         return data
 

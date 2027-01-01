@@ -364,8 +364,6 @@ SPECTACULAR_SETTINGS = {
             ("checkout", "Checkout.com"),
             ("sumsub", "Sumsub"),
         ],
-        "DestinationSigningProtocolEnum": "apps.webhooks.models.Endpoint.SigningProtocol",
-        "TestingSigningProtocolEnum": ["legacy", "standard"],
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
             ("rapidapi", "RapidAPI"),
