@@ -690,13 +690,27 @@ def paystack_webhook(request):
     return HttpResponse(status=400)
 
 
+PRODUCTION_CHECKOUT_ORIGIN = "https://hookstride.com"
+
+
 def production_quote_scope():
-    """Canonical production only. Preserve explicit operator offer overrides."""
+    """Keep explicit operator offers and non-production deployments isolated."""
+    hosts = settings.ALLOWED_HOSTS
+    if (
+        not isinstance(hosts, (tuple, list))
+        or "api.hookstride.com" not in hosts
+        or any(host in {"*", ".hookstride.com", "api-dev.hookstride.com"} for host in hosts)
+        or os.getenv("BILLING_PLANS_JSON", "").strip()
+    ):
+        return False
+    if settings.HOOKSTRIDE_FRONTEND_ORIGIN:
+        return settings.HOOKSTRIDE_FRONTEND_ORIGIN == PRODUCTION_CHECKOUT_ORIGIN
+    # The production env template historically left the frontend origin empty.
+    # Never infer a payment callback from Host, Origin or forwarded headers.
+    key = settings.PAYSTACK_SECRET_KEY
     return (
-        settings.HOOKSTRIDE_FRONTEND_ORIGIN == "https://hookstride.com"
-        and isinstance(settings.ALLOWED_HOSTS, (tuple, list))
-        and any(host == "api.hookstride.com" for host in settings.ALLOWED_HOSTS)
-        and all(host not in {"*", ".hookstride.com", "api-dev.hookstride.com"}
-                for host in settings.ALLOWED_HOSTS)
-        and not os.getenv("BILLING_PLANS_JSON", "").strip()
+        os.getenv("HOOKSTRIDE_BILLING_USD_CUTOVER") == "standard-v2"
+        and not settings.DEBUG
+        and set(hosts) <= {"api.hookstride.com", "localhost", "127.0.0.1", "[::1]"}
+        and key.startswith("sk_live_") and bool(key[8:].strip())
     )
