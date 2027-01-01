@@ -42,6 +42,9 @@ export function destinationHealth(raw: unknown, project: string, destination: st
     queued: String(queued_count) + (queued_count_capped ? "+" : ""),
     failures: consecutive_failures,
     concurrency: dispatch_concurrency,
+    cooldownSeconds: times["Dispatch blocked until"]
+      ? Math.max(0, Math.ceil((Date.parse(times["Dispatch blocked until"]) - Date.parse(times.Observed)) / 1000))
+      : 0,
     times,
   };
 }
