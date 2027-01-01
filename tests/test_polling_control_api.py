@@ -78,12 +78,13 @@ def test_polling_control_actual_django_and_restricted_go_database(settings):
         with psycopg.connect(dsn, autocommit=True) as go:
             # Setup only in the verified disposable Go DB; never a real account.
             for filename in (
+                "polling_schema.sql",
                 "polling_transport.sql", "polling_lease_schema.sql",
                 "polling_control_authority.sql", "polling_runtime_authority.sql",
                 "polling_role_readiness.sql", "polling_projection.sql",
             ):
                 go.execute(
-                    (Path(__file__).resolve().parents[1] / "dataplane" / filename).read_text(),
+                    (Path(__file__).parent / "fixtures" / "polling_control" / filename).read_text(),
                     prepare=False,
                 )
             target = go.execute(

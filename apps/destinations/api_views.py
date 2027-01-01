@@ -45,6 +45,7 @@ from apps.destinations.polling_destinations import (
     update_polling_destination,
 )
 from apps.destinations.reachability import require_reachable_destination
+from apps.events.dashboard_v3_scope import revalidate_scope
 from apps.events.go_history import uses_go_history
 from apps.ingress.models import EndpointDeliveryContract
 from apps.ingress.serializers import EndpointDeliveryContractSerializer
@@ -139,11 +140,18 @@ class DestinationListView(ControlPlaneAuthenticatedView):
             EndpointSerializer(page, many=True).data
         )
         response["Cache-Control"] = "private, no-store"
-        if request.path.startswith("/control/v2/") and member.role in {
-            AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN,
-            AccountMembership.Role.DEVELOPER,
-        }:
+        if (
+            request.path.startswith("/control/v2/")
+            and project.environment == Project.Environment.PRODUCTION
+            and project.django_admission_epoch
+            and member.role in {
+                AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN,
+                AccountMembership.Role.DEVELOPER,
+            }
+        ):
             polling_limit = polling_destination_capability(project)
+            # The restricted Go read can outlive a membership change.
+            project, _ = revalidate_scope(request, project, member)
             if polling_limit:
                 response["X-Hookstride-Polling-Consumer-Group-Limit"] = str(polling_limit)
         capacity = destination_capacity(project)
