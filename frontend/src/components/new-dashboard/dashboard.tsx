@@ -2,6 +2,7 @@
 // @ts-nocheck
 "use client";
 
+import { productionSection } from "./production-sections";
 import { historyRanges } from "@/lib/delivery-throughput";
 import { allowanceUsed, flexBalance } from "@/lib/dashboard-allowance";
 import { useWorkspaceAllowance } from "./use-workspace-allowance";
@@ -79,7 +80,7 @@ export function ProductionDelivery({supportSession, inventory, resourceCache, ac
   return (
     <LiveStateContext.Provider value={true}>
       <EnvironmentDashboard supportSession={supportSession} inventory={inventory} resourceCache={resourceCache} activeEnvironment="Production" live authenticated managedTesting={false}
-        activeNav={activeNav} setActiveNav={setActiveNav} setActiveEnvironment={setActiveEnvironment}
+        sectionId={activeNav} activeNav={productionSection(activeNav)?.owner ?? activeNav} setActiveNav={setActiveNav} setActiveEnvironment={setActiveEnvironment}
         productionProject={productionProject} setProductionProject={setProductionProject}
         previewBilling={billing} billingReturn={billingReturn} clearBillingReturn={clearBillingReturn} />
     </LiveStateContext.Provider>
@@ -108,6 +109,7 @@ function EnvironmentDashboard({
   activeEnvironment,
   setActiveEnvironment,
   activeNav,
+  sectionId = activeNav,
   setActiveNav,
   live,
   authenticated,
@@ -312,7 +314,7 @@ function EnvironmentDashboard({
     setSupportReply,
     toast,
     setToast,
-  } = useDashboardState({ inventory, resourceCache, activeEnvironment, authenticated, live, activeNav, previewBilling, productionProject, setProductionProject });
+  } = useDashboardState({ inventory, resourceCache, activeEnvironment, authenticated, live, activeNav, sectionId, previewBilling, productionProject, setProductionProject });
   const testing = useManagedTesting(managedTesting, liveInventory.memberships,
     liveInventory.status === "ready" ? (publicAccountId(liveInventory.account) ?? "") : "");
   const sourceCatalog = useSourceCatalog(!managedTesting && isSandboxEnv && (activeNav === "sources" || activeNav === "test-studio"));
@@ -754,7 +756,7 @@ function EnvironmentDashboard({
     activeProjectId,
     scope,
     activeScopeRef,
-    activeNav,
+    activeNav: sectionId,
     liveResources,
     liveRequest,
     endpoints,
@@ -911,6 +913,7 @@ function EnvironmentDashboard({
   });
 
   const navSections = buildDashboardNavigation({
+    live,
     events,
     dlqEvents,
     dlqCount: live ? deadLetterQueue.count : undefined,
@@ -996,6 +999,7 @@ function EnvironmentDashboard({
     activeEnvironment,
     setActiveEnvironment,
     activeNav,
+    sectionId,
     setActiveNav,
     live,
     authenticated,

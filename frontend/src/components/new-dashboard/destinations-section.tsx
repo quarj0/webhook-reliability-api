@@ -16,7 +16,7 @@ import { StatusPill } from './ui-primitives';
 import { formatSuccessLatency, formatQueueDepth } from '@/lib/destination-observability';
 
 export function DestinationsSection({
-  triggerToast, currentPlan, endpoints, canDestination, setShowAddDestModal,
+  sectionId, triggerToast, currentPlan, endpoints, canDestination, setShowAddDestModal,
   isSandboxEnv, replayAccess, setActiveNav,
   setTestDestId, setTestEventType, setResourceEdit, setResourceDelete,
   handleToggleEndpoint, handleSimulateRecovery, live, revealedSecrets,
@@ -36,6 +36,10 @@ export function DestinationsSection({
   const [testDestination, setTestDestination] = useState(null);
   const [mtlsDestination, setMTLSDestination] = useState(null);
   const testKey = testDestination ? `${testDestination.projectId}:${testDestination.id}` : null;
+  const pollingOnly = live && sectionId === "polling";
+  const mtlsOnly = live && sectionId === "mtls";
+  const visible = pollingOnly ? endpoints.filter(ep => ep.transport === "polling")
+    : mtlsOnly ? endpoints.filter(ep => ep.transport === "http") : endpoints;
   return (
                 <div className="space-y-4">
                   {live && activeStepup && <DestinationSecretStepupDialog
@@ -45,6 +49,23 @@ export function DestinationsSection({
                   {live && secretReauthRequired && <div role="status" className="rounded-lg border border-zinc-800 p-3 text-xs text-zinc-300">
                     Sign in again to verify sensitive signing-secret actions. <a className="underline text-indigo-400" href={"/login?next=" + encodeURIComponent("/dashboard?mode=production&section=destinations&destination_project=" + activeProjectId)}>Sign in again</a>
                   </div>}
+                  {pollingOnly || mtlsOnly ? (
+                    <div className="space-y-3 rounded-xl border border-zinc-800 p-4 text-xs text-zinc-300">
+                      {pollingOnly ? <>
+                        <p>Pull events from a private network and manage consumer credentials for each stream.</p>
+                        <button disabled={!canDestination("create") || !canDestination("pollingCreate")}
+                          className="rounded-lg bg-indigo-600 px-3 py-2 text-white disabled:opacity-50"
+                          onClick={() => setShowAddDestModal(true)}>Register Polling Stream</button>
+                        {!canDestination("pollingCreate") && <p>Polling registration is unavailable for this project or role.</p>}
+                      </> : <>
+                        <p>Manage client certificates for outbound HTTPS deliveries.</p>
+                        {!canDestination("mtls") && <p>Certificate management is unavailable for these destinations or your role.</p>}
+                        <button className="text-indigo-300 underline" onClick={() => setActiveNav("security")}>Check inbound mTLS in API Keys &amp; Security</button>
+                      </>}
+                      {!visible.length && <p>{pollingOnly ? "No polling streams to display." : "No HTTP destinations to display."}</p>}
+                      <button className="block text-indigo-300 underline" onClick={() => setActiveNav("destinations")}>View all destinations</button>
+                    </div>
+                  ) : <>
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <p className="text-xs text-zinc-400">
@@ -93,10 +114,22 @@ export function DestinationsSection({
                     </div>
                   )}
 
+                  </>}
+
                   {capacityFeature && <PlanUpgradeNotice feature={capacityFeature} />}
 
                   <div className="space-y-3">
-                    {endpoints.map((ep) => {
+                    {visible.map((ep) => {
+                      if (mtlsOnly) return (
+                        <article key={ep.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-[#111113] p-4">
+                          <h3 className="break-all text-sm font-semibold">{ep.name}</h3>
+                          {canDestination("mtls") && <button type="button" className="rounded-lg border border-zinc-700 px-3 py-2 text-xs"
+                            aria-label={"Client certificate " + ep.name}
+                            onClick={() => setMTLSDestination({id:ep.id,name:ep.name,projectId:activeProjectId})}>
+                            Client certificate
+                          </button>}
+                        </article>
+                      );
                       if (live && ep.transport === "polling") return (
                         <PollingDestinationCard key={activeProjectId + ":" + ep.id}
                           projectId={activeProjectId} item={ep} canEdit={canDestination("edit")} copyToClipboard={copyToClipboard}

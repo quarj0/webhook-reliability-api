@@ -8,13 +8,13 @@ import { PlanUpgradeNotice, usePreviewPlanRestriction } from './plan-upgrade';
 import { LiveRoutingPanel } from './live-routing-panel';
 
 export function RoutingSection({
-  live, sources, endpoints, connections, setConnections, scope, projectId, onRouteChange,
+  connectionsOnly, live, sources, endpoints, connections, setConnections, scope, projectId, onRouteChange,
   transformInputJson, setTransformInputJson, transformEnvelopeMode,
   setTransformEnvelopeMode, transformTopicRename, setTransformTopicRename,
   transformedOutputPreview,
 }) {
   const transformLocked = usePreviewPlanRestriction("payload_transformations");
-  if (live) return <LiveRoutingPanel key={scope} projectId={projectId} showPreview onChanged={onRouteChange}/>;
+  if (live) return <LiveRoutingPanel key={scope} projectId={projectId} showPreview={!connectionsOnly} onChanged={onRouteChange}/>;
   return (
                   <div className="space-y-4">
                     <ConnectionsSection

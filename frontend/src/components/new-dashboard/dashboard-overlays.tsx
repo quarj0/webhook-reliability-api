@@ -14,7 +14,7 @@ import { ResourceEditDialog } from './resource-edit-dialog';
 import { TeamRemovalDialog } from './workspace-team-section';
 
 export function DashboardOverlays({
-  previewProviders,
+  startPolling, previewProviders,
   activeEnvironment, canCreateLive, canDestination,
   selectedEvent, copiedId, copyToClipboard, handleReplayEvent, canLiveReplay, setSelectedEventId, live,
   memberToRemove, setMemberToRemove, setTeamMembers, resourceEdit, scope, liveSourceBusy,
@@ -180,6 +180,7 @@ export function DashboardOverlays({
       {/* ===================================================================== */}
       {showAddDestModal && (
         <DestinationRegistrationDialog
+          startPolling={startPolling}
           key={scope}
           canCreate={canDestination("create") && !destinationCapacityFeature}
           capacityNotice={destinationCapacityFeature && <PlanUpgradeNotice feature={destinationCapacityFeature} onBeforeBilling={() => setShowAddDestModal(false)} />}
