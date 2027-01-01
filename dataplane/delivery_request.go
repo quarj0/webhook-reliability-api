@@ -13,6 +13,7 @@ import (
 )
 
 type deliveryTarget struct {
+	dispatchRPS int
 	scope           destinationScope
 	url             string
 	secret          []byte
