@@ -485,6 +485,11 @@ def test_payload_rollout_seals_v2_only_for_explicit_destination_contracts(
     assert decrypt(default, blobs[default.id], "v2")["payload_contract"] == {
         "payload_format": "envelope", "field_map": {},
     }
+    Endpoint.objects.filter(pk=mapped.pk).update(dispatch_rps=37)
+    paced = dict(read_configuration(project.id, key).delivery)[mapped.id]
+    aad = f"paced:hookstride:go-destination:v2:{project.id}:{mapped.id}".encode()
+    assert json.loads(cipher.decrypt(paced[:12], paced[12:], aad))["dispatch_rps"] == 37
+    Endpoint.objects.filter(pk=mapped.pk).update(dispatch_rps=None)
     payload = decrypt(mapped, blobs[mapped.id], "v2")
     assert payload["payload_contract"] == {
         "payload_format": "mapped", "field_map": {"kind": "event.type"},

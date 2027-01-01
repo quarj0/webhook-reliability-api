@@ -155,6 +155,9 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
             delivery_key,
             contracts=contracts,
             auto_replay=selected,
+            rates=dict(destinations.filter(dispatch_rps__isnull=False).values_list(
+                "id", "dispatch_rps",
+            )),
         )
     except ValidationError as exc:
         return IntakeConfiguration(disabled_reason=exc.messages[0])

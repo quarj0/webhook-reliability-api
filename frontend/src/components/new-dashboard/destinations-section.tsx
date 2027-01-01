@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { PlanUpgradeNotice, usePlanRestriction, usePlanRestrictionResolver } from './plan-upgrade';
 import { DestinationIdRow } from './destination-id-row';
 import { DestinationSecretStepupDialog } from './destination-secret-stepup-dialog';
+import { DestinationRate } from "./destination-rate";
 import { DestinationHealth } from "./destination-health";
 import { DestinationMTLS } from './destination-mtls';
 import { SignedDestinationTest } from './signed-destination-test';
@@ -341,6 +342,11 @@ export function DestinationsSection({
                             </div>
                           </div>
 
+                          {live && activeProjectId && ep.transport === "http" && (
+                            <DestinationRate key={"rate:" + activeProjectId + ":" + ep.id + ":" + ep.status}
+                              project={activeProjectId} destination={ep.id}
+                              editable={canDestination("edit") && ep.status === "Active"} />
+                          )}
                           {live && activeProjectId && ep.transport === "http" && !recoveryMetricsLocked && (
                             <DestinationHealth key={activeProjectId + ":" + ep.id + ":" + ep.status}
                               project={activeProjectId} destination={ep.id} />

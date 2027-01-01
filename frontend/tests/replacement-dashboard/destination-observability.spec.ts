@@ -90,7 +90,7 @@ test('existing live cards distinguish measured destination telemetry from unavai
           observation:{...sample,observed_at:envelope.observed_at,recovery_available:true}},
         {id:otherId,name:'Unobserved receiver',url:'https://unobserved.example.invalid',is_active:true,transport:'http',
           observation:null},
-      ],count:2,page:1,hasNext:false,hasPrevious:false,capabilities:{},
+      ],count:2,page:1,hasNext:false,hasPrevious:false,capabilities:{edit:true},
     }});
     if (query.get('section') === 'sources') return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
     if (query.get('section') === 'logs') return route.fulfill({json:{results:[],count:0}});
@@ -109,6 +109,21 @@ test('existing live cards distinguish measured destination telemetry from unavai
   await expect(page.getByText('90% • 123.45ms',{exact:true})).toBeVisible();
   await expect(page.getByText('4 permits',{exact:true})).toBeVisible();
   await expect(page.getByText(/req\/s/)).toHaveCount(0);
+  let rate: number | null = null;
+  await page.route('**/api/control/projects/'+projectId+'/destinations/'+destinationId+'/rate-limit', route => {
+    if (route.request().method() === 'POST') rate = route.request().postDataJSON().requests_per_second;
+    return route.fulfill({json:{project:projectId,destination:destinationId,requests_per_second:rate,
+      revision:envelope.observed_at,pending:true}});
+  });
+  await page.getByText('Destination rate limit',{exact:true}).first().click();
+  const field = page.getByLabel(/Requests per second/);
+  await field.fill('201');
+  await expect(page.getByRole('button',{name:'Save limit'})).toBeDisabled();
+  await field.fill('17');
+  await page.getByRole('button',{name:'Save limit'}).click();
+  await expect(page.getByText('17 requests/s · Awaiting sync')).toBeVisible();
+  await page.getByRole('button',{name:'Remove limit'}).click();
+  await expect(page.getByText('No additional cap · Awaiting sync')).toBeVisible();
   await page.getByText('Recovery health',{exact:true}).first().click();
   await expect(page.getByText('12 s remaining',{exact:true})).toBeVisible();
   await expect(page.getByText('2 queued • 1m 15s',{exact:true})).toBeVisible();

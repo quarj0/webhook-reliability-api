@@ -230,6 +230,7 @@ class Endpoint(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    dispatch_rps = models.IntegerField(null=True, editable=False)
     auto_replay_epoch = models.UUIDField(null=True, default=uuid.uuid4, editable=False)
     auto_replay_preference = models.BooleanField(null=True, default=None, editable=False)
     # Preserve the existing single-replay semantics for old rows and mixed
