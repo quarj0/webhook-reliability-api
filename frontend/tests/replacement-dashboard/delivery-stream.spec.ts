@@ -104,7 +104,7 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
   const priorReads=logs;
   await emit(activeIndex,'unavailable');
-  await expect(page.getByText('Checking deliveries every 30s',{exact:true})).toBeVisible();
+  await expect(page.getByText('Live stream unavailable · checking deliveries every 30s',{exact:true})).toBeVisible();
   expect(logs).toBeGreaterThan(priorReads);
   await page.getByRole('button',{name:'Pause',exact:true}).click();
   await page.getByRole('button',{name:'Resume',exact:true}).click();

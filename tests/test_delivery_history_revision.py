@@ -8,7 +8,8 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ControlToken
-from apps.webhooks.models import Account, Project
+from apps.webhooks.models import Account, Project, UsageMonthly
+from apps.webhooks.usage import record_delivery_attempt, record_terminal_event
 
 
 class DeliveryHistoryRevisionTests(TestCase):
@@ -54,17 +55,40 @@ class DeliveryHistoryRevisionTests(TestCase):
             self.assertEqual(self.client.get(self.path(self.project)).status_code, 401)
             self.assertEqual(read.call_count, 1)
 
-    def test_bad_receipts_and_uncommissioned_projects_fail_closed(self):
+    def test_bad_go_receipts_fail_closed(self):
         for payload in ({"project": str(self.other.pk), "revision": "a"*64},
                         {"project": str(self.project.pk), "revision": "a"*64, "payload": "secret"},
                         {"project": str(self.project.pk), "revision": "invalid"}):
             with patch("apps.events.go_history._read_v3", return_value=payload):
                 self.assertEqual(self.client.get(self.path(self.project)).status_code, 503)
-        uncommissioned = Project.objects.create(
+
+    def test_django_deliveries_invalidate_only_the_current_project(self):
+        project = Project.objects.create(
             account=self.account, name="Uncommissioned", slug="uncommissioned",
         )
         with patch("apps.events.go_history._read_v3") as read:
-            self.assertEqual(self.client.get(self.path(uncommissioned)).status_code, 409)
+            def current():
+                response = self.client.get(self.path(project))
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertEqual(set(response.data), {"project", "revision"})
+                self.assertEqual(response.data["project"], str(project.pk))
+                return response.data["revision"]
+
+            first = current()
+            record_delivery_attempt(self.other.pk)
+            self.assertEqual(current(), first)
+            UsageMonthly.objects.create(
+                project=project,
+                period_start=timezone.localdate().replace(day=1),
+                events_ingested=1,
+            )
+            queued = current()
+            self.assertNotEqual(queued, first)
+            record_delivery_attempt(project.pk)
+            attempted = current()
+            self.assertNotEqual(attempted, queued)
+            record_terminal_event(project.pk, delivered=True)
+            self.assertNotEqual(current(), attempted)
             read.assert_not_called()
 
     def test_persisted_testing_scope_never_reads_go(self):
