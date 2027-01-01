@@ -110,6 +110,7 @@ class DestinationObservabilityTests(TestCase):
         )
         with (
             patch("apps.events.go_history._read_v3") as go_read,
+            patch("apps.events.go_history._read") as health_read,
             patch("apps.destinations.observability._legacy_observations") as legacy_obs,
             patch("apps.events.throughput.retained_throughput") as legacy_throughput,
         ):
@@ -120,6 +121,11 @@ class DestinationObservabilityTests(TestCase):
             self.assertEqual(response.status_code, 404)
             response = self.client.get(f"/control/v2/projects/{testing.pk}/delivery-throughput/")
             self.assertEqual(response.status_code, 404)
+            response = self.client.get(
+                f"/control/v2/projects/{testing.pk}/destinations/{endpoint.pk}/health/"
+            )
+            self.assertEqual(response.status_code, 404)
+        health_read.assert_not_called()
         go_read.assert_not_called()
         legacy_obs.assert_not_called()
         legacy_throughput.assert_not_called()

@@ -370,6 +370,26 @@ class DestinationManagementAPITests(TestCase):
             read.assert_not_called()
 
 
+    def test_recovery_health_rechecks_membership_during_go_read(self):
+        grant_test_team(self.project.account, self.project)
+        self.authenticate(self.viewer)
+
+        def revoke(*args, **kwargs):
+            AccountMembership.objects.filter(
+                account=self.project.account, user=self.viewer,
+            ).delete()
+            return {}
+
+        with (
+            self.settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)),
+            patch("apps.events.go_history._read", side_effect=revoke) as read,
+        ):
+            response = self.client.get(
+                f"/control/v2/projects/{self.project.pk}/destinations/{self.destination.pk}/health/"
+            )
+            read.assert_called_once()
+            self.assertEqual(response.status_code, 404)
+
     def test_recovery_health_rejects_inconsistent_or_malformed_observations(self):
         from apps.destinations.recovery_health import validate_snapshot
         from apps.events.go_history import GoHistoryUnavailable
