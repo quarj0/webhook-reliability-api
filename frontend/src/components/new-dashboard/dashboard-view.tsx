@@ -196,6 +196,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
     SOURCES_PER_PAGE,
     liveSearchState,
     setLogPage,
+    setLogPageSize,
     logQuery,
     setLogQuery,
     logSearchScope,
@@ -672,6 +673,7 @@ export function DashboardView({ dashboard }: DashboardViewProps) {
                     filteredEvents={filteredEvents}
                     liveSearchState={liveSearchState}
                     onLogPage={setLogPage}
+                    onLogPageSize={setLogPageSize}
                     totalEventsCount={
                       live
                         ? (liveSearchState?.count ?? "—")

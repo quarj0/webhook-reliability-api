@@ -1187,10 +1187,12 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
       hasNext:data.next!==null,hasPrevious:data.previous!==null});
   }
   const permitted=["section","project","page","q","status","origin","event_type","http_status","http_class","endpoint","from_date","to_date"];
-  if([...query.keys()].some(k=>!permitted.includes(k)||query.getAll(k).length!==1))return failure(400);
+  if([...query.keys()].some(k=>(!permitted.includes(k)&&k!=="page_size")||query.getAll(k).length!==1))return failure(400);
   const page=query.get("page")??"1";
   if(!/^[1-9]\d{0,5}$/.test(page))return failure(400);
-  const params=new URLSearchParams({page,page_size:"25"});
+  const pageSize=query.get("page_size")??"25";
+  if(!["5","10","20","25","50","100"].includes(pageSize))return failure(400);
+  const params=new URLSearchParams({page,page_size:pageSize});
   for(const key of permitted.slice(3)){
     const value=query.get(key);
     if(!value)continue;
@@ -1209,6 +1211,7 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
   if(!record(data)||!Array.isArray(data.results)||typeof data.count!=="number"||
     !Number.isSafeInteger(data.count)||data.count<0||!(data.next===null||typeof data.next==="string")||
     !(data.previous===null||typeof data.previous==="string"))return failure(502);
+  if(data.results.length>Number(pageSize))return failure(502);
   const items=data.results.map(eventSummary);
   if(items.some(item=>item===null))return failure(502);
   return reply({results:items,count:data.count,page:Number(page),hasNext:data.next!==null,hasPrevious:data.previous!==null});
