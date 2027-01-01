@@ -13,5 +13,5 @@ export const dynamic = 'force-dynamic';
 
 export default async function DashboardPage() {
   const profile = await requireDashboardSession();
-  return <Dashboard initialProfile={profile} initialEnvironment="Testing" />;
+  return <Dashboard initialProfile={profile} initialEnvironment="Production" />;
 }

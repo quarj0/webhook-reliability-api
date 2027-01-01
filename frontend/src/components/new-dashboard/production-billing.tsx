@@ -51,10 +51,6 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
   useEffect(() => {
     if (!owner) return;
     const controller = new AbortController();
-    const allowanceRequest = fetch(
-      "/api/dashboard/live?" + new URLSearchParams({ section: "billing", project: projectId }),
-      { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(2500)]), cache: "no-store" },
-    );
     void fetch("/api/control/projects/" + projectId + "/billing", {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(7000)]),
       cache: "no-store",
@@ -62,7 +58,13 @@ export function ProductionBilling({ projectId, project, reference, returnMode, o
       if (!response.ok) throw new Error();
       const data: unknown = await response.json();
       if (!validSnapshot(data)) throw new Error();
-      const allowance = await loadBillingAllowance(data, () => allowanceRequest);
+      // Only older billing contracts need a separate allowance read. Start it
+      // lazily so an aborted or failed billing read cannot leave a rejected
+      // promise unobserved, and cancel it when this project is unmounted.
+      const allowance = await loadBillingAllowance(data, signal => fetch(
+        "/api/dashboard/live?" + new URLSearchParams({ section: "billing", project: projectId }),
+        { signal: AbortSignal.any([controller.signal, signal, AbortSignal.timeout(2500)]), cache: "no-store" },
+      ));
       if (!controller.signal.aborted) {
         setSnapshot({ projectId, data, allowance });
         setLoadedProject(projectId);
