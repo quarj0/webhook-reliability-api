@@ -13,6 +13,7 @@ from apps.controlplane.go_history_key import sync_history_key
 from apps.controlplane.go_inbound_sync import seal_managed_sources, sync_inbound_sources
 from apps.controlplane.models import ProjectSubscription
 from apps.destinations.capabilities import go_destination_payload_available
+from apps.destinations.pacing import destination_pacing_available
 from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
@@ -78,7 +79,7 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
     """Read within the caller's source transaction; a fleet grant supplies its own quota."""
     project = (
         Project.objects.filter(id=project_id, is_active=True, account__is_active=True)
-        .only("account_id", "environment")
+        .only("account_id", "environment", "django_admission_epoch")
         .first()
     )
     if not project:
@@ -152,6 +153,11 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         else eligible_for_auto_replay(project, pilot_allowed=True)
     )
     selected = replay_epochs(destinations, available=available)
+    rates = None
+    if fleet and destination_pacing_available(project):
+        rates = dict(destinations.filter(dispatch_rps__isnull=False).values_list(
+            "id", "dispatch_rps",
+        ))
     try:
         delivery, replay_policies = seal_destinations(
             project_id,
@@ -159,6 +165,7 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
             delivery_key,
             contracts=contracts,
             auto_replay=selected,
+            rates=rates,
         )
     except ValidationError as exc:
         return IntakeConfiguration(disabled_reason=exc.messages[0])

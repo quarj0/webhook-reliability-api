@@ -1,3 +1,4 @@
+import { readRate } from "@/lib/destination-rate";
 import { NextRequest, NextResponse } from "next/server";
 
 import { billingProject } from "@/lib/dashboard-billing-return";
@@ -16,7 +17,7 @@ const allowed = [
   new RegExp("^security/management-tokens/" + uuid + "/revoke/$", "i"),
   /^security\/authenticator\/recovery-codes\/rotate\/$/,
   new RegExp(
-    "^projects/" + uuid + "/destinations/" + uuid + "/delivery/$",
+    "^projects/" + uuid + "/destinations/" + uuid + "/(delivery|rate-limit)/$",
     "i",
   ),
   new RegExp("^workspaces/" + uuid + "/team/$", "i"),
@@ -92,7 +93,15 @@ async function writeJson(
       },
       token,
     );
-    return NextResponse.json(await readResponse(response), {
+    const data = await readResponse(response);
+    if (parts[4] === "rate-limit") {
+      const snapshot = response.ok && readRate(data, parts[1], parts[3]);
+      return NextResponse.json(snapshot || {detail:"Rate settings unavailable."}, {
+        status: snapshot ? 200 : response.ok ? 503 : response.status,
+        headers: {"Cache-Control":"no-store"},
+      });
+    }
+    return NextResponse.json(data, {
       status: response.status === 204 ? 200 : response.status,
       headers: { "Cache-Control": "no-store" },
     });
@@ -191,7 +200,7 @@ export async function GET(
     return reply({ capacity: readIngressCapacity(result.data) }, 200);
   }
   if (parts.length !== 5 || parts[0] !== "projects" || !validId(parts[1]) ||
-      parts[2] !== "destinations" || !validId(parts[3]) || parts[4] !== "delivery")
+      parts[2] !== "destinations" || !validId(parts[3]) || !["delivery", "rate-limit"].includes(parts[4]))
     return reply({ detail: "Unsupported operation." }, 404);
   const token = await sessionToken();
   if (!token) return reply({ detail: "Not authenticated." }, 401);
@@ -201,6 +210,10 @@ export async function GET(
   );
   if (!result?.ok) return reply({ detail: "Delivery settings unavailable." },
     result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
+  if (parts[4] === "rate-limit") {
+    const snapshot = readRate(result.data, parts[1], parts[3]);
+    return snapshot ? reply(snapshot, 200) : reply({detail:"Rate settings unavailable."}, 503);
+  }
   const contract = parseDeliveryContract(result.data, parts[3]);
   return contract ? reply({ ...contract, endpoint: parts[3] }, 200) :
     reply({ detail: "Delivery settings unavailable." }, 503);

@@ -3,6 +3,7 @@
 from django.urls import path
 
 from apps.billing.control_api import WorkspaceDowngradeView
+from apps.destinations.dispatch_rate import DestinationRateView
 from apps.destinations.observability import DestinationObservabilityView
 from apps.events.advanced_analytics import ProjectAdvancedAnalyticsView
 from apps.events.history_revision import ProjectDeliveryHistoryRevisionView
@@ -15,6 +16,10 @@ from apps.ingress.source_lifecycle import IncomingSourceLifecycleView
 from apps.projects.dashboard_allowance import ProjectAllowanceView
 
 urlpatterns = [
+    path(
+        "control/v2/projects/<uuid:project_id>/destinations/<uuid:destination_id>/rate-limit/",
+        DestinationRateView.as_view(), name="control-destination-rate-limit",
+    ),
     path("control/v2/projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/lifecycle/",
          IncomingSourceLifecycleView.as_view(), name="control-source-lifecycle"),
     path("control/v2/projects/<uuid:project_id>/incoming/route-lifecycle/<uuid:route_id>/",

@@ -1,5 +1,6 @@
 """Destination edit/delete safeguards for the authenticated control plane."""
 
+import os
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -422,6 +423,56 @@ class DestinationManagementAPITests(TestCase):
                 validate_snapshot(
                     {**snapshot, field: value}, self.project.pk, self.destination.pk
                 )
+
+    @patch.dict(os.environ, {"HOOKSTRIDE_DESTINATION_PACING": "verified-v1"})
+    def test_production_dispatch_rate(self):
+        from uuid import uuid4
+
+        path = (
+            f"/control/v2/projects/{self.project.pk}/destinations/{self.destination.pk}/rate-limit/"
+        )
+        self.assertEqual(self.client.get(path).status_code, 404)
+        Project.objects.filter(pk=self.project.pk).update(django_admission_epoch=uuid4())
+        inventory = f"/control/v2/projects/{self.project.pk}/destinations/"
+        with patch.dict(os.environ, {"HOOKSTRIDE_DESTINATION_PACING": ""}):
+            self.assertEqual(self.client.get(path).status_code, 404)
+            blocked = {
+                "revision": self.destination.updated_at.isoformat(), "requests_per_second": 12,
+            }
+            self.assertEqual(self.client.post(path, blocked, format="json").status_code, 404)
+            self.assertNotIn("X-Hookstride-Destination-Pacing", self.client.get(inventory))
+            self.destination.refresh_from_db()
+            self.assertIsNone(self.destination.dispatch_rps)
+        self.assertEqual(self.client.get(inventory)["X-Hookstride-Destination-Pacing"], "v1")
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, response.content)
+        revision = response.json()["revision"]
+
+        def save(value):
+            return self.client.post(
+                path, {"revision": revision, "requests_per_second": value}, format="json"
+            )
+
+        for bad in (True, "10", 1.5, 0, 201):
+            self.assertEqual(save(bad).status_code, 400)
+        response = save(12)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()["pending"])
+        self.assertEqual(save(11).status_code, 409)
+        revision = response.json()["revision"]
+        self.authenticate(self.viewer)
+        self.assertEqual(save(None).status_code, 403)
+        self.authenticate(self.owner)
+        self.assertEqual(save(None).status_code, 200)
+        self.assertIsNone(self.client.get(path).json()["requests_per_second"])
+        foreign = Endpoint.objects.create(
+            project=self.foreign, name="Other", url="https://example.com"
+        )
+        other = path.replace(str(self.destination.pk), str(foreign.pk))
+        self.assertEqual(self.client.get(other).status_code, 404)
+        self.assertEqual(self.client.post(other, {}, format="json").status_code, 404)
+        Endpoint.objects.filter(pk=self.destination.pk).update(is_active=False)
+        self.assertEqual(save(1).status_code, 404)
 
 
 @override_settings(

@@ -39,6 +39,7 @@ from apps.destinations.capabilities import (
     go_destination_payload_available,
 )
 from apps.destinations.models import DestinationSecretChallenge
+from apps.destinations.pacing import destination_pacing_available
 from apps.destinations.polling_destinations import (
     create_polling_destination,
     polling_destination_capability,
@@ -154,6 +155,8 @@ class DestinationListView(ControlPlaneAuthenticatedView):
             project, _ = revalidate_scope(request, project, member)
             if polling_limit:
                 response["X-Hookstride-Polling-Consumer-Group-Limit"] = str(polling_limit)
+            if destination_pacing_available(project):
+                response["X-Hookstride-Destination-Pacing"] = "v1"
         capacity = destination_capacity(project)
         if capacity is not None:
             response["X-Hookstride-Active-Destination-Count"] = str(capacity[0])

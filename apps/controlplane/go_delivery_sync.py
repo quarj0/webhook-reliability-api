@@ -25,7 +25,7 @@ def delivery_config_key(value: str) -> bytes:
 
 
 def seal_destinations(
-    project_id: UUID, destinations, key: bytes, *, contracts=None, auto_replay=None,
+    project_id: UUID, destinations, key: bytes, *, contracts=None, auto_replay=None, rates=None,
 ) -> tuple[tuple[tuple[UUID, bytes], ...], dict[UUID, bytes]]:
     cipher = AESGCM(key)
     sealed = []
@@ -87,6 +87,14 @@ def seal_destinations(
             policy = hmac.digest(key, message.encode(), "sha256")
             replay_policies[destination_id] = policy
             config["auto_replay_policy"] = policy.hex()
+        # Pacing is independent of replay eligibility. Authenticate a distinct
+        # envelope so older readers cannot silently ignore an enabled limit.
+        if rates and destination_id in rates:
+            rate = rates[destination_id]
+            if type(rate) is not int or not 1 <= rate <= 200:
+                raise ValidationError("Invalid destination dispatch rate.")
+            config["dispatch_rps"] = rate
+            aad = b"paced:" + aad
         payload = json.dumps(config).encode()
         sealed.append((destination_id, nonce + cipher.encrypt(nonce, payload, aad)))
     return tuple(sealed), replay_policies

@@ -1,3 +1,4 @@
+import os
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -88,6 +89,7 @@ class DestinationObservabilityTests(TestCase):
             response = self.client.get(self.path, {"destination": str(self.first.pk)})
         self.assertEqual(response.status_code, 503)
 
+    @patch.dict(os.environ, {"HOOKSTRIDE_DESTINATION_PACING": "verified-v1"})
     def test_persisted_testing_project_cannot_read_production_observability_or_throughput(self):
         from django.db import connection
 
@@ -108,6 +110,12 @@ class DestinationObservabilityTests(TestCase):
         endpoint = Endpoint.objects.create(
             project=testing, name="Testing destination", url="https://example.com",
         )
+        from uuid import uuid4
+
+        Project.objects.filter(pk=testing.pk).update(django_admission_epoch=uuid4())
+        rate = f"/control/v2/projects/{testing.pk}/destinations/{endpoint.pk}/rate-limit/"
+        self.assertEqual(self.client.get(rate).status_code, 404)
+        self.assertEqual(self.client.post(rate, {}, format="json").status_code, 404)
         with (
             patch("apps.events.go_history._read_v3") as go_read,
             patch("apps.events.go_history._read") as health_read,
