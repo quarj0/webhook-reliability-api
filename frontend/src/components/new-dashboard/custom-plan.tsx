@@ -132,6 +132,7 @@ export function CustomPlan({project,plan,retention}:{project:string;retention?:n
         <button type="button" aria-expanded={open} className={button} onClick={()=>setOpen(!open)}>{open?"Close":active?"Review capacity":"Configure Custom"}</button>
       </div>
     </div>
+    <VolumeReview project={project} />
     {open && !active && <ApprovedOffers base={base} project={project}/>}
     {open && <form onSubmit={e=>{e.preventDefault();if(!busy && !estimate) void review();}} className="space-y-4">
       <WorkspaceTerms base={base} retention={retention}/>
@@ -224,4 +225,68 @@ function ApprovedOffers({base,project,selection,cents}:{base:string;project:stri
     </section>)}
     {message && <p role="status">{message}</p>}
   </>;
+}
+
+const workloadFields = [
+  ["credits", "Monthly credits", 10_000_001, 1_000_000_000_000],
+  ["peak", "Peak deliveries per second", 1, 1_000_000_000],
+  ["size", "Typical payload (KiB)", 1, 256],
+  ["fanout", "Destinations per event", 1, 250],
+  ["history", "History (days)", 7, 360],
+] as const;
+
+function VolumeReview({ project }: { project: string }) {
+  const [state, setState] = useState<"ready" | "sending" | "sent" | "unknown">("ready");
+  const [reference, setReference] = useState("");
+  async function submit(form: HTMLFormElement) {
+    if (state !== "ready") return;
+    const data = new FormData(form);
+    const lines = [];
+    for (const [key, label, min, max] of workloadFields) {
+      const value = Number(data.get(key));
+      if (!Number.isSafeInteger(value) || value < min || value > max) return;
+      lines.push(label + ": " + value);
+    }
+    setState("sending");
+    try {
+      const ticket = await request("/api/support/tickets", {
+        category: "billing", project_id: project, subject: "High-volume capacity review",
+        description: ["Please assess this workload for a negotiated plan.", ...lines].join("\n"),
+      });
+      if (typeof ticket?.reference !== "string" || !ticket.reference.trim()) throw new Error();
+      setReference(ticket.reference);
+      setState("sent");
+    } catch {
+      setState("unknown");
+    }
+  }
+  return (
+    <details className="rounded-lg border border-zinc-800 p-3">
+      <summary className="cursor-pointer font-medium text-indigo-300">
+        More than 10 million credits a month?
+      </summary>
+      <p className="mt-2 text-zinc-400">
+        Send your expected usage to Billing for a capacity and pricing review.
+        This request won’t change your plan or start a payment.
+      </p>
+      <form className="mt-3 space-y-3" onSubmit={event => {
+        event.preventDefault();
+        void submit(event.currentTarget);
+      }}>
+        <fieldset disabled={state !== "ready"} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {workloadFields.map(([key, label, min, max]) => (
+            <label key={key} className="min-w-0 text-zinc-300">{label}
+              <input name={key} required type="number" step={1} min={min} max={max}
+                className="mt-1 block w-full rounded-lg border border-zinc-800 bg-[#09090b] px-3 py-2 text-zinc-100" />
+            </label>
+          ))}
+        </fieldset>
+        {state === "sent" ? <p role="status">Billing review requested · {reference}</p>
+          : state === "unknown" ? <p role="alert">Request unconfirmed. Check Support before resubmitting.</p>
+          : <button className={button} disabled={state === "sending"} type="submit">
+              {state === "sending" ? "Sending…" : "Request volume review"}
+            </button>}
+      </form>
+    </details>
+  );
 }

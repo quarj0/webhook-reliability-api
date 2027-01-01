@@ -443,6 +443,7 @@ export default function HookstridePricingPage() {
               </p>
             </div>
           </div>
+          <VolumePlanning />
         </section>
 
         <section className="space-y-4">
@@ -480,5 +481,41 @@ export default function HookstridePricingPage() {
         </section>
       </main>
     </PublicShell>
+  );
+}
+
+function VolumePlanning() {
+  const [millions, setMillions] = useState(100);
+  const average = millions * 1_000_000 / (30 * 86400);
+  return (
+    <section aria-label="High-volume planning" className="space-y-4 border-t border-zinc-800 pt-5">
+      <div>
+        <h3 className="font-semibold text-zinc-100">Above 10 million credits per month</h3>
+        <p className="mt-1 text-sm text-zinc-400">
+          We quote these workloads individually based on delivery peaks, payload size and retention.
+        </p>
+      </div>
+      <div role="group" aria-label="Monthly volume examples" className="flex flex-wrap gap-2">
+        {[25, 50, 100, 1000].map(value => (
+          <button key={value} type="button" aria-pressed={millions === value}
+            onClick={() => setMillions(value)}
+            className="cursor-pointer rounded-lg border border-zinc-700 px-3 py-2 font-mono text-xs text-zinc-300 aria-pressed:border-orange-500 aria-pressed:bg-orange-500/10 aria-pressed:text-orange-300">
+            {value === 1000 ? "1B" : value + "M"} credits
+          </button>
+        ))}
+      </div>
+      <div aria-live="polite" className="grid gap-3 text-sm text-zinc-400 sm:grid-cols-2">
+        <p>30-day average <strong className="ml-1 text-zinc-100">{average.toFixed(2)} deliveries/s</strong></p>
+        <p>Example 10× peak <strong className="ml-1 text-zinc-100">{Math.ceil(average * 10).toLocaleString("en-US")} deliveries/s</strong></p>
+      </div>
+      <p className="text-xs text-zinc-400">
+        Assumes one credit per delivery and no retries. These figures illustrate demand.
+        We review capacity before committing to a delivery rate.
+      </p>
+      <Link className="inline-flex text-sm font-medium text-orange-300 hover:underline"
+        href="/dashboard?mode=production&section=billing">
+        Request a volume review in Billing →
+      </Link>
+    </section>
   );
 }
