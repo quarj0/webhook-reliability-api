@@ -211,6 +211,7 @@ class UsdCheckoutTests(TestCase):
     @patch(f"{API}._paystack", return_value={
         "authorization_url": "https://checkout.paystack.com/mock",
     })
+    @patch.dict("os.environ", {"HOOKSTRIDE_BILLING_USD_CUTOVER": "standard-v2"})
     def test_canonical_production_without_origin_pins_catalog_and_callback(self, provider):
         self.client = APIClient(HTTP_HOST="api.hookstride.com")
         self.client.force_authenticate(self.owner)
@@ -242,9 +243,13 @@ class UsdCheckoutTests(TestCase):
         DEBUG=False, ALLOWED_HOSTS=["api.hookstride.com"],
         HOOKSTRIDE_FRONTEND_ORIGIN="", PAYSTACK_SECRET_KEY="sk_live_fixture_never_sent",
     )
+    @patch.dict("os.environ", {"HOOKSTRIDE_BILLING_USD_CUTOVER": "standard-v2"})
     def test_origin_default_is_restricted_to_isolated_live_billing(self):
         from apps.billing.views import production_quote_scope
 
+        for value in ("", "1", "STANDARD-V2"):
+            with patch.dict("os.environ", {"HOOKSTRIDE_BILLING_USD_CUTOVER": value}):
+                self.assertFalse(production_quote_scope())
         for change in (
             {"DEBUG": True}, {"PAYSTACK_SECRET_KEY": "sk_test_fixture"},
             {"PAYSTACK_SECRET_KEY": ""}, {"HOOKSTRIDE_FRONTEND_ORIGIN": "https://other.example"},

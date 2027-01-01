@@ -709,7 +709,8 @@ def production_quote_scope():
     # Never infer a payment callback from Host, Origin or forwarded headers.
     key = settings.PAYSTACK_SECRET_KEY
     return (
-        not settings.DEBUG
+        os.getenv("HOOKSTRIDE_BILLING_USD_CUTOVER") == "standard-v2"
+        and not settings.DEBUG
         and set(hosts) <= {"api.hookstride.com", "localhost", "127.0.0.1", "[::1]"}
         and key.startswith("sk_live_") and bool(key[8:].strip())
     )
