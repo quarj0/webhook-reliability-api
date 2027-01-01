@@ -7,6 +7,7 @@ export default defineConfig({
     "production-delivery.spec.ts",
     "recovery-policy.spec.ts",
     "dead-letter-queue.spec.ts",
+    "destination-observability.spec.ts",
     "destination-secret-stepup.spec.ts",
     "overview-secret-copy.spec.ts",
     "polling-destinations.spec.ts",

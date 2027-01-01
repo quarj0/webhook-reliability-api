@@ -259,11 +259,11 @@ export function DestinationsSection({
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
                               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                                Rate & Concurrency
+                                {live ? "Dispatch concurrency" : "Rate & Concurrency"}
                               </span>
                               <span className="font-mono text-zinc-200 mt-0.5 block"
-                                title={recoveryMetricsLocked ? "Dispatch rate and concurrency are reported with Team recovery." : undefined}>
-                                {recoveryMetricsLocked ? "Requires Team" : `${ep.rateLimit} • ${ep.concurrency}`}
+                                title={live ? "Maximum simultaneous requests at the last observation. This does not set a requests-per-second limit." : undefined}>
+                                {recoveryMetricsLocked ? "Requires Team" : live ? ep.concurrency : `${ep.rateLimit} • ${ep.concurrency}`}
                               </span>
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
