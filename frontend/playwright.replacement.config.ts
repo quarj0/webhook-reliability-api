@@ -17,6 +17,7 @@ export default defineConfig({
     "dashboard-toast.spec.ts",
     "delivery-stream.spec.ts",
     "delivery-payload-display.spec.ts",
+    "delivery-history-pagination.spec.ts",
     "dashboard-preflight-latency.spec.ts",
     "workspace-allowance.spec.ts",
     "workspace-invitation-delivery.spec.ts",
