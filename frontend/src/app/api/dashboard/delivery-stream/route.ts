@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
           if(unsealSessionToken(sealed)!==token){frame("denied");break;}
           const next=await revision(project,token,stop.signal);
           if(stop.signal.aborted) break;
-          if(next.status!==200 || !next.value){frame([401,403,404,409].includes(next.status)?"denied":"unavailable");break;}
+          if(next.status!==200 || !next.value){frame([401,403,404].includes(next.status)?"denied":"unavailable");break;}
           if(next.value!==last){last=next.value;frame("invalidate");}
           else controller.enqueue(encoder.encode(": heartbeat\n\n"));
         }

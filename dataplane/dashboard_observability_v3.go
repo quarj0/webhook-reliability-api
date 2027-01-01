@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +16,8 @@ import (
 type observationReader interface {
 	dashboardObservation(context.Context, [32]byte, string, string, []string, bool) (json.RawMessage, error)
 }
+
+var errObservationProfileUnavailable = errors.New("optional observation profile unavailable")
 
 func (a api) observationRoute(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -34,12 +37,14 @@ func (a api) observationRoute(kind string) http.HandlerFunc {
 			writeError(w, 400, "invalid observation filters")
 			return
 		}
-		reader, ok := a.dashboardV3.(observationReader)
-		if !ok {
-			writeError(w, 503, "observations unavailable")
-			return
+		reader, installed := a.dashboardV3.(observationReader)
+		data, err := json.RawMessage(nil), errObservationProfileUnavailable
+		if installed {
+			data, err = reader.dashboardObservation(r.Context(), digest, project, kind, args, recovery)
 		}
-		data, err := reader.dashboardObservation(r.Context(), digest, project, kind, args, recovery)
+		if kind == "delivery-history-revision" && errors.Is(err, errObservationProfileUnavailable) && a.reads != nil {
+			data, err = a.recentDeliveryRevision(r.Context(), digest, project)
+		}
 		if err != nil {
 			writeStoreError(w, err)
 			return
@@ -86,6 +91,16 @@ func observationParams(kind string, q url.Values) ([]string, bool, bool) {
 
 func (s postgresStore) dashboardObservation(ctx context.Context, digest [32]byte, project, kind string, args []string, recovery bool) (json.RawMessage, error) {
 	return s.dashboardV3Read(ctx, digest, project, 2*time.Second, func(ctx context.Context, tx pgx.Tx) (json.RawMessage, int, json.RawMessage, error) {
+		if kind == "delivery-history-revision" {
+			var installed bool
+			const observation = "hookstride_data.api_observation_v3(bytea,uuid,text,text[],boolean)"
+			if err := tx.QueryRow(ctx, "SELECT COALESCE(has_function_privilege(to_regprocedure($1), 'EXECUTE'), false)", observation).Scan(&installed); err != nil {
+				return nil, 0, nil, err
+			}
+			if !installed {
+				return nil, 0, nil, errObservationProfileUnavailable
+			}
+		}
 		var data, authority json.RawMessage
 		var retention int
 		err := tx.QueryRow(ctx, `SELECT body,days,receipt FROM hookstride_data.api_observation_v3($1,$2::uuid,$3,$4::text[],$5)`, digest[:], project, kind, args, recovery).Scan(&data, &retention, &authority)

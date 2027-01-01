@@ -85,7 +85,7 @@ export function useDeliveryStream(enabled: boolean, projectId: string,
 
 export function deliveryStreamLabel(status: DeliveryStreamStatus): string {
   switch(status){
-    case "polling":return "Checking deliveries every 30s";
+    case "polling":return "Live stream unavailable · checking deliveries every 30s";
     case "live":return "Live updates active";
     case "connecting":return "Connecting live updates…";
     case "reconnecting":return "Reconnecting live updates…";

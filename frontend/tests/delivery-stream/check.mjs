@@ -9,7 +9,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 const project='11111111-1111-4111-8111-111111111111';
 const foreign='22222222-2222-4222-8222-222222222222';
 const token='whrctl_fixture_only_sse';
-let value='a'.repeat(64), revoked=false, malformed=false, reads=0;
+let value='a'.repeat(64), revoked=false, unavailable=false, malformed=false, reads=0;
 const fixture=createServer((req,res)=>{
   assert.equal(req.headers.authorization,'Bearer '+token);
   assert.equal(req.method,'GET');
@@ -19,6 +19,7 @@ const fixture=createServer((req,res)=>{
   if(path.pathname!==`/control/v2/projects/${project}/events/revision/`)return send(404,{});
   reads++;
   if(revoked)return send(401,{detail:'revoked'});
+  if(unavailable)return send(409,{detail:'observation unavailable'});
   return send(200,malformed?{project:foreign,revision:value,payload:'not-for-browser'}:{project,revision:value});
 });
 const reserve=createServer().listen(0,'127.0.0.1');fixture.listen(0,'127.0.0.1');
@@ -49,6 +50,13 @@ try{
  }
  await frame('ready');value='b'.repeat(64);await frame('invalidate');revoked=true;await frame('denied');
  assert.equal((await reader.read()).done,true);revoked=false;
+ // Losing only the change feed must allow polling instead of clearing history.
+ const degraded=await fetch(url,{headers});
+ const degradedReader=degraded.body.getReader();
+ assert.match(decoder.decode((await degradedReader.read()).value),/event: ready/);
+ unavailable=true;
+ assert.match(decoder.decode((await degradedReader.read()).value),/event: unavailable/);
+ assert.equal((await degradedReader.read()).done,true);unavailable=false;
  // Disconnect must not leave background sampled reads running.
  const aborted=new AbortController();const response2=await fetch(url,{headers,signal:aborted.signal});const reader2=response2.body.getReader();await reader2.read();const count=reads;aborted.abort();await wait(5600);assert.equal(reads,count);
  console.log('Delivery SSE actual relay: scope, opaque invalidation, revocation, disconnect and origin checks passed.');
