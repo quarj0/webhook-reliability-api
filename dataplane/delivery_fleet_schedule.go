@@ -33,6 +33,7 @@ type fleetPageSchedule struct {
 	mu         sync.Mutex
 	workers    []deliveryWorker
 	ready      []bool
+	lastWake   []time.Time
 	cursor     int
 	visited    int
 	generation uint64
@@ -49,6 +50,7 @@ func (s *fleetPageSchedule) replace(workers []deliveryWorker) {
 	defer s.mu.Unlock()
 	s.generation++
 	s.workers = workers
+	s.lastWake = make([]time.Time, len(workers))
 	s.ready = make([]bool, len(workers))
 	for i := range s.ready {
 		s.ready[i] = true
@@ -77,10 +79,13 @@ func (s *fleetPageSchedule) next() (deliveryWorker, int, uint64) {
 	return deliveryWorker{}, -1, s.generation
 }
 
-func (s *fleetPageSchedule) unavailable(index int, generation uint64) {
+func (s *fleetPageSchedule) unavailable(index int, generation uint64, started ...time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if generation == s.generation && index >= 0 && index < len(s.ready) {
+		if len(started) != 0 && s.lastWake[index].After(started[0]) {
+			return // An older empty claim cannot consume a newer wakeup.
+		}
 		s.ready[index] = false
 	}
 }
@@ -90,9 +95,15 @@ func (s *fleetPageSchedule) runNext(ctx context.Context) (bool, error) {
 	if i < 0 {
 		return false, nil
 	}
+	started := time.Now()
+	worker.wakePaced = func(delay time.Duration) {
+		if delay < deliveryPollInterval {
+			time.AfterFunc(delay, func() { s.pacedReady(i, generation) })
+		}
+	}
 	worked, err := worker.runOne(ctx)
 	if !worked || err != nil {
-		s.unavailable(i, generation)
+		s.unavailable(i, generation, started)
 	}
 	return true, err
 }
@@ -193,5 +204,20 @@ func runFleetRetention(ctx context.Context, store postgresStore) {
 			after = projects[len(projects)-1]
 		}
 		timer.Reset(historyPruneInterval)
+	}
+}
+
+// A reservation can hide a backlog from every parallel slot. Recheck only
+// the original page and project. The database still decides eligibility.
+func (s *fleetPageSchedule) pacedReady(i int, generation uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.generation != generation || i < 0 || i >= len(s.ready) {
+		return
+	}
+	s.lastWake[i] = time.Now()
+	s.ready[i] = true
+	if s.wake != nil {
+		s.wake.signal()
 	}
 }
