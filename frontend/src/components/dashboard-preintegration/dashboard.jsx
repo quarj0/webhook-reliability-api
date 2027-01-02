@@ -1642,8 +1642,12 @@ function readPreviewState(environment, field, initial) {
 }
 function usePersistentState(environment, field, initial) {
   // Mounted only after hydration; storage is never accessed during SSR.
-  const [value, setValue] = useState(() => readPreviewState(environment, field, initial));
+  // Production is backed by authenticated APIs. Never hydrate it from, or
+  // persist its state to, the local preview namespace.
+  const [value, setValue] = useState(() => environment === 'Production'
+    ? initial : readPreviewState(environment, field, initial));
   useEffect(() => {
+    if (environment === 'Production') return;
     try {
       window.localStorage.setItem(storageKey(environment, field), JSON.stringify(value));
     } catch (error) {

@@ -147,7 +147,7 @@ for (const [name, viewport, mobile] of [
       expect(route.request().method()).toBe('GET');
       return route.fulfill({json:{enabled:false,can_enable:true}});
     });
-    await page.goto('/dashboard');
+    await page.goto('/dashboard?mode=testing&section=overview');
     await expect(page.locator('.hs-dashboard')).toBeVisible();
     for (const [nav, heading] of screens) {
       await navigate(page, nav, mobile);
@@ -216,7 +216,7 @@ test('testing resources remain isolated by project and environment', async ({ pa
 test('scoped API keys are created, revealed once, rotated and revoked; production starts empty', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
   await mockEmptyProductionInventory(page);
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'API Keys & Security');
   await page.getByRole('button',{name:'Create API Key'}).click();
   const dialog=page.getByRole('dialog',{name:'Create Scoped API Key'});
@@ -252,7 +252,7 @@ test('scoped API keys are created, revealed once, rotated and revoked; productio
 
 test('connection create edit and delete update scoped routing inventory', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Inbound Sources');
   await page.getByRole('button',{name:'Add Connection'}).click();
   const dialog=page.getByRole('dialog',{name:'Create Connection'});
@@ -310,7 +310,7 @@ test('project deletion in Production cannot erase Testing projects, and both per
       memberships:[{account_id:workspaceId,account_name:project.account_name,role:'owner',can_create_project:true}],
       capabilities:{create:true,deletion:true},projects:exists?[project]:[]}});
   });
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Projects');
   await expect(page.getByRole('heading',{name:'Checkout Core',exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Subscription Ledger',exact:true})).toBeVisible();
@@ -358,7 +358,7 @@ test('project deletion in Production cannot erase Testing projects, and both per
 test('project configuration stays isolated across projects and environments after reload', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
   await mockEmptyProductionInventory(page);
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Routing & Transforms');
   const topic=page.getByLabel('Mapped Topic:');
   const selector=page.locator('aside select').first();
@@ -387,7 +387,7 @@ test('project configuration stays isolated across projects and environments afte
 
 test('routing evaluates persisted connection filters without dispatch', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Routing & Transforms');
   await page.getByLabel('Routing source',{exact:true}).selectOption('src_stripe_primary');
   await page.getByLabel('Routing event type',{exact:true}).fill('payment_intent.succeeded');
@@ -423,7 +423,7 @@ test('automatic recovery processes failed test delivery only after endpoint reco
 
 test('free plan does not expose automatic or bulk replay capability', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Billing & Quota');
   await page.getByRole('button',{name:'Switch to Free',exact:true}).click();
   await navigate(page,'Destinations');
@@ -435,7 +435,7 @@ test('free plan does not expose automatic or bulk replay capability', async ({pa
 
 test('conditional routes persist and transform matching payloads', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Routing & Transforms');
   const row=page.getByRole('row').filter({hasText:'Stripe Live Payments'}).filter({hasText:'Primary Order Fulfillment'});
   await row.getByRole('button',{name:'Edit',exact:true}).click();
@@ -458,7 +458,7 @@ test('conditional routes persist and transform matching payloads', async ({page}
 
 test('alert channel settings persist and are isolated from production', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Alerts & Issues');
   await page.getByRole('button',{name:'Add Channel'}).click();
   const dialog=page.getByRole('dialog',{name:'Configure notification channel'});
@@ -473,7 +473,7 @@ test('alert channel settings persist and are isolated from production', async ({
 });
 test('support ticket creation persists locally', async ({page}) => {
   await page.setViewportSize({width:390,height:844});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Support & Docs',true);
   await page.getByRole('button',{name:'Create Support Ticket'}).click();
   const dialog=page.getByRole('dialog',{name:'Create Support Ticket'});
@@ -488,7 +488,7 @@ test('support ticket creation persists locally', async ({page}) => {
 
 test('source and destination edits persist and deletions remove only linked routes', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Inbound Sources');
   await page.getByRole('button',{name:'Edit source Stripe Live Payments',exact:true}).click();
   let editor=page.getByRole('dialog',{name:'Edit source',exact:true});
@@ -558,7 +558,7 @@ test('workspace stays separate while the signed-in profile and email follow the 
     data.user.email = email;
     return route.fulfill({json:{email}});
   });
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Workspace & Team');
   await page.getByLabel('Workspace Name',{exact:true}).fill('Testing organization');
   await page.getByRole('button',{name:'Save',exact:true}).click();
@@ -595,7 +595,7 @@ test('workspace stays separate while the signed-in profile and email follow the 
 
 test('quota usage is shared across projects but not environments', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await page.route('**/api/dashboard/live', route => route.fulfill({json:{user:accountFixture().user,projects:[],memberships:[]}}));
   const usage=page.getByTestId('account-usage');
   await expect(usage).toBeVisible();
@@ -741,7 +741,7 @@ for (const [name, viewport, mobile] of [
       expect(route.request().method()).toBe('GET');
       return route.fulfill({json:{enabled:false,can_enable:true}});
     });
-    await page.goto('/dashboard');
+    await page.goto('/dashboard?mode=testing&section=overview');
     if(mobile)await page.getByRole('button',{name:'Open navigation menu'}).click();
     await page.getByRole('button',{name:'Production',exact:true}).click();
     await navigate(page,'Projects',mobile);
@@ -936,7 +936,7 @@ test('invalid Testing credit quantities do not create local receipts or reach li
   const requests:string[]=[];
   await page.route('**/api/**',route=>{requests.push(route.request().url());return route.abort();});
   await mockEmptyProductionInventory(page);
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Billing & Quota');
   await expect(page.getByLabel('Custom Credit Amount')).toHaveCount(0);
   const receipt=page.getByRole('row').filter({hasText:'PREVIEW_FLEX_'});
@@ -971,7 +971,7 @@ test('preview billing stays in memory, isolates modes and clears legacy receipts
     localStorage.setItem('preview-nonbilling-sentinel', 'keep');
   });
   await mockEmptyProductionInventory(page);
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page, 'Billing & Quota');
   await expect(page.getByText('LEGACY_PRIVATE_RECEIPT_FIXTURE')).toHaveCount(0);
   await expect(page.getByText('PREVIEW_TEAM_90817263')).toBeVisible();
@@ -1007,7 +1007,7 @@ test('preview billing stays in memory, isolates modes and clears legacy receipts
 
 test('customer portal test receipt is persistent and only available in Testing',async({page})=>{
   await page.setViewportSize({width:1366,height:768});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Customer Portal');
   await page.getByRole('button',{name:'Send Customer Test Event',exact:true}).click();
   await expect(page.getByText('Last customer test · Simulated',{exact:true})).toBeVisible();
@@ -1021,7 +1021,7 @@ test('customer portal test receipt is persistent and only available in Testing',
 test('team invitations can be edited and canceled without affecting the other environment', async ({page}) => {
   await page.setViewportSize({width:1366,height:768});
   await mockEmptyProductionInventory(page);
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Workspace & Team');
   const email='new-member@example.invalid';
   await page.getByPlaceholder('colleague@company.com').fill(email);
@@ -1043,7 +1043,7 @@ test('team invitations can be edited and canceled without affecting the other en
 
 test('project resource counts reflect the actual environment inventory', async ({page})=>{
   await page.setViewportSize({width:1366,height:768});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Projects');
   const project=page.getByRole('heading',{name:'Checkout Core',exact:true}).locator('../../../..');
   await expect(project).toContainText('3 dest');
@@ -1078,7 +1078,7 @@ test('session revocation excludes this browser and deletion requires exact email
     expect(route.request().postDataJSON()).toEqual({confirmation_email:'fixture@example.invalid'});
     return ++attempts===1 ? route.fulfill({status:403,json:{detail:'Sign in again.'}}) : route.fulfill({status:202});
   });
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'Account Settings');
   await page.getByRole('button',{name:'Load more'}).click();
   await expect(page.getByText('Second browser')).toBeVisible();
@@ -1142,7 +1142,7 @@ for (const mobile of [false, true]) test((mobile ? 'mobile ' : 'desktop ') + 'Se
       : route.fulfill({status:400,json:{detail:'Invalid code.'}});
   });
   if (mobile) await page.setViewportSize({width:390,height:844});
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'API Keys & Security',mobile);
   const url = page.url();
   const launch = page.getByRole('button',{name:'Enable TOTP Authenticator App'});
@@ -1183,7 +1183,7 @@ test('Security lists backup passkeys and requires confirmation to revoke one', a
     revoked = true;
     return route.fulfill({json:{revoked:true}});
   });
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'API Keys & Security');
   const card = page.getByText('Backup passkey added 21 Dec 2026').locator('..');
   await card.getByRole('button',{name:'Revoke',exact:true}).click();
@@ -1206,7 +1206,7 @@ test('Disable TOTP requires a current factor and stays in Security',async({page}
     enabled=false;
     return route.fulfill({json:{success:true}});
   });
-  await page.goto('/dashboard');
+  await page.goto('/dashboard?mode=testing&section=overview');
   await navigate(page,'API Keys & Security');
   await page.getByRole('button',{name:'Disable TOTP Authenticator App'}).click();
   await page.getByLabel('Current authenticator or recovery code').fill('123456');
@@ -1761,4 +1761,50 @@ test("Seven-day Custom retains the 100 dollar price through checkout",async ({br
     await expect(card.getByText(/Checkout unconfirmed/)).toBeVisible();
     expect(attempts).toBe(1);
   } finally {await context.close();}
+});
+
+test("signed-in dashboard opens the real Production inventory by default; explicit Testing stays isolated", async ({page,context}) => {
+  await context.addCookies([{name:"hookstride_web_session",value:signedFixtureCookie(),url:"http://127.0.0.1:3213",httpOnly:true}]);
+  const workspaceId="22222222-2222-2222-2222-222222222222", production="11111111-1111-1111-1111-111111111111";
+  const reads:string[]=[];
+  const identity={user:{id:"70ab5928-40d4-4d30-8f20-9f75851fc912",public_id:"70ab5928-40d4-4d30-8f20-9f75851fc912",email:"entry@example.invalid"},
+    memberships:[{account_id:workspaceId,account_name:"Entry workspace",role:"owner"}],capabilities:{}};
+  const project={id:production,name:"Production fixture",slug:"production-fixture",account_id:workspaceId,role:"owner",environment:"production",is_active:true};
+  await page.route("**/api/**",route=>{
+    const url=new URL(route.request().url());
+    reads.push(url.pathname+url.search);
+    if(url.pathname==="/api/dashboard/live"){
+      if(!url.searchParams.has("section"))return route.fulfill({json:{...identity,projects:[project]}});
+      return route.fulfill({json:{usage:{allowance:{effective_plan:"free",event_quota:50000,events_remaining:50000}},metrics:null}});
+    }
+    if(url.pathname==="/api/dashboard/testing"){
+      if(url.searchParams.get("section")==="workspaces")return route.fulfill({json:{...identity,projects:[]}});
+      return route.fulfill({json:{projects:[],limit:2}});
+    }
+    return route.fulfill({status:404,json:{}});
+  });
+  await page.goto("/dashboard");
+  await expect(page.getByRole("button",{name:"Production",exact:true})).toBeVisible();
+  await expect.poll(()=>reads.some(path=>path==="/api/dashboard/live")).toBe(true);
+  expect(reads.some(path=>path.startsWith("/api/dashboard/testing"))).toBe(false);
+  for (const section of ["workspace","account"]) {
+    await page.goto("/dashboard?mode=production&section="+section);
+    await expect(page.locator(".hs-dashboard main")).toBeVisible();
+    expect(await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.includes("dashboard.preview")))).toEqual([]);
+  }
+  // A fresh page isolates the next document's requests from any in-flight
+  // Production reads that were cancelled while navigating away.
+  await page.close();
+  const testingPage=await context.newPage();
+  const testingReads:string[]=[];
+  await testingPage.route("**/api/**",route=>{
+    const url=new URL(route.request().url());
+    testingReads.push(url.pathname+url.search);
+    return route.fulfill({json:{projects:[],limit:2}});
+  });
+  await testingPage.goto("/dashboard?mode=testing&section=overview");
+  await expect(testingPage.getByRole("button",{name:"Testing",exact:true})).toBeVisible();
+  await expect(testingPage.getByRole("heading",{name:"Delivery Overview & Telemetry",exact:true})).toBeVisible();
+  expect(testingReads.some(path=>path.startsWith("/api/dashboard/live"))).toBe(false);
+  await testingPage.close();
 });

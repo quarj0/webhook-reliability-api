@@ -4,6 +4,7 @@ export default defineConfig({
   testDir: './tests/replacement-dashboard',
   testMatch: [
     "restored-dashboard.spec.ts",
+    "dashboard-production-matrix.spec.ts",
     "production-delivery.spec.ts",
     "recovery-policy.spec.ts",
     "dead-letter-queue.spec.ts",
