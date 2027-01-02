@@ -1792,9 +1792,19 @@ test("signed-in dashboard opens the real Production inventory by default; explic
     await expect(page.locator(".hs-dashboard main")).toBeVisible();
     expect(await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.includes("dashboard.preview")))).toEqual([]);
   }
-  reads.length=0;
-  await page.goto("/dashboard?mode=testing&section=overview");
-  await expect(page.getByRole("button",{name:"Testing",exact:true})).toBeVisible();
-  await expect(page.getByRole("heading",{name:"Delivery Overview & Telemetry",exact:true})).toBeVisible();
-  expect(reads.some(path=>path.startsWith("/api/dashboard/live"))).toBe(false);
+  // A fresh page isolates the next document's requests from any in-flight
+  // Production reads that were cancelled while navigating away.
+  await page.close();
+  const testingPage=await context.newPage();
+  const testingReads:string[]=[];
+  await testingPage.route("**/api/**",route=>{
+    const url=new URL(route.request().url());
+    testingReads.push(url.pathname+url.search);
+    return route.fulfill({json:{projects:[],limit:2}});
+  });
+  await testingPage.goto("/dashboard?mode=testing&section=overview");
+  await expect(testingPage.getByRole("button",{name:"Testing",exact:true})).toBeVisible();
+  await expect(testingPage.getByRole("heading",{name:"Delivery Overview & Telemetry",exact:true})).toBeVisible();
+  expect(testingReads.some(path=>path.startsWith("/api/dashboard/live"))).toBe(false);
+  await testingPage.close();
 });
