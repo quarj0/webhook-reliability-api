@@ -11,6 +11,7 @@ const requestID="55555555-5555-5555-5555-555555555555", accepted="66666666-6666-
 const pollingEvent="77777777-7777-7777-7777-777777777777";
 const token="whrctl_fixture_test_only_replay";
 const prefix="/control/v2/projects/"+project+"/events/";
+let django=false;
 let role="developer", eligible=true, manual=true, malformed=false, writes=[];
 const fixture=createServer(async(req,res)=>{
   assert.equal(req.headers.authorization,"Bearer "+token);
@@ -19,13 +20,15 @@ const fixture=createServer(async(req,res)=>{
   if(url.pathname==="/control/v2/projects/")return url.searchParams.get("environment")==="production"?
     send(200,[{id:project,account_id:workspace,name:"Fixture",slug:"fixture",role,environment:"production",is_active:true}],{'X-Hookstride-Project-Environment':'v1:production'}):send(400,{environment:["Invalid"]});
   if(url.pathname===prefix+"bulk-replay/"&&req.method==="GET"){
+    if(django)return send(200,{runtime:"django",receipt_protocol:"django-v1",manual_available:true,available:false,included:false,max_batch:100});
     return send(200,{runtime:"go",manual_available:manual,available:eligible,included:eligible,max_batch:25,secret:"not-for-browser"});
   }
   if(req.method==="POST"&&url.pathname===prefix+pollingEvent+"/replay/")return send(409,{code:"EVENT_NOT_REPLAYABLE",private_detail:"not-for-browser"});
-  if(req.method==="POST"&&(url.pathname===prefix+first+"/replay/"||url.pathname===prefix+"bulk-replay/")){
+  if(req.method==="POST"&&(url.pathname===prefix+"dashboard-replay/"||url.pathname===prefix+first+"/replay/"||url.pathname===prefix+"bulk-replay/")){
     let raw="";for await(const chunk of req)raw+=chunk;
     writes.push({path:url.pathname,body:JSON.parse(raw)});
     const successful={source_id:malformed?second:first,id:accepted,status:201,secret:"not-for-browser"};
+    if(url.pathname===prefix+"dashboard-replay/")return send(200,{queued:1,results:[successful]});
     if(url.pathname===prefix+first+"/replay/")return send(201,successful);
     return send(200,{queued:1,results:[successful,{source_id:second,status:503,code:"REPLAY_UNCONFIRMED",secret:"not-for-browser"}],secret:"not-for-browser"});
   }
@@ -82,6 +85,12 @@ try{
   manual=false;eligible=false;
   assert.equal((await post()).status,403);
   assert.equal(writes.length,3);
+  django=true;malformed=false;
+  const confirmed=await post();
+  assert.equal(confirmed.status,200);
+  assert.deepEqual((await confirmed.json()).results,[{source_id:first,id:accepted,status:201}]);
+  assert.deepEqual(writes[3],{path:prefix+"dashboard-replay/",body:{mode:"single",request_id:requestID,event_ids:[first]}});
+  assert.equal((await post({replay_action:"bulk",event_ids:[first,second]})).status,403);
   console.log("Manual replay BFF: exact role, project, eligibility, request UUID, per-item receipts, no secret exposure.");
 }finally{
   server.kill("SIGTERM");

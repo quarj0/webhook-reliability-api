@@ -1,9 +1,9 @@
 // Published USD list estimates. Never use these values to initialize checkout.
 export const FREE_ALLOWANCE_EVENTS = 50_000;
 export const FLEX_BUNDLE_EVENTS = 25_000;
-export const FLEX_BUNDLE_CENTS = 299;
+export const FLEX_BUNDLE_CENTS = 500;
 export const TEAM_ALLOWANCE_EVENTS = 250_000;
-export const TEAM_PRICE_CENTS = 1699;
+export const TEAM_PRICE_CENTS = 3500;
 export type PricingOffer = {
   freeAllowance: number; flexCredits: number; flexPriceMinor: number;
   teamAllowance: number; teamPriceMinor: number; usdList: boolean;

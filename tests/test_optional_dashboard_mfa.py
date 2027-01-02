@@ -32,6 +32,10 @@ class OptionalDashboardMFATests(TestCase):
 
     def test_skip_can_open_dashboard_but_cannot_issue_a_management_token(self):
         token = self.skip()
+        status = self.client.get(
+            "/control/v2/security/authenticator/", HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+        self.assertTrue(status.json()["can_enable"])
         session = ControlToken.objects.get(user=self.user)
         self.assertIsNone(session.mfa_verified_at)
         self.assertTrue(session.dashboard_without_mfa)
@@ -53,6 +57,15 @@ class OptionalDashboardMFATests(TestCase):
             "/control/v1/me/", HTTP_AUTHORIZATION=f"Bearer {token}",
         ).status_code, 401)
         verified = response.json()["token"]
+        status = self.client.get(
+            "/control/v2/security/authenticator/", HTTP_AUTHORIZATION=f"Bearer {verified}",
+        )
+        self.assertTrue(status.json()["can_disable"])
+        with override_settings(DASHBOARD_MFA_REMOVAL=False):
+            locked = self.client.get(
+                "/control/v2/security/authenticator/", HTTP_AUTHORIZATION=f"Bearer {verified}",
+            )
+            self.assertNotIn("can_disable", locked.json())
         rejected = self.post("security/authenticator/disable/", {"code": "000000000"}, verified)
         self.assertEqual(rejected.status_code, 400)
         self.assertEqual(

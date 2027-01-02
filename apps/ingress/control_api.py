@@ -523,6 +523,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         return Response(
             {
                 "project_id": str(project.pk),
+                "source_creation_supported": True,
                 "shopify_ingest_origin": shopify_origin,
                 "go_custom_enabled": bool(go_origin),
                 "go_reference_enabled": False,

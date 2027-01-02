@@ -1,15 +1,17 @@
 import { isDeliveryID } from "./activity-read";
-export type ReplayCapabilities = {manual_available:boolean;available:boolean;included:boolean;max_batch:number;runtime:"go"|"django"};
+export type ReplayCapabilities = {manual_available:boolean;available:boolean;included:boolean;max_batch:number;runtime:"go"|"django";receipt_protocol?:"django-v1"};
 export type ReplayReceipt = {source_id:string;status:number;id?:string;code?:string};
 export function parseReplayCapabilities(value:unknown):ReplayCapabilities|null {
   if (!value || typeof value!=="object") return null;
   const row=value as Partial<ReplayCapabilities>;
-  // Django lacks the per-item Go receipt protocol. Expose its plan
+  // Older Django deployments lack per-item receipts. Expose their plan
   // information without authorizing an incompatible metered write.
   if(row.runtime==="django" && row.max_batch===100 &&
      typeof row.included==="boolean" && typeof row.manual_available==="boolean" &&
      typeof row.available==="boolean" && (!row.available || (row.included && row.manual_available)))
-    return {runtime:"django",max_batch:100,included:row.included,manual_available:false,available:false};
+    return row.receipt_protocol === "django-v1" && row.manual_available
+      ? {runtime:"django",receipt_protocol:"django-v1",max_batch:100,included:row.included,manual_available:true,available:row.available}
+      : {runtime:"django",max_batch:100,included:row.included,manual_available:false,available:false};
   if(row.runtime!=="go" || typeof row.manual_available!=="boolean" ||
      typeof row.available!=="boolean" || typeof row.included!=="boolean" ||
      row.max_batch!==25 || (row.available && (!row.included || !row.manual_available))) return null;
@@ -86,7 +88,7 @@ export function replayReadinessMessage(
   const capability = parseReplayCapabilities(value);
   if (!capability)
     return "Replay service readiness could not be confirmed. Try again later.";
-  if (capability.runtime === "django")
+  if (capability.runtime === "django" && !capability.receipt_protocol)
     return "Dashboard replay is unavailable for this project because its delivery service cannot confirm individual replay receipts. No plan upgrade is needed for manual replay.";
   if (!capability.manual_available)
     return "Manual replay is included on every plan, but the replay service is currently unavailable. An upgrade is not required to restore it.";

@@ -19,8 +19,13 @@ const { LocalPreviewGuide } = load("../../src/components/local-preview-guide.tsx
 const dev = "https://api-dev.hookstride.com";
 const project = "00000000-0000-0000-0000-000000000001";
 const source = { id: "00000000-0000-0000-0000-000000000002", name: "Preview source", provider: "custom", is_active: true };
-test("local preview only uses confirmed development availability", async () => {
-  assert.equal((await lib.checkLocalPreview("https://api.hookstride.com", () => { throw new Error("must not fetch"); })).status,403);
+test("local preview binds the command to the confirmed API environment", async () => {
+  const prod = "https://api.hookstride.com";
+  assert.equal(lib.previewEnvironment(prod,dev),null);
+  assert.equal(lib.previewEnvironment(dev,prod),null);
+  assert.equal(lib.previewEnvironment(prod,prod),"production");
+  assert.equal((await lib.checkLocalPreview(prod, async () => Response.json({sessions:[]}))).status,200);
+  assert.equal((await lib.checkLocalPreview("https://unknown.invalid", () => { throw new Error("must not fetch"); })).status,403);
   const slow = await lib.checkLocalPreview(dev, async () => {
     await new Promise(resolve=>setTimeout(resolve,2000));
     return Response.json({sessions:[]});
@@ -97,6 +102,7 @@ test("source-scoped commands reject paused, unknown and invalid sources", () => 
     assert.equal(lib.eligiblePreviewSource(bad), false);
   }
   assert.equal(lib.previewCommand(project, source.id), "hookstride --env dev --project " + project + " listen 8000 --path /webhooks --source " + source.id);
+  assert.equal(lib.previewCommand(project, source.id, "production"), "hookstride --env production --project " + project + " listen 8000 --path /webhooks --source " + source.id);
   assert.equal(lib.previewCommand(project, "invalid; echo x"), null);
   const markup = renderToStaticMarkup(React.createElement(LocalPreviewGuide, { projectId: project, sources: [source, { ...source, id: project, runtime: "unknown", name: "Excluded source" }] }));
   assert.match(markup, /Preview source/);

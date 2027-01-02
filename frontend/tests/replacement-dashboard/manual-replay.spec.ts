@@ -17,8 +17,11 @@ function cookie(){
   const data=Buffer.concat([cipher.update(JSON.stringify({version:1,token:"whrctl_fixture_not_a_real_token",expiresAt:Date.now()+1800000})),cipher.final()]);
   return Buffer.concat([iv,cipher.getAuthTag(),data]).toString("base64url");
 }
-test("only canonical Go capabilities and exact per-item receipts authorize dashboard replay",()=>{
+test("dashboard replay requires a confirmed per-item receipt protocol",()=>{
   const legacy={...capabilities,runtime:"django",max_batch:100};
+  const confirmed={...legacy,receipt_protocol:"django-v1"};
+  expect(parseReplayCapabilities(confirmed)).toEqual(confirmed);
+  expect(replayReadinessMessage(confirmed,"developer",false)).toBeNull();
   const disabled=parseReplayCapabilities(legacy);
   expect(disabled).toEqual({...legacy,manual_available:false,available:false});
   expect(parseReplayCapabilities(disabled)).toEqual(disabled);

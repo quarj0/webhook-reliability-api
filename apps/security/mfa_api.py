@@ -28,7 +28,7 @@ from apps.controlplane.base import (
 )
 from apps.controlplane.models import ControlToken, OAuthIdentity, UserMFA
 from apps.security.mfa import check_code, has_mfa, start_enrollment
-from apps.security.mfa_policy import authenticator_optional
+from apps.security.mfa_policy import authenticator_optional, authenticator_removable
 from apps.security.models import RecoveryPasskey, RecoveryPasskeyChallenge
 from apps.security.passwordless import digest, require_secure_transport
 from apps.security.recovery_generation import api_challenge_current, bind_api_challenge
@@ -374,7 +374,7 @@ class MFASettingsDisableView(ControlPlaneAuthenticatedView):
             revoked_at__isnull=True, expires_at__gt=timezone.now(),
             mfa_verified_at__isnull=False,
         ).first()
-        if (not user.is_active or not authenticator_optional(user) or session is None
+        if (not user.is_active or not authenticator_removable(user) or session is None
                 or getattr(session, "purpose", "")
                 or (session.login_method is not None
                     and session.login_method not in REGULAR_LOGIN_METHODS)):

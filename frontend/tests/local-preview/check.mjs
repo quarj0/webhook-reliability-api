@@ -43,7 +43,7 @@ const headers={Cookie:"hookstride_web_session="+Buffer.concat([iv,cipher.getAuth
 const preload=fileURLToPath(new URL("./fixture-fetch.mjs",import.meta.url));
 const server=spawn(process.execPath,["node_modules/next/dist/bin/next","start","--hostname","127.0.0.1","--port",String(port)],{
   env:{...process.env,NEXT_TELEMETRY_DISABLED:"1",HOOKSTRIDE_SESSION_SECRET:sessionKey,
-    HOOKSTRIDE_BACKEND_ORIGIN:"https://api-dev.hookstride.com",HOOKSTRIDE_PUBLIC_API_ORIGIN:"https://api-dev.hookstride.com",
+    HOOKSTRIDE_BACKEND_ORIGIN:"https://api.hookstride.com",HOOKSTRIDE_PUBLIC_API_ORIGIN:"https://api.hookstride.com",
     HOOKSTRIDE_LOCAL_PREVIEW_FIXTURE_ORIGIN:"http://127.0.0.1:"+fixture.address().port,
     NODE_OPTIONS:(process.env.NODE_OPTIONS||"")+" --import="+preload},stdio:"inherit",
 });
