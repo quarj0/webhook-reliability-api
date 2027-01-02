@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Check, Minus, X } from "lucide-react";
 
 import { PublicShell } from "@/components/public-shell";
-import { FLEX_PACKS } from "@/lib/billing-catalog";
+
 
 type CellKind = "supported" | "plan" | "not_offered" | "neutral" | "verify";
 
@@ -21,10 +21,6 @@ interface ComparisonRow {
   hookdeck: ComparisonCell;
 }
 
-const flexSummary = FLEX_PACKS.map(
-  (pack) => `${pack.credits / 1000}k/$${pack.priceUsd}`,
-).join(" · ");
-
 // Competitor notes reflect publicly listed terms as of December 2026; units and
 // product boundaries differ across vendors.
 const MATRIX: ComparisonRow[] = [
@@ -32,11 +28,11 @@ const MATRIX: ComparisonRow[] = [
     capability: "Inbound + Outbound in one layer",
     hookstride: {
       kind: "supported",
-      note: "100+ source catalog + fan-out",
+      note: "Signature verification for supported providers",
     },
     svix: {
       kind: "neutral",
-      note: "Dispatch for sending; Stream and Ingest for receiving",
+      note: "Dispatch for sending; Ingest for receiving",
     },
     hookdeck: {
       kind: "neutral",
@@ -47,7 +43,7 @@ const MATRIX: ComparisonRow[] = [
     capability: "Free monthly allowance",
     hookstride: {
       kind: "plan",
-      note: "50,000 credits / mo",
+      note: "See current monthly allowance on Pricing",
     },
     svix: {
       kind: "supported",
@@ -62,11 +58,11 @@ const MATRIX: ComparisonRow[] = [
     capability: "Prepaid / zero-overage billing",
     hookstride: {
       kind: "plan",
-      note: `Flex packs (${flexSummary}); Team $35/mo (250k + bands); Custom from $100/mo; 24h buffer`,
+      note: `See Pricing for the current Flex and Team catalog`,
     },
     svix: {
       kind: "neutral",
-      note: "Basic from $20/mo & Pro from $490/mo include 50k, then PAYG ($0.0001/msg)",
+      note: "Basic from $20/mo & Professional from $490/mo include 50k, then PAYG ($0.0001/msg)",
     },
     hookdeck: {
       kind: "neutral",
@@ -86,11 +82,11 @@ const MATRIX: ComparisonRow[] = [
     capability: "DLQ & replay ergonomics",
     hookstride: {
       kind: "supported",
-      note: "Manual replay, bulk replay & Auto-Replay on recovery (tier-gated)",
+      note: "Manual replay of eligible events. Bulk replay requires Flex or Team.",
     },
     svix: {
       kind: "supported",
-      note: "Retries are free; replay supported across Svix workflows",
+      note: "App Portal supports inspection and replay",
     },
     hookdeck: {
       kind: "supported",
@@ -100,12 +96,12 @@ const MATRIX: ComparisonRow[] = [
   {
     capability: "Portal branding & custom domains",
     hookstride: {
-      kind: "plan",
-      note: "White-label on Flex+; optional $5/yr hosting on Flex; one customer-owned portal subdomain on Team+",
+      kind: "verify",
+      note: "Confirm portal branding and domain availability before purchase",
     },
     svix: {
       kind: "neutral",
-      note: "Embeddable UI on Free; unbranded portal on Pro ($490+/mo)",
+      note: "Embeddable UI on Free; unbranded portal on Professional ($490+/mo)",
     },
     hookdeck: {
       kind: "neutral",
@@ -115,12 +111,12 @@ const MATRIX: ComparisonRow[] = [
   {
     capability: "SAML SSO & mTLS",
     hookstride: {
-      kind: "plan",
-      note: "Inbound/outbound mTLS on Flex+; SAML SSO with domain discovery on Team+",
+      kind: "verify",
+      note: "Confirm SSO and client certificate support before purchase",
     },
     svix: {
       kind: "verify",
-      note: "Google Workspace SSO on tiers; SAML/enterprise terms vary",
+      note: "Enterprise lists SAML SSO and mTLS",
     },
     hookdeck: {
       kind: "verify",
@@ -280,7 +276,7 @@ export function PublicComparisonMatrix() {
           <Link href="/compare/build-vs-buy" className="text-orange-400 underline">Build vs. buy</Link>
           <Link href="/compare/hook0" className="text-orange-400 underline">Hookstride vs Hook0</Link>
           <Link href="/pricing" className="font-mono text-orange-400 hover:text-orange-300">
-            Estimate your workload →
+            View current pricing →
           </Link>
         </section>
       </main>

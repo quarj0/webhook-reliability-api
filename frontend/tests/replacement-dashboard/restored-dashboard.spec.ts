@@ -1550,9 +1550,9 @@ test("Eligible legacy checkout only opts in after explicit consent and second co
   try{
     await renewal.getByRole("button",{name:"Enable",exact:true}).click();
     const button=renewal.getByRole("button",{name:"Review Team checkout"});
-    await expect(renewal).toContainText(/GHS\s*173\.00 per 30 days/);
+    await expect(renewal).toContainText(/USD\s*17\.30 per 30 days/);
     await expect(button).toBeDisabled();
-    await renewal.getByRole("checkbox",{name:/I authorize the displayed Team price/}).check();
+    await renewal.getByRole("checkbox",{name:/I authorize the Team amount confirmed at Paystack/}).check();
     await expect(button).toBeEnabled();
     page.once("dialog",async dialog=>{
       expect(dialog.message()).toContain("every 30 days on an eligible reusable card");
@@ -1688,6 +1688,8 @@ test("USD Team optional renewal is bound to one reviewed quote", async ({browser
     await section.getByRole("button",{name:"Cancel"}).click();
     await renew.click();
     await expect(opt).not.toBeChecked();
+    await expect(section).toContainText(/I authorize USD\s*35\.00 each period/);
+    await expect(section).not.toContainText("GHS");
     await expect(section).toContainText("I must confirm a new checkout");
     await opt.check();
     const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith("/usd-checkout"));
@@ -1718,7 +1720,7 @@ test("Approved Custom price requires separate settlement confirmation",async ({b
     await page.goto(site+"/dashboard?mode=production&section=billing");
     await page.getByText("Configure Custom",{exact:true}).click();
     await page.getByText("Review Custom price").click();
-    await expect(page.getByText(/One payment of GHS/)).toBeVisible();
+    await expect(page.getByText(/One payment of USD\s*250\.00/)).toBeVisible();
     expect(sent).toBe(0);
     await page.getByText("Confirm Custom checkout").click();
     await expect(page.getByText(/Checkout unconfirmed/)).toBeVisible();

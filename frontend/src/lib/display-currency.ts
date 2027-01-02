@@ -109,3 +109,10 @@ export function parseDisplayRates(
     updatedAt: new Date(stamp).toISOString(),
   };
 }
+
+/** Presentation only. An estimate must never become the authorized charge. */
+export function usdLabel(amount: number, currency: string, rates: DisplayRates | null) {
+  if (amount === 0 || currency === "USD") return formatMoney("USD", amount);
+  if (currency !== "GHS" || !rates || !Number.isFinite(amount * rates.USD) || rates.USD <= 0) return "USD unavailable";
+  return "≈ " + formatMoney("USD", amount * rates.USD);
+}

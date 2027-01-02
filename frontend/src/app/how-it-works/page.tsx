@@ -183,7 +183,7 @@ const CREDENTIAL_ROWS = [
 const FAQ_ITEMS = [
   {
     q: "What does each plan include?",
-    a: "Free includes 50,000 monthly credits. Flex starts at $5 prepaid with unused active credits carrying forward; Team starts at $35 for 250,000 credits per 30-day period, and Custom starts at $100 with configurable capacity and retention. View Pricing for plan details.",
+    a: "See Pricing for current allowances and purchase amounts.",
   },
   {
     q: "What can Hookstride do?",

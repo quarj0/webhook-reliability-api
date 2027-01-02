@@ -10,6 +10,11 @@ import type { BillingResponse } from "@/lib/console-entities";
 import { flexBalance, validUnits } from "@/lib/dashboard-allowance";
 import type { useSandboxCheckout } from "../usd-sandbox-checkout";
 
+function DisplayPrice({ amount, settlementCurrency = "USD" }: { amount: number; settlementCurrency?: string }) {
+  const { rates } = useDisplayCurrency();
+  return <span className="display-price">{usdLabel(amount, settlementCurrency, rates)}</span>;
+}
+
 const labels = { free: "Free", flex: "Flex", team: "Team" } as const;
 const planHighlights = {
   free: ["signed_delivery", "automatic_retries", "manual_replay", "email_alerts", "local_forwarding"],

@@ -16,7 +16,7 @@ export const comparisonRows = [
   ["CLI", "Send events, inspect status and manage supported resources; local listener"],
   ["Observability", "Delivery attempts, history, exports and queue metrics"],
   ["Pricing model", "Free, prepaid Flex credits, Team periods and configurable Custom plans; no surprise postpaid overages"],
-  ["Free tier", "50,000 credits/month per workspace"],
+  ["Free tier", "See current allowance on Pricing"],
 ] as const;
 
 export const useCases = [

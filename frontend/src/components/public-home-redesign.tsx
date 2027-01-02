@@ -68,8 +68,8 @@ const LIFECYCLE_STAGES = [
     color: "text-sky-400 border-sky-500/40 bg-sky-500/10",
     title: "Isolated Multi-Tenant Routing",
     detail:
-      "Accepted events route to configured destinations for asynchronous delivery. On credit exhaustion, funded deliveries continue and eligible new events can hold up to 24 hours (202 held).",
-    meta: "Up to 24h credit buffer • No surprise overages",
+      "Accepted events route to configured destinations for asynchronous delivery. On credit exhaustion, funded deliveries continue and new requests may be rejected.",
+    meta: "Funded deliveries continue",
   },
   {
     id: "retrying",
@@ -88,49 +88,10 @@ const LIFECYCLE_STAGES = [
     color: "text-emerald-400 border-emerald-500/40 bg-emerald-500/10",
     title: "Manual, Bulk & Auto-Replay",
     detail:
-      "Retained failures can be inspected and replayed. Expired credit holds are not delivered or charged; overflow returns a retryable response.",
+      "Retained failures can be inspected and replayed.",
     meta: "7–90d retention · Custom up to 360d",
   },
 ];
-
-const HOME_PLANS = [
-  {
-    name: "Free",
-    price: "$0",
-    cadence: "/ mo",
-    sub: "50,000 credits / month",
-    note: "1 project • 7-day retention",
-    href: "/login?signup=1",
-    highlight: false,
-  },
-  {
-    name: "Flex",
-    price: "$5",
-    cadence: " prepaid",
-    sub: "25,000 credits / pack",
-    note: "Carry-forward credits • 30-day retention • mTLS & white-label portal",
-    href: "/pricing#flex-packs",
-    highlight: false,
-  },
-  {
-    name: "Team",
-    price: "$35",
-    cadence: "/ mo",
-    sub: "250,000 credits / 30 days",
-    note: "Graduated bands • 90-day retention • SAML SSO & one customer-owned portal domain",
-    href: "/pricing#team-calculator",
-    highlight: true,
-  },
-  {
-    name: "Custom",
-    price: "From $100",
-    cadence: "/ mo",
-    sub: "1,000,000 credits / month",
-    note: "Up to 50 projects • 7–360d retention • Priority support & up to 200/s",
-    href: "/pricing#custom-configurator",
-    highlight: false,
-  },
-] as const;
 
 export default function HookstrideHomePage() {
   const [activeTab, setActiveTab] = useState<"curl" | "cli" | "verify">("curl");
@@ -149,10 +110,6 @@ export default function HookstrideHomePage() {
       setCopied(false);
     }
   };
-
-  const flexSummary = FLEX_PACKS.map(
-    (pack) => `${pack.credits / 1000}k/$${pack.priceUsd}`,
-  ).join(" · ");
 
   return (
     <PublicShell>
@@ -365,73 +322,7 @@ export default function HookstrideHomePage() {
           })}
         </section>
 
-        {/* Compact 4-Tier Pricing Preview */}
-        <section
-          id="pricing"
-          className="scroll-mt-24 space-y-6 border-t border-zinc-800/80 py-16"
-        >
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="space-y-1">
-              <span className="font-mono text-[11px] uppercase tracking-wider text-orange-400">
-                Credit billing
-              </span>
-              <h2 className="text-2xl font-semibold tracking-tight text-zinc-100">
-                No postpaid overage surprises.
-              </h2>
-              <p className="text-xs text-zinc-400">
-                Flex packs: {flexSummary}. See our{" "}
-                <Link href="/billing-policy" className="text-orange-400 hover:text-orange-300">billing policy</Link>.
-              </p>
-            </div>
-            <Link
-              href="/pricing"
-              className="inline-flex items-center gap-1 font-mono text-xs text-orange-400 hover:text-orange-300"
-            >
-              Open full pricing &amp; calculator
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-
-          <div
-            id="plan-comparison"
-            className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
-          >
-            {HOME_PLANS.map((tier) => (
-              <Link
-                key={tier.name}
-                href={tier.href}
-                className={`flex flex-col justify-between space-y-2 rounded-xl border p-5 transition-colors ${
-                  tier.highlight
-                    ? "border-orange-500/50 bg-[#141418] hover:border-orange-400"
-                    : "border-zinc-800/90 bg-[#111113] hover:border-zinc-700"
-                }`}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-zinc-100">
-                      {tier.name}
-                    </span>
-                    {tier.highlight && (
-                      <span className="rounded bg-orange-500/15 px-2 py-0.5 font-mono text-[10px] text-orange-300">
-                        Popular
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-baseline gap-1 font-mono text-2xl font-bold text-zinc-50">
-                    <span>{tier.price}</span>
-                    <span className="text-xs font-normal text-zinc-400">
-                      {tier.cadence}
-                    </span>
-                  </div>
-                  <p className="font-mono text-xs text-emerald-400">
-                    {tier.sub}
-                  </p>
-                  <p className="pt-1 text-xs text-zinc-400">{tier.note}</p>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </section>
+        <section id="pricing" className="space-y-6 py-16"><h2 className="text-3xl font-bold">Webhook pricing</h2><CatalogCards /><Link className="block text-orange-400" href="/pricing">Open full pricing →</Link></section>
       </main>
     </PublicShell>
   );

@@ -787,9 +787,7 @@ export default async function DocsPage() {
                 <Link className="guide-link" href="/billing-policy">billing policy</Link>.
                 Each v2 JSON payload may be at most 256 KiB per destination.
                 Invalid destinations or oversized payloads reject the request. When the allowance is
-                exhausted, the credit-hold contract allows the
-                whole eligible batch as a durable hold; otherwise the request
-                is rejected. See <a className="guide-link" href="#credit-metering">credit metering and continuity</a>.
+                exhausted, new requests may be rejected with HTTP 402 or 429. See <a className="guide-link" href="#credit-metering">credit metering and continuity</a>.
               </p>
               <p>
                 <strong>
@@ -1002,7 +1000,7 @@ export default async function DocsPage() {
           <div className="info-card">
             <h3>Exhaustion and durable held events</h3>
             <p>Already-funded deliveries continue according to their normal
-              delivery and safety policies even when credits run out. The v2 API can hold eligible new
+              delivery and safety policies even when credits run out. Production clients should expect new requests to be rejected with HTTP 402 or 429. The following DEV-only contract can place eligible new
               events into a bounded hold for up to 24 hours. New outbound single
               and fan-out callers must opt in to the additive held receipt by
               sending <code>X-Hookstride-Accept-Held-Events: 1</code>.
@@ -1010,7 +1008,7 @@ export default async function DocsPage() {
               instead of an unexpected held success. Signed inbound callbacks
               follow their verified provider contract and do not require the header.</p>
             <CodeBlock id="credit-hold-send-curl" copyLabel="Copy credit hold cURL example">{[
-              `curl -X POST '${baseUrl}/api/v2/events/'`,
+              `curl -X POST 'https://api-dev.hookstride.com/api/v2/events/'`,
               '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY"',
               "  -H 'Content-Type: application/json'",
               "  -H 'Idempotency-Key: order-1042-paid'",
@@ -1056,7 +1054,7 @@ Content-Type: application/json
                 new logical event.</li>
               <li><strong>400 or 413:</strong> invalid/too-large data or oversized
                 request body; correct the payload before submitting again.</li>
-              <li><strong>429:</strong> exhausted allowance, rate limit or hold
+              <li><strong>429:</strong> exhausted allowance, rate limit or DEV hold
                 capacity; honor Retry-After with backoff and reuse the original
                 Idempotency-Key for the same event.</li>
             </ul>

@@ -1,7 +1,7 @@
 const capabilities = [
   [
     "Sending and receiving",
-    "Send signed app events through a project API. Catalog of 100+ incoming source catalog plus custom HMAC verification and routing.",
+    "Send signed app events through a project API. Verify supported incoming signatures and route events.",
   ],
   [
     "Routing and fan-out",
@@ -21,7 +21,7 @@ const capabilities = [
   ],
   [
     "Replay and polling",
-    "Manual replay of eligible retained events; automatic recovery on paid plans and scoped polling streams.",
+    "Manual replay of eligible retained events. Check workspace availability for other recovery options.",
   ],
   [
     "Delivery logs and alerts",
@@ -33,43 +33,43 @@ const capabilities = [
   ],
   [
     "Pricing model",
-    "Free includes 50,000 credits/month; Flex starts at $5 prepaid, Team at $35, and Custom at $100 per month. No surprise postpaid overages.",
+    "See Pricing for current workspace allowances and offers.",
   ],
 ] as const;
 
 export const unifiedComparisonMatrix = [
   {
     capability: "Inbound & outbound",
-    hookstride: "Both in one workspace (100+ source catalog)",
+    hookstride: "Inbound sources and signed outbound delivery",
     svix: "Separate Dispatch & Ingest products",
     hookdeck: "Event Gateway (Outpost for outbound)",
     hook0: "Outbound-focused event delivery",
   },
   {
     capability: "Native source verification",
-    hookstride: "100+ source catalog + custom HMAC",
+    hookstride: "Provider-specific verification and custom HMAC",
     svix: "Ingest source verification",
     hookdeck: "Source verification rules",
-    hook0: "Custom ingestion endpoints",
+    hook0: "Client signature verification documented, hosted intake unverified",
   },
   {
     capability: "Routing & filtering",
     hookstride: "Event type, reference & JSON-field matching",
     svix: "Event type subscriptions",
     hookdeck: "Headers, body & query filters",
-    hook0: "Event type subscriptions",
+    hook0: "Event types and label filters",
   },
   {
     capability: "Recovery & replay",
-    hookstride: "Eligible retries, manual replay and Auto-Replay on paid plans",
+    hookstride: "Eligible retries and manual replay. Bulk replay requires Flex or Team.",
     svix: "Exponential backoff & bulk recovery",
     hookdeck: "Configurable retries & request replay",
     hook0: "Automatic retries & manual replay",
   },
   {
     capability: "Pull / polling streams",
-    hookstride: "Scoped cursor-based polling",
-    svix: "Stream product",
+    hookstride: "Check workspace availability",
+    svix: "Review polling endpoint support separately",
     hookdeck: "Push connections",
     hook0: "Push delivery",
   },
@@ -82,7 +82,7 @@ export const unifiedComparisonMatrix = [
   },
   {
     capability: "Pricing model",
-    hookstride: "Free + prepaid Flex / Team / Custom (no surprise postpaid overages)",
+    hookstride: "See Pricing for current offers",
     svix: "Tiered monthly base + metered usage",
     hookdeck: "Tiered monthly base + usage",
     hook0: "Open-source / hosted plans",
@@ -137,17 +137,17 @@ export const competitorComparisons = [
     description:
       "Compare Hookstride and Hook0 on outbound delivery, incoming source verification, routing, and replay.",
     intro:
-      "Compare Hookstride’s bidirectional webhook platform with Hook0’s open-source and hosted outbound webhook service.",
+      "Compare Hookstride’s bidirectional webhook platform with Hook0’s self-hosted and managed outbound webhook service.",
     rows: [
       "Focused primarily on outbound application webhooks.",
-      "Subscriptions filter outbound events by event type.",
+      "Subscriptions filter outbound events by event type and labels.",
       "Structured payload formatting for outbound events.",
       "Signed outbound deliveries with webhook secrets.",
       "Automatic retries for failed outbound deliveries.",
       "Manual replay of retained events.",
       "Delivery attempt logs and event inspection.",
       "CLI and API tooling for sending and testing events.",
-      "Open-source self-hosting or hosted subscription plans.",
+      "Self-hosted under SSPL-1.0 or managed cloud with paid overages.",
     ],
   },
 ] as const;
