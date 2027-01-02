@@ -18,6 +18,7 @@ from apps.alerts.channels import available_channels
 from apps.alerts.credits import PLAN_CODE, credit_offer, credit_snapshot
 from apps.alerts.entitlements import paid_alert_plan
 from apps.alerts.models import NotificationCreditPack
+from apps.billing.catalog_api import usd_list_catalog
 from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.plan_policy import FEATURE_PLANS, active_project_limits
 from apps.billing.purchase_terms import (
@@ -211,6 +212,10 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     ),
                 },
                 "plans": plans,
+                # List prices remain available even if the checkout provider
+                # is offline. Historical settlement terms stay untouched.
+                **({"usd_list_catalog": usd_list_catalog(free_quota)}
+                   if request.path.startswith("/control/v2/") and production_quote_scope() else {}),
                 # The standard offer is independent of the current workspace allowance.
                 "free_monthly_event_quota": (
                     free_quota if type(free_quota) is int and free_quota > 0 else None

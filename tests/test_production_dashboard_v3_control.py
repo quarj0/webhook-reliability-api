@@ -272,6 +272,12 @@ def test_allowance_receipt_is_display_only_and_never_creates_source_usage(scope,
     gen=transport(monkeypatch,scope,body)
     calls=next(gen)
     try:
+        baseline = scope[-1].get(route(scope, "usage/")).json()["allowance"]
+        assert baseline["workspace_allowance_observation_version"] == 1
+        assert baseline["workspace_allowance_live"] is None
+        assert baseline["workspace_allowance_calendar_used"] == 2
+        assert baseline["workspace_flex_credits_remaining"] is None
+        assert not calls
         response=scope[-1].get(route(scope,"allowance/"))
         assert response.status_code==200,response.data
         data=response.json()["allowance"]

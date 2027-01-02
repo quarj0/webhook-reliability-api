@@ -707,10 +707,9 @@ def production_quote_scope():
         return settings.HOOKSTRIDE_FRONTEND_ORIGIN == PRODUCTION_CHECKOUT_ORIGIN
     # The production env template historically left the frontend origin empty.
     # Never infer a payment callback from Host, Origin or forwarded headers.
-    key = settings.PAYSTACK_SECRET_KEY
+    # List pricing is independent of provider availability. The quote and
+    # payment endpoints still enforce transport, host and live credentials.
     return (
-        os.getenv("HOOKSTRIDE_BILLING_USD_CUTOVER") == "standard-v2"
-        and not settings.DEBUG
+        not settings.DEBUG
         and set(hosts) <= {"api.hookstride.com", "localhost", "127.0.0.1", "[::1]"}
-        and key.startswith("sk_live_") and bool(key[8:].strip())
     )

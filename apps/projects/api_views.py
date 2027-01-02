@@ -214,7 +214,15 @@ class ProjectUsageView(ControlPlaneAuthenticatedView):
             "-period_start"
         )[:12]
         subscription = getattr(project, "subscription", None)
-        allowance = usage_snapshot(project, current=current)
+        # Advertise the dedicated live allowance read without doing private
+        # network I/O on every dashboard inventory request. This baseline
+        # contains persisted observations only, never a live confirmation.
+        allowance = usage_snapshot(
+            project, current=current,
+            observation_period=(
+                current.period_start if request.path.startswith("/control/v2/") else None
+            ),
+        )
         context = {"allowance": allowance}
         return Response(
             {

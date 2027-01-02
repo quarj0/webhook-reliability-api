@@ -16,6 +16,8 @@ const root='/control/v2/projects/'+project+'/';
 const destination={id:endpoint,name:'Receiver',url:'https://receiver.example.test/hook',is_active:true};
 const sourceRow={id:source,name:'Fixture source',provider:'custom',routing:'rules',is_active:true,advanced_conditions:true,runtime:'go'};
 let role='developer',version=1,current=null,ack=false,wrongScope=false,environment='production',sourceActive=true,sourceDeleted=false,largeInventory=false,limited=false,inventoryScope='valid',modernPolicy=false;
+let sourceScope='valid';
+const receipt=scope=>scope==='missing'?{}:{project_id:scope==='wrong'?account:project};
 const writes=[];
 const revision=()=>`2026-12-21T02:00:0${version}.123456+00:00`;
 const publication=()=>({id:source,is_active:sourceActive,revision:revision(),state:ack?(sourceActive?'active':'paused'):'pending',acknowledged:ack});
@@ -36,7 +38,7 @@ const fixture=createServer(async(req,res)=>{
       primary,
     ]:[primary];
     const matched=selected?all.filter(row=>row.id===selected):all;
-    return send(200,{project_id:project,sources:matched.slice(offset,offset+limit),count:matched.length,limit,offset,
+    return send(200,{...receipt(sourceScope),sources:matched.slice(offset,offset+limit),count:matched.length,limit,offset,
       ...(modernPolicy?{connection_count_policy:{unlimited:true,commercial_limit:null,default_forwarding:false}}:limited?{connection_count_policy:{unlimited:false,commercial_limit:2,default_forwarding:false}}:largeInventory?{connection_count_policy:{unlimited:true,commercial_limit:null,default_forwarding:true}}:{})});
   }
   if(url.pathname===root+'incoming/routes/'&&req.method==='GET'){
@@ -52,7 +54,7 @@ const fixture=createServer(async(req,res)=>{
     assert.ok(limit>=1&&limit<=100,'route lookup must remain bounded');
     const selected=url.searchParams.get('route_id');
     const matched=current&&(!selected||current.id===selected)?[current]:[];
-    return send(200,{project_id:project,routes:matched.slice(offset,offset+limit),count:matched.length,limit,offset});
+    return send(200,{...receipt(inventoryScope),routes:matched.slice(offset,offset+limit),count:matched.length,limit,offset});
   }
   let raw='';for await(const c of req)raw+=c;
   const data=raw?JSON.parse(raw):{};writes.push({method:req.method,path:url.pathname,data});
@@ -108,7 +110,21 @@ try{
   assert.equal((await live.json()).sources[0].id,source);
   inventoryScope='wrong';assert.equal((await fetch(liveUrl,{headers})).status,503);
   inventoryScope='missing';assert.equal((await fetch(liveUrl,{headers})).status,503);
-  inventoryScope='valid';modernPolicy=false;
+  const routingStatus=async()=> (await fetch(url+'?project='+project,{headers})).status;
+  for(const scope of ['missing','wrong']){
+    inventoryScope=scope;
+    assert.equal(await routingStatus(),503);
+    inventoryScope='valid';
+    sourceScope=scope;
+    assert.equal(await routingStatus(),503);
+    assert.equal((await post(create)).status,503);
+    sourceScope='valid';
+  }
+  assert.equal(await routingStatus(),200);
+  modernPolicy=false;
+  inventoryScope=sourceScope='missing';
+  assert.equal(await routingStatus(),200);
+  inventoryScope=sourceScope='valid';
 
   environment='testing';assert.equal((await fetch(url+'?project='+project,{headers})).status,503);environment='production';
   role='viewer';assert.equal((await post(create)).status,403);role='developer';
@@ -123,6 +139,14 @@ try{
   assert.equal((await (await post(status)).json()).acknowledged,false);
   ack=true;assert.equal((await (await post(status)).json()).acknowledged,true);ack=false;
   const edit={action:'edit',project_id:project,route_id:route,expected_revision:revision(),event_pattern:'invoice.*',conditions:{},is_active:true};
+  modernPolicy=true;
+  const beforeEdit=writes.length;
+  for(const scope of ['missing','wrong']){
+    inventoryScope=scope;
+    assert.equal((await post(edit)).status,503);
+  }
+  assert.equal(writes.length,beforeEdit);
+  inventoryScope='valid';modernPolicy=false;
   res=await post(edit);assert.equal(res.status,202);data=await res.json();assert.equal(data.route.event_pattern,'invoice.*');
   assert.equal((await post(edit)).status,409);
   assert.equal((await (await post(status)).json()).superseded,true);

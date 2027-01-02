@@ -217,12 +217,14 @@ func main() {
 		previewAuthorization = (postgresStore{ingressReader}).authorizeDeliveryPreview
 	}
 	var dashboardV3 productionDashboardV3Reader
+	var replays dashboardReplayStore
 	var metricsStore deliveryMetricsStore = newCachedDeliveryMetrics(postgresStore{metrics})
 	if productionIngress {
 		// The aggregate itself reauthenticates. Do not reuse an owner-only
 		// cached project query with the restricted login.
 		metricsStore = postgresStore{metrics}
 		dashboardV3 = postgresStore{metrics}
+		replays = postgresStore{writer}
 	}
 	srv := http.Server{
 		Addr: listen,
@@ -233,6 +235,7 @@ func main() {
 			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: metricsStore,
 			dashboardV3:          dashboardV3,
+			replays:              replays,
 			admission:            admission,
 			destinationHealthReader: postgresStore{metrics},
 			recoveryNoticeReader: postgresStore{metrics},

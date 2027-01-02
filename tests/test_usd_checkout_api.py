@@ -211,12 +211,13 @@ class UsdCheckoutTests(TestCase):
     @patch(f"{API}._paystack", return_value={
         "authorization_url": "https://checkout.paystack.com/mock",
     })
-    @patch.dict("os.environ", {"HOOKSTRIDE_BILLING_USD_CUTOVER": "standard-v2"})
     def test_canonical_production_without_origin_pins_catalog_and_callback(self, provider):
         self.client = APIClient(HTTP_HOST="api.hookstride.com")
         self.client.force_authenticate(self.owner)
         self.url = self.url.replace("/v1/", "/v2/")
         catalog = self.client.get("/control/v2/billing/catalog/", secure=True).json()
+        billing = self.client.get(f"{self.url}/", secure=True).json()
+        self.assertEqual(billing["usd_list_catalog"], catalog)
         packs = [(25_000, 500), (100_000, 1250), (250_000, 2450), (1_000_000, 6200)]
         self.assertEqual(catalog["flex_packs"], [
             {"credits_per_purchase": units, "amount_minor": cents} for units, cents in packs
@@ -243,16 +244,21 @@ class UsdCheckoutTests(TestCase):
         DEBUG=False, ALLOWED_HOSTS=["api.hookstride.com"],
         HOOKSTRIDE_FRONTEND_ORIGIN="", PAYSTACK_SECRET_KEY="sk_live_fixture_never_sent",
     )
-    @patch.dict("os.environ", {"HOOKSTRIDE_BILLING_USD_CUTOVER": "standard-v2"})
     def test_origin_default_is_restricted_to_isolated_live_billing(self):
         from apps.billing.views import production_quote_scope
 
         for value in ("", "1", "STANDARD-V2"):
             with patch.dict("os.environ", {"HOOKSTRIDE_BILLING_USD_CUTOVER": value}):
-                self.assertFalse(production_quote_scope())
+                self.assertTrue(production_quote_scope())
+        for key in ("sk_test_fixture", ""):
+            with override_settings(PAYSTACK_SECRET_KEY=key):
+                self.assertTrue(production_quote_scope())
+                client = APIClient(HTTP_HOST="api.hookstride.com")
+                client.force_authenticate(self.owner)
+                path = self.url.replace("/v1/", "/v2/")
+                self.assertEqual(client.get(f"{path}/usd-quote/", secure=True).status_code, 403)
         for change in (
-            {"DEBUG": True}, {"PAYSTACK_SECRET_KEY": "sk_test_fixture"},
-            {"PAYSTACK_SECRET_KEY": ""}, {"HOOKSTRIDE_FRONTEND_ORIGIN": "https://other.example"},
+            {"DEBUG": True}, {"HOOKSTRIDE_FRONTEND_ORIGIN": "https://other.example"},
             {"ALLOWED_HOSTS": ["api.hookstride.com", "other.example"]},
         ):
             with self.subTest(change=change), override_settings(**change):
