@@ -16,7 +16,7 @@ from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import BillingRecord, ProjectSubscription
-from config.billing_catalog import preserves_staging_legacy_settlement
+from config.billing_catalog import PRODUCTION_CHECKOUT_ORIGIN, preserves_staging_legacy_settlement
 
 from .continuity_pricing import FLEX_PACKAGES, TEAM_BASE_CENTS, TEAM_INCLUDED_UNITS
 from .control_api import _owner
@@ -29,7 +29,7 @@ from .renewal import (
 )
 from .usd_fx import FX_ATTRIBUTION_URL, FX_NAME, observed_rate
 from .usd_pricing import UsdOffer, preview_settlement
-from .views import PRODUCTION_CHECKOUT_ORIGIN, _paystack, _plan_catalog, production_quote_scope
+from .views import _paystack, _plan_catalog, production_quote_scope
 from .workspace_entitlements import lock_workspace
 
 QUOTE_VALIDITY = timedelta(minutes=10)

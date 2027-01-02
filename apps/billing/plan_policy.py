@@ -113,3 +113,28 @@ def active_project_limits():
 # quotas are not defined by this feature package and are never inferred.
 ENTERPRISE_CONTRACT_FEATURES = frozenset({"saml_sso", "mtls"})
 CUSTOMER_PORTAL_PLANS = frozenset({"flex", "team", "custom"})
+
+
+def commercial_features(plan):
+    tier = "team" if plan == "custom" else plan
+    return {
+        **{key: tier in plans for key, plans in FEATURE_PLANS.items()},
+        "customer_portal": plan in CUSTOMER_PORTAL_PLANS,
+        "white_label_portal": plan in CUSTOMER_PORTAL_PLANS,
+        "automatic_replay": auto_replay_plan_limits(plan).max_replays_per_event > 0,
+        "scheduled_replay": AUTO_REPLAY_SCHEDULED in auto_replay_plan_limits(plan).triggers,
+        "mtls": tier in ("flex", "team"),
+        "saml_sso": tier == "team",
+        "audit_export": tier == "team",
+        "priority_support": tier == "team",
+        "manual_replay": True,
+        "signed_delivery": True,
+        "automatic_retries": True,
+        "delivery_logs": True,
+        "email_alerts": True,
+        "local_forwarding": True,
+        "polling_streams": True,
+        "team_invitations": tier in ("flex", "team"),
+        "custom_portal_domain": tier == "team",
+        "portal_domain_addon": tier == "flex",
+    }

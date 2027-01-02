@@ -240,7 +240,8 @@ test('live standard key lifecycle uses backend responses and never stores the se
   await expect(page.getByRole('checkbox',{name:/events:write/})).toBeDisabled();
   await expect(page.getByRole('checkbox',{name:/Full project access/})).toBeChecked();
   await expect(page.getByRole('checkbox',{name:/Full project access/})).toBeDisabled();
-  await expect(page.getByText('Send webhook events',{exact:true})).toBeVisible();
+  await expect(page.getByText('Send webhook events',{exact:true})).toHaveCount(0);
+  await expect(page.getByText('events:write',{exact:true})).toBeVisible();
   await expect(page.getByText('Send events',{exact:true})).toBeVisible();
   await expect(page.getByText('webhooks:write',{exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Done',exact:true}).click();
@@ -699,10 +700,12 @@ test('Production source setup uses only authenticated project capabilities', asy
   const add = page.getByRole('button',{name:'New Source', exact:true});
   await add.click();
   const dialog = page.getByRole('dialog',{name:'Create Inbound Webhook Source'});
-  const provider = dialog.getByRole('combobox',{name:'Provider'});
+  await dialog.getByRole('button',{name:'Provider',exact:true}).click();
+  const provider = page.getByRole('listbox',{name:'Provider'});
   await expect(provider.getByRole('option',{name:'Checkout.com',exact:true})).toHaveCount(1);
   await expect(provider.getByRole('option',{name:'Sumsub',exact:true})).toHaveCount(1);
   await expect(provider.getByRole('option',{name:/Braintree|Medusa Cloud|GitBucket/})).toHaveCount(0);
+  await provider.getByRole('option',{name:'Checkout.com',exact:true}).click();
   await dialog.getByLabel('Source Display Name').fill('Fixture Checkout source');
   await dialog.getByLabel('Provider Signing Secret').fill(secret);
   await dialog.getByRole('button',{name:'Provision Source URL'}).click();

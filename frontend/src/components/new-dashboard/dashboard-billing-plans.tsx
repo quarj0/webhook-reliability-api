@@ -7,7 +7,7 @@ import { DisplayPrice } from "@/components/display-currency";
 import { parseUsdCatalog } from "@/lib/public-billing-catalog";
 import { formatMoney } from "@/lib/display-currency";
 import type { BillingResponse } from "@/lib/console-entities";
-import { flexBalance, validUnits } from "@/lib/dashboard-allowance";
+import { allowanceRemaining, flexBalance, validUnits } from "@/lib/dashboard-allowance";
 import type { useSandboxCheckout } from "../usd-sandbox-checkout";
 
 const labels = { free: "Free", flex: "Flex", team: "Team" } as const;
@@ -51,6 +51,7 @@ export function DashboardBillingPlans({
   const effectivePlan = snapshot.commercial_plan ?? allowance?.effective_plan ?? snapshot.subscription.plan_code;
   const managed = effectivePlan === "custom";
   const catalog = parseUsdCatalog(snapshot.usd_list_catalog);
+  const remaining = allowanceRemaining(allowance);
   const freeCount = validUnits(snapshot.free_monthly_event_quota) && snapshot.free_monthly_event_quota > 0
     ? snapshot.free_monthly_event_quota : null;
   const flex = snapshot.plans.flex;
@@ -119,6 +120,10 @@ export function DashboardBillingPlans({
                   + (isFlex ? " event credits" : code === "free" ? " events / month" : " events / period")
                 : "Allowance not reported"}
             </p>
+            {current && allowance?.effective_plan === code && allowance.allowance_type === "monthly" &&
+              remaining !== null && <p className="text-xs text-zinc-400">
+                <span className="font-mono">{remaining.toLocaleString("en-US")}</span> events remaining
+              </p>}
             {checkoutMode === "legacy" && !catalog && plan?.description && <p className="text-xs text-zinc-400">{plan.description}</p>}
             {featureEntries.length > 0 && <ul className="space-y-1.5 pt-2 text-xs text-zinc-400" aria-label={label + " plan features"}>
               {featureEntries.map(key => <li key={key} className="flex items-start gap-2">

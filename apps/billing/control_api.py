@@ -20,7 +20,7 @@ from apps.alerts.entitlements import paid_alert_plan
 from apps.alerts.models import NotificationCreditPack
 from apps.billing.catalog_api import usd_list_catalog
 from apps.billing.go_escrow_balances import outstanding_flex_credits
-from apps.billing.plan_policy import FEATURE_PLANS, active_project_limits
+from apps.billing.plan_policy import active_project_limits, commercial_features
 from apps.billing.purchase_terms import (
     FLEX_MAX_BUNDLES_PER_CHECKOUT,
     flex_bundle_limit,
@@ -57,7 +57,6 @@ from apps.controlplane.models import (
     ProjectSubscription,
     WorkspaceAuditEvent,
 )
-from apps.destinations.auto_replay import AUTO_REPLAY_PLANS
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.ingress.route_conditions import legacy_advanced_route_plan_available
 from apps.webhooks.allowances import usage_snapshot
@@ -224,13 +223,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                 "flex_max_bundles_per_checkout": flex_bundle_limit(plans.get("flex")),
                 "resource_limits": _resource_limits_catalog(),
                 "plan_feature_catalog": {
-                    plan: {
-                        **{
-                            feature: plan in included
-                            for feature, included in FEATURE_PLANS.items()
-                        },
-                        "automatic_replay": plan in AUTO_REPLAY_PLANS,
-                    }
+                    plan: commercial_features(plan)
                     for plan in ("free", "flex", "team")
                 },
                 "plan_quote_verification": True,

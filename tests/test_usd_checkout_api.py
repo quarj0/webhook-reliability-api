@@ -218,6 +218,11 @@ class UsdCheckoutTests(TestCase):
         catalog = self.client.get("/control/v2/billing/catalog/", secure=True).json()
         billing = self.client.get(f"{self.url}/", secure=True).json()
         self.assertEqual(billing["usd_list_catalog"], catalog)
+        features = billing["plan_feature_catalog"]
+        self.assertTrue(features["free"]["polling_streams"])
+        self.assertTrue(features["flex"]["bulk_replay"])
+        self.assertFalse(features["flex"]["scheduled_replay"])
+        self.assertTrue(features["team"]["scheduled_replay"])
         packs = [(25_000, 500), (100_000, 1250), (250_000, 2450), (1_000_000, 6200)]
         self.assertEqual(catalog["flex_packs"], [
             {"credits_per_purchase": units, "amount_minor": cents} for units, cents in packs
