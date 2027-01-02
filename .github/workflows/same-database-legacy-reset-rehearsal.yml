@@ -1,12 +1,12 @@
 name: Same existing database legacy reset rehearsal
 on:
   push:
-    branches: [review/same-database-legacy-reset, review/release2-clean-launch-main-batch-20261226]
+    branches: [review/same-database-legacy-reset, review/release2-clean-launch-main-batch-20261226, review/legacy-rls-reset-guard-20261226]
 permissions:
   contents: read
 jobs:
   synthetic:
-    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/review/same-database-legacy-reset' || github.ref == 'refs/heads/review/release2-clean-launch-main-batch-20261226')
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/review/same-database-legacy-reset' || github.ref == 'refs/heads/review/release2-clean-launch-main-batch-20261226' || github.ref == 'refs/heads/review/legacy-rls-reset-guard-20261226')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     services:

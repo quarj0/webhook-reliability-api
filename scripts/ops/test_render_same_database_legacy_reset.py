@@ -46,3 +46,13 @@ def test_unreviewed_reset_refused(field):
     values[field] = "invalid'; DROP DATABASE hookstride; --"
     with pytest.raises(ValueError):
         renderer.render("reset", **values)
+
+def test_exact_owner_rls_profile_is_checked_twice_not_altered():
+    sql = renderer.render("reset", **args())
+    assert len(renderer.RLS_TABLES) == 27
+    assert set(renderer.RLS_TABLES) <= set(renderer.TABLES)
+    assert sql.count("AND policies=0 AND row_security_tables=27 AND forced_rls_tables=0") == 2
+    assert sql.count("AND enabled_rls_tables=expected_rls_tables") == 2
+    assert "FILTER (WHERE relrowsecurity AND NOT relforcerowsecurity)" in sql
+    assert "ALTER TABLE" not in sql
+    assert "DISABLE ROW LEVEL SECURITY" not in sql

@@ -28,6 +28,45 @@ cd "$LEGACY_ROOT"
 "$FIXTURE_PYTHON" -B manage.py shell -c 'from apps.webhooks.models import Account; Account.objects.create(name="synthetic",slug="synthetic")' >/dev/null
 "${psql[@]}" -d hookstride -q -c 'GRANT SELECT ON public.webhooks_account TO fixture_backup'
 python3 -B "$renderer" --mode inventory > "$FIXTURE_TMP/inventory.sql"
+# The owner-installed legacy RLS hardening was not in archived migrations.
+# A clean migration fixture before these exact flags is NOT the live profile.
+"${psql[@]}" -d hookstride -f "$FIXTURE_TMP/inventory.sql" > "$FIXTURE_TMP/no-rls.log" 2>&1
+python3 - "$FIXTURE_TMP/no-rls.log" <<'PY'
+import json,sys
+d=json.loads(next(x.split("HOOKSTRIDE_LEGACY_RESET_INVENTORY:",1)[1]
+                  for x in open(sys.argv[1]) if "HOOKSTRIDE_LEGACY_RESET_INVENTORY:" in x))
+assert d["expected_scope_matches"] is False and d["row_security_tables"] == 0
+PY
+# Only the disposable fixture is changed to reproduce the observed live roster.
+"${psql[@]}" -d hookstride -q <<'SQL'
+ALTER TABLE public.auth_group ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.auth_group_permissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.auth_permission ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.auth_user ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.auth_user_groups ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.auth_user_user_permissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.controlplane_accountmembership ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.controlplane_controltoken ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.controlplane_externalconsumeridentity ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.controlplane_projectsubscription ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.controlplane_subscriptionevent ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.django_admin_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.django_content_type ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.django_migrations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.django_session ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ingress_eventroute ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ingress_incomingdelivery ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ingress_incomingmessage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ingress_incomingsource ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.ingress_referencebinding ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.webhooks_account ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.webhooks_apikey ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.webhooks_deliveryattempt ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.webhooks_endpoint ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.webhooks_event ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.webhooks_project ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.webhooks_usagemonthly ENABLE ROW LEVEL SECURITY;
+SQL
 "${psql[@]}" -d hookstride -f "$FIXTURE_TMP/inventory.sql" > "$FIXTURE_TMP/inventory.log" 2>&1 || { cat "$FIXTURE_TMP/inventory.log"; exit 1; }
 grep HOOKSTRIDE_LEGACY_RESET_INVENTORY "$FIXTURE_TMP/inventory.log"
 python3 - "$FIXTURE_TMP/inventory.log" <<'PY' > "$FIXTURE_TMP/pins.txt"
@@ -35,6 +74,8 @@ import json,sys
 line=next(x for x in open(sys.argv[1]) if "HOOKSTRIDE_LEGACY_RESET_INVENTORY:" in x)
 d=json.loads(line.split("HOOKSTRIDE_LEGACY_RESET_INVENTORY:",1)[1])
 assert d["expected_scope_matches"] and d["other_client_sessions"]==0
+assert d["row_security_tables"]==27 and d["forced_rls_tables"]==0
+assert d["exact_rls_profile_matches"] and d["policies"]==0
 print(d["cluster_pin_sha256"]);print(d["catalog_sha256"]);print(d["app_object_owner_oid"])
 PY
 mapfile -t pins < "$FIXTURE_TMP/pins.txt"
@@ -51,6 +92,33 @@ fi
 backup=$(sha256sum "$FIXTURE_TMP/fake-only.dump" | cut -d ' ' -f1)
 grep -vE '^[0-9]+;[[:space:]]+[0-9]+[[:space:]]+[0-9]+[[:space:]]+SCHEMA[[:space:]]+-[[:space:]]+public[[:space:]]' "$FIXTURE_TMP/full.list" > "$FIXTURE_TMP/restore.list"
 python3 -B "$renderer" --mode reset --cluster-pin "${pins[0]}" --catalog-sha "${pins[1]}" --owner-oid "${pins[2]}" --backup-sha "$backup" --proof-sha "$(printf 'synthetic-only proof'|sha256sum|cut -d ' ' -f1)" --confirm owner-approved-reset-only-exact-hookstride-test-tables-after-restored-backup --fence owner-verified-all-old-ingress-writers-and-restarts-fenced > "$FIXTURE_TMP/reset.sql"
+# Refuse the same RLS count on a different table, as well as FORCE or a policy.
+"${psql[@]}" -d hookstride -q <<'SQL'
+ALTER TABLE public.webhooks_account DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.support_supportticket ENABLE ROW LEVEL SECURITY;
+SQL
+if "${psql[@]}" -d hookstride -f "$FIXTURE_TMP/reset.sql" >"$FIXTURE_TMP/rls-swap-refusal.log" 2>&1; then
+    echo 'ERROR same-count but wrong RLS roster accepted'; exit 1
+fi
+test "$("${psql[@]}" -d hookstride -Atc 'SELECT count(*) FROM public.webhooks_account')" = 1
+"${psql[@]}" -d hookstride -q <<'SQL'
+ALTER TABLE public.support_supportticket DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.webhooks_account ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.webhooks_account FORCE ROW LEVEL SECURITY;
+SQL
+if "${psql[@]}" -d hookstride -f "$FIXTURE_TMP/reset.sql" >"$FIXTURE_TMP/force-rls-refusal.log" 2>&1; then
+    echo 'ERROR forced RLS accepted'; exit 1
+fi
+test "$("${psql[@]}" -d hookstride -Atc 'SELECT count(*) FROM public.webhooks_account')" = 1
+"${psql[@]}" -d hookstride -q <<'SQL'
+ALTER TABLE public.webhooks_account NO FORCE ROW LEVEL SECURITY;
+CREATE POLICY synthetic_policy ON public.webhooks_account USING (false);
+SQL
+if "${psql[@]}" -d hookstride -f "$FIXTURE_TMP/reset.sql" >"$FIXTURE_TMP/policy-refusal.log" 2>&1; then
+    echo 'ERROR extra policy accepted'; exit 1
+fi
+test "$("${psql[@]}" -d hookstride -Atc 'SELECT count(*) FROM public.webhooks_account')" = 1
+"${psql[@]}" -d hookstride -q -c 'DROP POLICY synthetic_policy ON public.webhooks_account'
 "${psql[@]}" -d hookstride -q -c 'CREATE TABLE public.unrelated_fixture(id integer)'
 if "${psql[@]}" -d hookstride -f "$FIXTURE_TMP/reset.sql" >"$FIXTURE_TMP/refusal.log" 2>&1; then echo 'ERROR extra table reset accepted'; exit 1; fi
 test "$("${psql[@]}" -d hookstride -Atc 'SELECT count(*) FROM public.webhooks_account')" = 1
@@ -93,5 +161,7 @@ import json,sys
 line=next(x for x in open(sys.argv[1]) if "HOOKSTRIDE_LEGACY_RESET_INVENTORY:" in x)
 d=json.loads(line.split("HOOKSTRIDE_LEGACY_RESET_INVENTORY:",1)[1])
 assert d["expected_scope_matches"] and d["catalog_sha256"] == sys.argv[2]
+assert d["exact_rls_profile_matches"] and d["row_security_tables"]==27
+assert d["forced_rls_tables"]==0 and d["policies"]==0
 print("PASS: exact archived 4552257 catalog, unrelated table refusal, atomic 51-table RESTRICT reset same OID, full custom restore original owner/ACL/catalog and synthetic data")
 PY
