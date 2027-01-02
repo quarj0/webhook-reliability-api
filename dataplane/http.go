@@ -21,6 +21,8 @@ type ingressStore interface {
 }
 
 type api struct {
+	previews                *previewHub
+	previewStore            *postgresStore
 	sources                 map[string]inboundSource
 	managedSources          *managedInboundSources
 	publicManagedIngress    bool
@@ -41,6 +43,9 @@ type api struct {
 
 func (a api) routes() http.Handler {
 	mux := http.NewServeMux()
+	if a.previews != nil && a.previewStore != nil && a.previewAuthorization != nil && a.managedSources != nil {
+		mux.HandleFunc("POST /internal/v2/local-preview/{$}", bounded(make(chan struct{}, 8), a.localPreview))
+	}
 	health := runtimeHealth()
 	if len(a.sources) > 0 || a.managedSources != nil {
 		receive := bounded(make(chan struct{}, 8), a.receiveInbound)

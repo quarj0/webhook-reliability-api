@@ -179,9 +179,11 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
             return Response(go_history.event_page(request, project, page_size))
         queryset = _filtered_events(request, project)
         page = paginator.paginate_queryset(queryset, request, view=self)
-        return paginator.get_paginated_response(
-            SafeEventListSerializer(page, many=True).data
-        )
+        results = SafeEventListSerializer(page, many=True).data
+        if request.path.startswith("/control/v2/"):
+            for item, event in zip(results, page, strict=True):
+                item["transport"] = event.endpoint.transport
+        return paginator.get_paginated_response(results)
 
 
 class ProjectEventDetailView(ControlPlaneAuthenticatedView):
@@ -198,7 +200,10 @@ class ProjectEventDetailView(ControlPlaneAuthenticatedView):
             pk=event_id,
             endpoint__project=project,
         )
-        return Response(SafeEventDetailSerializer(event).data)
+        data = SafeEventDetailSerializer(event).data
+        if request.path.startswith("/control/v2/"):
+            data["transport"] = event.endpoint.transport
+        return Response(data)
 
 
 def _csv_safe(value):

@@ -72,6 +72,7 @@ def test_inventory_scope_pagination_counts_and_unknown_managed_volume(fixture):
         response=client.get(path(fixture,"sources/?sort=volume&limit=1"))
     assert response.status_code==200,response.data
     data=response.json()
+    assert data["source_creation_supported"] is True
     assert response["Cache-Control"]=="private, no-store"
     assert data["count"]==2 and data["provider_counts"]=={"custom":2}
     assert data["sources"][0]["id"]==str(fixture[5].pk)

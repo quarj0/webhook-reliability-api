@@ -100,6 +100,84 @@ class LocalForwardingTests(APITestCase):
         self.assertEqual(self.ingest(0).status_code, 200)  # old replay never reaches preview
         self.assertEqual(LocalForwardingDelivery.objects.count(), 1)
 
+    @override_settings(
+        GO_DASHBOARD_ORIGIN="http://private.example.test",
+        GO_DASHBOARD_READ_TOKEN="whdr_" + "a" * 64,
+        SECRET_KEY="test-only-local-preview-" * 4,
+    )
+    def test_signed_go_preview_rejects_cross_source_event(self):
+        import base64
+
+        import httpx
+
+        from apps.destinations.studio_trust import studio_signer
+
+        type(self.project).objects.filter(pk=self.project.pk).update(
+            django_admission_epoch=uuid.uuid4()
+        )
+        IncomingSource.objects.filter(pk=self.source.pk).update(go_managed=True)
+
+        def handle(request):
+            self.assertEqual(request.url.path, "/internal/v2/local-preview/")
+            signature = base64.urlsafe_b64decode(request.headers["X-Preview-Signature"] + "==")
+            studio_signer()[1].public_key().verify(
+                signature, b"hookstride:local-preview:v1\x00" + request.content
+            )
+            command = json.loads(request.content)
+            self.assertEqual(command["project"], str(self.project.pk))
+            self.assertEqual(command["source"], str(self.source.pk))
+            data = {"started": True}
+            if command["action"] == "poll":
+                data = {"events": [{"event": {
+                    "id": str(uuid.uuid4()), "source_id": str(uuid.uuid4()),
+                    "received_at": timezone.now().isoformat(), "type": "test",
+                    "data": {"other": "never-return-this"},
+                }, "attempt": 1}]}
+            return httpx.Response(200, json=data, headers={"X-Hookstride-Data-Plane": "go"})
+
+        with httpx.Client(transport=httpx.MockTransport(handle)) as client, patch(
+            "apps.ingress.go_preview._client", client
+        ):
+            response = self.poll(self.start())
+            self.assertEqual(response.status_code, 503)
+            self.assertNotIn("never-return-this", str(response.data))
+
+    @patch("apps.ingress.forwarding_api.preview_command")
+    def test_go_preview_uses_bound_session_and_ends_on_transport_change(self, command):
+        type(self.project).objects.filter(pk=self.project.pk).update(
+            django_admission_epoch=uuid.uuid4()
+        )
+        IncomingSource.objects.filter(pk=self.source.pk).update(go_managed=True)
+        session = self.start()
+        self.assertEqual(command.call_args.args[2], "start")
+        self.assertEqual(self.client.get(self.base).data["sessions"][0]["id"], session)
+        command.return_value = {"events": []}
+        self.assertEqual(self.poll(session).data, {"events": []})
+        self.assertEqual(command.call_args.args[2], "poll")
+        command.return_value = {"acknowledged": True}
+        self.assertEqual(self.post(session, f"events/{uuid.uuid4()}/ack").status_code, 200)
+        self.assertEqual(command.call_args.args[2], "ack")
+        IncomingSource.objects.filter(pk=self.source.pk).update(go_managed=False)
+        self.assertEqual(self.poll(session).status_code, 404)
+        self.assertEqual(self.post(session, "revoke").status_code, 200)
+        self.assertEqual(command.call_args.args[2], "revoke")
+
+    def test_existing_session_cannot_read_after_source_moves_to_go(self):
+        session = self.start()
+        self.assertEqual(self.ingest().status_code, 200)
+        delivery = LocalForwardingDelivery.objects.get(session_id=session)
+        IncomingSource.objects.filter(pk=self.source.pk).update(go_managed=True)
+        self.assertEqual(self.poll(session).status_code, 404)
+        self.assertEqual(
+            self.post(session, f"events/{delivery.message_id}/ack").status_code, 404,
+        )
+        self.assertEqual(self.client.get(self.base).data["sessions"], [])
+        self.assertEqual(self.create().status_code, 404)
+        # Authorized creator can still terminate the now-unavailable session.
+        self.assertEqual(self.post(session, "revoke").status_code, 200)
+        delivery.refresh_from_db()
+        self.assertIsNone(delivery.acknowledged_at)
+
     def test_invalid_signature_never_enters_queue(self):
         session = self.start()
         self.assertEqual(self.ingest(valid=False).status_code, 401)

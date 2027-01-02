@@ -3,6 +3,7 @@
 import { Check, CreditCard } from "lucide-react";
 import type { ReactNode } from "react";
 import { apiIntakeLabel, intakeScope } from "@/lib/billing-catalog";
+import { LIST_ESTIMATE } from "@/lib/public-pricing-estimator";
 import { DisplayPrice } from "@/components/display-currency";
 import { parseUsdCatalog } from "@/lib/public-billing-catalog";
 import { formatMoney } from "@/lib/display-currency";
@@ -55,6 +56,13 @@ export function DashboardBillingPlans({
   const freeCount = validUnits(snapshot.free_monthly_event_quota) && snapshot.free_monthly_event_quota > 0
     ? snapshot.free_monthly_event_quota : null;
   const flex = snapshot.plans.flex;
+  const team = snapshot.plans.team;
+  // A legacy settlement quote must never be converted into a USD purchase.
+  // Show public list prices separately from the exact offer the API can sell.
+  const compareLegacy = !managed && !catalog && !sandbox && checkoutMode === "legacy" &&
+    freeCount === 1000 && flex?.currency === "GHS" && flex.amount_major === 30 &&
+    flex.credits_per_purchase === 10000 && team?.currency === "GHS" &&
+    team.amount_major === 99 && team.monthly_event_quota === 100000;
   const flexUnit = flex?.credits_per_purchase;
   const flexCount = validUnits(flexUnit) && flexUnit > 0 ? flexUnit * flexBundles : null;
   const quickPacks = [...new Set([1, 2, 4, 10].filter(count => count <= flexMax))];
@@ -63,6 +71,9 @@ export function DashboardBillingPlans({
   const flexBuyLabel = effectivePlan === "flex" ? "Top up Flex credits" : "Buy Flex credits";
 
   return <>
+    {compareLegacy && <p role="status" className="text-xs text-amber-200">
+      These are public USD list prices. Your workspace still uses the earlier allowances and GHS checkout terms shown below.
+    </p>}
     <section aria-label="Billing plans" className="grid grid-cols-1 md:grid-cols-3 gap-4" data-testid="billing-plan-grid">
       {Object.entries(labels).map(([rawCode, label]) => {
         const code = rawCode as keyof typeof labels;
@@ -93,7 +104,10 @@ export function DashboardBillingPlans({
             featureEntries.push(features.manual_replay);
         }
         const displayOffer = isFlex ? catalog?.flex_packs[0] : catalog?.team;
-        const verifiedAmount = code === "free" ? catalog?.free.monthly_event_quota ?? freeCount
+        const listCents = code === "free" ? 0 : isFlex ? LIST_ESTIMATE.flexPriceMinor : LIST_ESTIMATE.teamPriceMinor;
+        const verifiedAmount = compareLegacy
+          ? code === "free" ? LIST_ESTIMATE.freeAllowance : isFlex ? LIST_ESTIMATE.flexCredits : LIST_ESTIMATE.teamAllowance
+          : code === "free" ? catalog?.free.monthly_event_quota ?? freeCount
           : sandbox ? isFlex ? listOffer?.credits_per_purchase : listOffer?.monthly_event_quota
           : catalog ? isFlex ? catalog.flex_packs[0].credits_per_purchase : catalog.team.monthly_event_quota
           : checkoutMode === "legacy" ? amount : null;
@@ -105,7 +119,7 @@ export function DashboardBillingPlans({
             </div>
             <div className="flex items-baseline flex-wrap gap-1">
               <span className="text-2xl font-bold font-mono text-zinc-100">
-                {code === "free" ? sandbox || catalog ? formatMoney("USD", 0) : <DisplayPrice amount={0} /> : checkoutMode === "sandbox"
+                {compareLegacy ? formatMoney("USD", listCents / 100) : code === "free" ? sandbox || catalog ? formatMoney("USD", 0) : <DisplayPrice amount={0} /> : checkoutMode === "sandbox"
                   ? listOffer ? formatMoney("USD", listOffer.list_amount_minor / 100) : "—"
                   : displayOffer ? formatMoney("USD", displayOffer.amount_minor / 100)
                   : checkoutMode === "legacy" && plan ? <DisplayPrice amount={isFlex ? Math.round(plan.amount_major * 100) * flexBundles / 100 : plan.amount_major} settlementCurrency={plan.currency} /> : "—"}
@@ -124,7 +138,12 @@ export function DashboardBillingPlans({
               remaining !== null && <p className="text-xs text-zinc-400">
                 <span className="font-mono">{remaining.toLocaleString("en-US")}</span> events remaining
               </p>}
-            {checkoutMode === "legacy" && !catalog && plan?.description && <p className="text-xs text-zinc-400">{plan.description}</p>}
+            {compareLegacy && <p className="text-xs text-amber-200">
+              {code === "free" ? "Workspace allowance · " + freeCount.toLocaleString() + " events / month"
+                : plan && validUnits(amount) && "Checkout · " + formatMoney("GHS", plan.amount_major * (isFlex ? flexBundles : 1)) +
+                  " for " + amount.toLocaleString() + (isFlex ? " credits" : " events / 30 days")}
+            </p>}
+            {!compareLegacy && checkoutMode === "legacy" && !catalog && plan?.description && <p className="text-xs text-zinc-400">{plan.description}</p>}
             {featureEntries.length > 0 && <ul className="space-y-1.5 pt-2 text-xs text-zinc-400" aria-label={label + " plan features"}>
               {featureEntries.map(key => <li key={key} className="flex items-start gap-2">
                 <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" /><span>{key}</span>

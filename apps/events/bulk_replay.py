@@ -7,12 +7,18 @@ from rest_framework.response import Response
 
 from apps.billing.plan_policy import FEATURE_PLANS
 from apps.billing.workspace_entitlements import effective_resource_plan, lock_workspace
-from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.access import (
+    get_project_membership,
+    lock_project_control_actor,
+    require_role,
+    revalidate_project_control_actor,
+)
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
+from apps.controlplane.models import AccountMembership, ControlToken, WorkspaceAuditEvent
 from apps.events import go_dashboard_replay, go_history
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
-from apps.webhooks.models import Event
+from apps.events.django_admission import production_fleet_requires_go_admission
+from apps.webhooks.models import Endpoint, Event
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import consume_event_quota
 
@@ -58,6 +64,8 @@ class ProjectBulkReplayView(ControlPlaneAuthenticatedView):
         return Response({
             "included": included,
             "runtime": "django",
+            **({"receipt_protocol": "django-v1"} if writable and
+                dashboard_receipts_supported(request, project) else {}),
             "manual_available": writable,
             "available": included and writable,
             "max_batch": MAX_BATCH,
@@ -144,4 +152,87 @@ class ProjectBulkReplayView(ControlPlaneAuthenticatedView):
         return Response(
             {"queued": len(replays), "replays": replays},
             status=status.HTTP_201_CREATED, headers={"Cache-Control": "private, no-store"},
+        )
+
+
+def dashboard_receipts_supported(request, project):
+    token = request.auth
+    return (
+        request.path.startswith("/control/v2/")
+        and project.environment == project.Environment.PRODUCTION
+        and not production_fleet_requires_go_admission()
+        and not project.django_admission_epoch
+        and not go_history.uses_go_history(project)
+        and getattr(token, "name", None) == "Dashboard session"
+        and not getattr(token, "purpose", "")
+        and token.login_method != ControlToken.LoginMethod.SAML
+    )
+
+
+class DashboardReplayInput(BulkReplayInput):
+    mode = serializers.ChoiceField(choices=("single", "bulk"))
+
+
+class DashboardReplayView(ControlPlaneAuthenticatedView):
+    """Only the existing Django owner may deliver this request. Never retry Go here."""
+
+    @extend_schema(request=DashboardReplayInput, responses={200: dict})
+    @transaction.atomic
+    def post(self, request, project_id):
+        form = DashboardReplayInput(data=request.data)
+        form.is_valid(raise_exception=True)
+        ids = sorted(form.validated_data["event_ids"])
+        mode = form.validated_data["mode"]
+        if len(ids) > 25 or (mode == "single" and len(ids) != 1):
+            raise ValidationError("Choose one event or up to 25 failed events.")
+        project, member = get_project_membership(request.user, project_id)
+        require_role(member, AccountMembership.Role.DEVELOPER)
+        project = lock_project_control_actor(request, project)
+        if not dashboard_receipts_supported(request, project):
+            raise PermissionDenied("This project cannot use Django dashboard replay.")
+        require_django_delivery(project.pk)
+        # The workspace and project locks serialize concurrent retries, even
+        # after the original payload or the newly queued event has expired.
+        lookup = dict(
+            account_id=project.account_id, actor=request.user,
+            action="project.dashboard_replay", subject=str(form.validated_data["request_id"]),
+        )
+        selection = {"project": str(project.pk), "mode": mode, "ids": list(map(str, ids))}
+        prior = WorkspaceAuditEvent.objects.filter(**lookup).first()
+        if prior:
+            if prior.metadata.get("selection") != selection:
+                raise ValidationError("Replay request already bound to another selection.")
+            results = [{**row, "status": 200} for row in prior.metadata["results"]]
+        else:
+            if mode == "bulk" and not eligible(project):
+                raise PermissionDenied("Bulk replay requires Flex or Team.")
+            states = [Event.Status.FAILED]
+            if mode == "single":
+                states.append(Event.Status.DELIVERED)
+            events = list(Event.objects.select_for_update().select_related("endpoint").filter(
+                pk__in=ids, endpoint__project=project, endpoint__is_active=True,
+                endpoint__transport=Endpoint.Transport.HTTP, status__in=states,
+            ).order_by("pk"))
+            if len(events) != len(ids):
+                raise ValidationError("The selected HTTP deliveries cannot be replayed.")
+            revalidate_project_control_actor(
+                request, project, minimum_role=AccountMembership.Role.DEVELOPER,
+            )
+            consume_event_quota(project, quantity=len(events))
+            results = []
+            for source in events:
+                child = Event.objects.create(
+                    endpoint=source.endpoint, replayed_from=source,
+                    event_type=source.event_type, payload=source.payload,
+                )
+                results.append({"source_id": str(source.pk), "id": str(child.pk), "status": 201})
+                transaction.on_commit(
+                    lambda pk=str(child.pk): deliver_event.delay(pk), robust=True,
+                )
+            WorkspaceAuditEvent.objects.create(
+                **lookup, metadata={"selection": selection, "results": results},
+            )
+        return Response(
+            {"queued": len(results), "results": results},
+            headers={"Cache-Control": "private, no-store"},
         )

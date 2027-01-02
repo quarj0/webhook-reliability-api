@@ -6,9 +6,12 @@ from django.urls import include, path
 
 def control_urlpatterns():
     """Use identical views and authorization; never redirect authenticated writes."""
+    from apps.events.bulk_replay import DashboardReplayView
     from apps.ingress.routing_preview import IncomingRoutingPreviewView
 
     routes = [
+        path("control/v2/projects/<uuid:project_id>/events/dashboard-replay/",
+             DashboardReplayView.as_view(), name="control-dashboard-replay"),
         path("control/v2/projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/"
              "routing-preview/", IncomingRoutingPreviewView.as_view(),
              name="control-routing-preview"),

@@ -226,19 +226,24 @@ func main() {
 		dashboardV3 = postgresStore{metrics}
 		replays = postgresStore{writer}
 	}
+	var previews *previewHub
+	if productionIngress && !idleSelection && managedSources != nil {
+		previews = &previewHub{}
+		go previews.sweep(ctx)
+	}
 	srv := http.Server{
 		Addr: listen,
-		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
+		Handler: api{previews: previews, previewStore: &postgresStore{ingressReader}, sources: sources, managedSources: managedSources, inbound: intake,
 			publicManagedIngress: publicIngress,
 			previewAuthorization: previewAuthorization,
 			publicProjectAPI:     !idleSelection && os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			publicV2API:          publicV2,
 			writes:               intake, reads: postgresStore{reader}, metrics: metricsStore,
-			dashboardV3:          dashboardV3,
-			replays:              replays,
-			admission:            admission,
+			dashboardV3:             dashboardV3,
+			replays:                 replays,
+			admission:               admission,
 			destinationHealthReader: postgresStore{metrics},
-			recoveryNoticeReader: postgresStore{metrics},
+			recoveryNoticeReader:    postgresStore{metrics},
 			ready: func(ctx context.Context) error {
 				if productionIngress {
 					if err := checkProductionFleetBinding(ctx, writer, productionAPILogin, targetID); err != nil {
@@ -313,5 +318,3 @@ func newRuntimePool(ctx context.Context, cfg *pgxpool.Config, max int32, epoch s
 	}
 	return pool
 }
-
-

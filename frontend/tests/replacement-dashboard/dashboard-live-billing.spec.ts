@@ -281,3 +281,21 @@ test("signed HTTPS Billing uses the real BFF and scoped TLS upstream for a fixtu
     await context.close();
   }
 });
+
+test("legacy GHS checkout stays distinct from current public USD prices", async ({page,context}) => {
+  await dashboardSession(context);
+  await mountApis(page);
+  const snapshot = billingFixture();
+  Object.assign(snapshot.plans.flex, {amount_major:30,credits_per_purchase:10000});
+  Object.assign(snapshot.plans.team, {amount_major:99,monthly_event_quota:100000});
+  await page.route("**/api/control/projects/**/billing**", route =>
+    route.request().url().endsWith("/usd-quote") ? route.fulfill({status:404,json:{}}) :
+      route.fulfill({json:{...snapshot,free_monthly_event_quota:1000}}));
+  await page.goto("/dashboard?mode=production&section=billing");
+  const plans = page.getByRole("region",{name:"Billing plans"});
+  await expect(plans).toContainText("USD 5.00");
+  await expect(plans).toContainText("USD 35.00");
+  await expect(plans).toContainText("50,000 events / month");
+  await expect(plans).toContainText("GHS 30.00 for 10,000 credits");
+  await expect(plans).toContainText("GHS 99.00 for 100,000 events");
+});

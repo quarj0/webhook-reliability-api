@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import type { IncomingSource } from "@/lib/local-preview";
+import type { IncomingSource, PreviewEnvironment } from "@/lib/local-preview";
 import { eligiblePreviewSource, previewCommand } from "@/lib/local-preview";
 
-export function LocalPreviewGuide({ projectId, sources, status = "ready", retry }: {
+export function LocalPreviewGuide({ projectId, sources, status = "ready", retry, environment }: {
+  environment?: PreviewEnvironment;
   status?: "ready" | "checking" | "restricted" | "unavailable" | "session";
   retry?: () => void;
   projectId: string;
@@ -14,7 +15,7 @@ export function LocalPreviewGuide({ projectId, sources, status = "ready", retry 
   const [notice, setNotice] = useState("");
   const eligible = sources.filter(eligiblePreviewSource);
   const selected = eligible.find(source => source.id === sourceId);
-  const command = selected ? previewCommand(projectId, selected.id) : null;
+  const command = selected && environment ? previewCommand(projectId, selected.id, environment) : null;
 
   async function copy() {
     if (!command) return;
@@ -27,7 +28,7 @@ export function LocalPreviewGuide({ projectId, sources, status = "ready", retry 
   }
 
   const reason = status === "restricted"
-    ? "Local forwarding requires the development API and an owner, admin or developer role."
+    ? "Local forwarding needs an active forwarding service and an owner, admin or developer role."
     : status === "session"
       ? "Your session is no longer valid. Sign in again to verify local forwarding."
     : status === "unavailable"
@@ -42,7 +43,7 @@ export function LocalPreviewGuide({ projectId, sources, status = "ready", retry 
         : reason ? <div className="space-y-2"><p>{reason}</p>
           {status === "unavailable" && retry && <button type="button" className="text-indigo-300" onClick={retry}>Check again</button>}
         </div> : <>
-      <p>Run the Hookstride CLI signed in to development. Choose an active source on this page to receive newly verified events on your machine.</p>
+      <p>Sign in with the Hookstride CLI for {environment === "production" ? "Production" : "development"}. Choose an active source on this page to receive newly verified events on your machine.</p>
       <label className="block">Development source
         <select className="block mt-2 w-full max-w-sm bg-[#09090b] rounded-lg border border-zinc-800 p-2" value={selected?.id??""} onChange={e=>{setSourceId(e.target.value);setNotice("");}}>
           <option value="">Choose a source</option>
@@ -56,7 +57,7 @@ export function LocalPreviewGuide({ projectId, sources, status = "ready", retry 
         <button type="button" className="rounded-lg bg-indigo-600 text-white px-3 py-2" onClick={()=>void copy()}>Copy command</button>
         {notice&&<p role="status">{notice}</p>}
       </>}
-      <p className="text-zinc-400">Use test data only. The listener receives a JSON envelope, not the original provider signature or authorization headers. Deduplicate by event ID. Press Ctrl+C to stop. Normal ingress usage applies.</p>
+      <p className="text-zinc-400">{environment === "production" ? "Production webhooks may contain sensitive customer data. Use a trusted receiver." : "Use test data only."} The listener receives a JSON envelope, not the original provider signature or authorization headers. Deduplicate by event ID. Press Ctrl+C to stop. Normal ingress usage applies.</p>
       </>}
     </section>
   );

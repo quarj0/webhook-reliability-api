@@ -720,7 +720,10 @@ if GO_TERMINAL_ALERTS_ENABLED:
     CELERY_BEAT_SCHEDULE["reconcile-go-terminal-failures"] = {
         "task": "apps.alerts.recovery_tasks.reconcile_go_terminal_failures", "schedule": 60.0,
     }
+# Keep first-time enrollment mandatory by default. An explicit operator
+# requirement also prevents self-service removal after enrollment.
 DASHBOARD_OPTIONAL_MFA = env_bool("HOOKSTRIDE_DASHBOARD_OPTIONAL_MFA", default=False)
+DASHBOARD_MFA_REMOVAL = env_bool("HOOKSTRIDE_DASHBOARD_OPTIONAL_MFA", default=True)
 
 # Unreleased opt-in local preview; independent of destination delivery.
 WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", False)

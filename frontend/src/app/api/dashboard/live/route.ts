@@ -7,7 +7,7 @@ import { allowedEventScopes, issuedKeyMatches, requestedEventScopes, scopeCatalo
 import { sourceMetric } from "@/lib/source-inventory-metrics";
 import { isManagedSourceProvider, managedSourceSetup } from "@/lib/native-source-setup";
 import { NextRequest, NextResponse } from "next/server";
-import { checkLocalPreview, retryDelay } from "@/lib/local-preview";
+import { checkLocalPreview, previewEnvironment, retryDelay } from "@/lib/local-preview";
 import { djangoFetch } from "@/lib/backend";
 import { parseDashboardRecoverySettings } from "@/lib/project-recovery";
 import { parseDestinationMTLS } from "@/lib/destination-mtls";
@@ -227,7 +227,7 @@ export async function GET(request: NextRequest) {
   const root = "/control/v2/projects/" + projectId + "/";
   if (section === "local-preview") {
     const allowed = projects.some(p => p.id === projectId && ["owner","admin","developer"].includes(String(p.role)));
-    if (!allowed || process.env.HOOKSTRIDE_BACKEND_ORIGIN !== "https://api-dev.hookstride.com")
+    if (!allowed || !previewEnvironment(process.env.HOOKSTRIDE_PUBLIC_API_ORIGIN, process.env.HOOKSTRIDE_BACKEND_ORIGIN))
       return reply({available:false, reason:"restricted"},403);
     const check = await checkLocalPreview(process.env.HOOKSTRIDE_PUBLIC_API_ORIGIN ?? "", signal =>
       djangoFetch(root+"local-sessions/", {signal:AbortSignal.any([signal,request.signal])}, token));
@@ -553,6 +553,19 @@ async function dashboardManualReplay(token:string,body:Row) {
   if(!policy || !policy.manual_available || (action==="bulk" && !policy.available))return failure(403);
   const ids=(eventIDs as string[]).toSorted();
   try{
+    if (policy.runtime === "django") {
+      if (policy.receipt_protocol !== "django-v1") return failure(409);
+      const response = await djangoFetch(prefix+"dashboard-replay/", {
+        method:"POST", signal:AbortSignal.timeout(12000),
+        body:JSON.stringify({mode:action,request_id:requestId,event_ids:ids}),
+      },token);
+      if (!response.ok) return failure(response.status);
+      const rows = parseReplayBatch(await response.json(),ids);
+      if (response.status !== 200 || !rows || rows.some(row=>!row.id) ||
+          new Set(rows.map(row=>row.id)).size !== ids.length || rows.some(row=>ids.includes(row.id!)))
+        return failure(502);
+      return reply({project:projectId,request_id:requestId,results:rows,queued:rows.length});
+    }
     const response=await djangoFetch(prefix+(action==="single"?ids[0]+"/replay/":"bulk-replay/"),{
       method:"POST",signal:AbortSignal.timeout(12000),body:JSON.stringify({
         request_id:requestId,...(action==="bulk"?{event_ids:ids}:{})
@@ -872,7 +885,9 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
     (b.count!==undefined&&(!Number.isSafeInteger(b.count)||typeof b.count!=="number"||b.count<0||
     b.limit!==100||b.offset!==routeOffset||b.routes.length>Math.max(0,b.count-routeOffset))))return failure(502);
   const [createSource, createRoute, createConditions, renameSource] = await Promise.all([
-    canManage && supportsMethod(token,root+"incoming/sources/","POST"),
+    canManage && (a.source_creation_supported === undefined
+      ? supportsMethod(token,root+"incoming/sources/","POST")
+      : a.project_id === project && a.source_creation_supported === true),
     canManage && supportsMethod(token,root+"incoming/routes/","POST"),
     // Dedicated typed endpoint exists on backend-dev and main. Never fall back
     // to legacy incoming/routes/: older serializers can silently discard conditions.
@@ -891,8 +906,8 @@ async function ingressInventory(token:string, root:string, canManage:boolean, pa
     customSetupAvailable:createSource && a.go_custom_enabled === true && a.ingest_path === managedIngestPath,
     referenceSetupAvailable:createSource && a.go_custom_enabled === true && a.go_reference_enabled === true && a.ingest_path === managedIngestPath,
     capabilities:{createSource,createRoute,createConditions,renameSource,updateSecret:canManage,
-      localPreview:canManage && process.env.HOOKSTRIDE_PUBLIC_API_ORIGIN==="https://api-dev.hookstride.com" &&
-        process.env.HOOKSTRIDE_BACKEND_ORIGIN==="https://api-dev.hookstride.com"}});
+      localPreview:canManage && !!previewEnvironment(process.env.HOOKSTRIDE_PUBLIC_API_ORIGIN,process.env.HOOKSTRIDE_BACKEND_ORIGIN),
+      previewEnvironment:canManage ? previewEnvironment(process.env.HOOKSTRIDE_PUBLIC_API_ORIGIN,process.env.HOOKSTRIDE_BACKEND_ORIGIN) : null}});
 }
 function shortString(v:unknown, max:number): v is string {
   return typeof v === "string" && v.trim().length > 0 && v.length <= max;

@@ -1,6 +1,12 @@
 export type IncomingSource = { id:string; name:string; provider:string; is_active:boolean; runtime?:string };
 
 const devOrigin = "https://api-dev.hookstride.com";
+export type PreviewEnvironment = "production" | "dev";
+export function previewEnvironment(origin?: string, backend?: string): PreviewEnvironment | null {
+  if (!origin || origin !== backend) return null;
+  if (origin === devOrigin) return "dev";
+  return origin === "https://api.hookstride.com" ? "production" : null;
+}
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function eligiblePreviewSource(source: IncomingSource): boolean {
@@ -8,9 +14,10 @@ export function eligiblePreviewSource(source: IncomingSource): boolean {
     (source.runtime === "go" || (source.runtime === undefined && source.provider !== "shopify"));
 }
 
-export function previewCommand(projectId: string, sourceId: string): string | null {
+export function previewCommand(projectId: string, sourceId: string, environment: PreviewEnvironment = "dev"): string | null {
   if (!uuid.test(projectId) || !uuid.test(sourceId)) return null;
-  return "hookstride --env dev --project " + projectId +
+  if (environment !== "production" && environment !== "dev") return null;
+  return "hookstride --env " + environment + " --project " + projectId +
     " listen 8000 --path /webhooks --source " + sourceId;
 }
 
@@ -36,7 +43,7 @@ export async function checkLocalPreview(
   fetchSessions: (signal: AbortSignal) => Promise<Response>,
   timeoutMs = 5000,
 ): Promise<{ result: PreviewResult; status: number; retryAfter?: string }> {
-  if (origin !== devOrigin) return { result: { available: false, reason: "restricted" }, status: 403 };
+  if (!previewEnvironment(origin, origin)) return { result: { available: false, reason: "restricted" }, status: 403 };
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const transient = { result: unavailable(), status: 503 };
