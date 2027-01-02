@@ -417,15 +417,13 @@ class DashboardDestinationSecretView(ControlPlaneAuthenticatedView):
         return address, digest("destination-secret-identity:" + address + ":" + token.user.username)
 
     def authorize_operation(self, request, authority, operation):
-        project, endpoint, token, member, mfa, method, fresh = authority
-        supplied = "challenge" in request.data or "code" in request.data
-        if fresh and not supplied:
+        # locked_destination has reauthenticated the signed-in browser and
+        # locked its current membership, token and HTTP destination. A normal
+        # action needs no second login. Validate explicit proofs from older
+        # clients instead of silently accepting a bad or replayed code.
+        project, endpoint, token, member, mfa, method, _ = authority
+        if "challenge" not in request.data and "code" not in request.data:
             return None
-        if not supplied:
-            return Response({
-                "detail": "Verify this action inside your dashboard.",
-                "code": "DESTINATION_REAUTH_REQUIRED", "method": method,
-            }, status=403)
         require_secure_transport(request._request)
         try:
             challenge_id = UUID(str(request.data.get("challenge")))

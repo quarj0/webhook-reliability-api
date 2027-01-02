@@ -152,19 +152,13 @@ class DashboardDestinationSecretsTests(DashboardDestinationSecretsFixture, TestC
             self.client.post(self.path("reveal"), {}, format="json", secure=True).status_code, 403,
         )
 
-    def test_scope_role_session_and_freshness_fail_closed(self):
+    def test_scope_role_and_session_fail_closed(self):
         for endpoint in (self.sibling_endpoint,self.foreign_endpoint):
             response = self.client.post(
                 self.path("reveal", endpoint=endpoint), {}, format="json", secure=True,
             )
             self.assertEqual(response.status_code,404,response.data)
             self.assertNotIn("signing_secret",response.data)
-        ControlToken.objects.filter(pk=self.token.pk).update(
-            created_at=timezone.now()-timedelta(minutes=16),
-        )
-        stale=self.client.post(self.path("reveal"),{},format="json",secure=True)
-        self.assertEqual(stale.status_code,403,stale.data)
-        self.assertEqual(stale.data["code"],"DESTINATION_REAUTH_REQUIRED")
         self.authenticate(name="Management token",deferred=False)
         self.assertEqual(
             self.client.post(self.path("reveal"), {}, format="json", secure=True).status_code, 403,
@@ -189,6 +183,34 @@ class DashboardDestinationSecretsTests(DashboardDestinationSecretsFixture, TestC
             account=self.workspace,action__startswith="destination_signing_secret_",
         ).exists())
 
+    def test_signed_in_session_can_copy_reveal_and_rotate_without_another_code(self):
+        for enrolled in (False, True):
+            with self.subTest(enrolled=enrolled):
+                login = timezone.now() - timedelta(minutes=30)
+                if enrolled:
+                    UserMFA.objects.filter(pk=self.mfa.pk).update(
+                        encrypted_secret=_encrypt("JBSWY3DPEHPK3PXP"),
+                        confirmed_at=login-timedelta(hours=1), enrollment_deferred=False,
+                    )
+                    self.token = self.authenticate(deferred=False, verified=True)
+                ControlToken.objects.filter(pk=self.token.pk).update(
+                    created_at=login, mfa_verified_at=login if enrolled else None,
+                )
+                with patch("apps.destinations.api_views._mail") as mail:
+                    original = self.endpoint.signing_secret
+                    for _ in range(2):
+                        response = self.client.post(
+                            self.path("reveal"), {}, format="json", secure=True,
+                        )
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(response.data["signing_secret"], original)
+                        self.assertIn("no-store", response["Cache-Control"])
+                    self.assertEqual(self.rotate().status_code, 200)
+                    self.endpoint.refresh_from_db()
+                    self.assertNotEqual(self.endpoint.signing_secret, original)
+                    self.assertFalse(DestinationSecretChallenge.objects.exists())
+                    mail.assert_not_called()
+
     def start_stepup(self, operation="reveal"):
         return self.client.post(
             self.path("reveal").replace("dashboard-reveal-secret", "dashboard-secret-challenge"),
@@ -202,9 +224,6 @@ class DashboardDestinationSecretsTests(DashboardDestinationSecretsFixture, TestC
             created_at=timezone.now()-timedelta(minutes=16),
         )
         with patch("apps.destinations.api_views._mail") as mail:
-            initial = self.client.post(self.path("reveal"), {}, format="json", secure=True)
-            self.assertEqual(initial.data["method"], "email")
-            mail.assert_not_called()
             started = self.start_stepup()
             self.assertEqual(started.status_code, 201, started.data)
             code = re.search(r"code is (\d{8})", mail.call_args.args[2]).group(1)

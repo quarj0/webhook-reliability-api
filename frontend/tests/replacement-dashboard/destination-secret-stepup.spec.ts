@@ -12,7 +12,7 @@ function fixtureCookie(token = 'whrctl_fixture_not_a_real_token', expiresAt = Da
   return Buffer.concat([iv,cipher.getAuthTag(),encrypted]).toString('base64url');
 }
 
-for (const method of ["totp","email"]) test(`destination ${method} step-up stays inside the dashboard`, async ({page, context}) => {
+for (const method of ["session","totp","email"]) test(`destination ${method} authorization stays inside the dashboard`, async ({page, context}) => {
   await context.addCookies([{name:'hookstride_web_session',value:fixtureCookie(),url:'http://127.0.0.1:3213',httpOnly:true}]);
   await context.grantPermissions(['clipboard-read','clipboard-write']);
   const destinationId='33333333-3333-3333-3333-333333333333';
@@ -26,6 +26,10 @@ for (const method of ["totp","email"]) test(`destination ${method} step-up stays
     if(req.method()==='POST'){
       const body=req.postDataJSON();operations.push(body.destination_action);
       expect(body.project_id).toBe(projectId);expect(body.destination_id).toBe(destinationId);
+      if(method==='session'){
+        expect(body).toEqual({destination_action:'reveal',project_id:projectId,destination_id:destinationId});
+        return route.fulfill({json:{id:destinationId,signing_secret:secret}});
+      }
       if(body.destination_action==='challenge'){
         expect(body).toEqual({destination_action:'challenge',project_id:projectId,destination_id:destinationId,
           operation:'reveal',expected_updated_at:revision});
@@ -43,6 +47,13 @@ for (const method of ["totp","email"]) test(`destination ${method} step-up stays
   const copy=page.getByRole('button',{name:'Copy Signing Secret',exact:true});
   await copy.click();
   const modal=page.getByRole('dialog',{name:'Verify signing-secret action'});
+  if(method==='session'){
+    await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toBe(secret);
+    expect(operations).toEqual(['reveal']);
+    await expect(modal).toHaveCount(0);
+    await expect(page.getByText(secret,{exact:true})).toHaveCount(0);
+    return;
+  }
   await expect(modal).toBeVisible();
   expect(operations).toEqual(['reveal']);
   const start=modal.getByRole('button',{name:method==='email'?'Send verification code':'Continue with authenticator'});
