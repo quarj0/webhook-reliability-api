@@ -34,7 +34,10 @@ export function matchedStudioReceipt(value: unknown, project: string, destinatio
   return matchedSessionTestReceipt(value, project, destination, requestId, TEST_STUDIO_WORKFLOW);
 }
 
-export function testReadinessMessage(status: number) {
+export function testReadinessMessage(status: number, value?: unknown) {
+  if (status === 503 && value && typeof value === "object" &&
+      (value as Record<string, unknown>).code === "PROJECT_DELIVERY_PENDING")
+    return "Production delivery setup is pending for this project. No test was sent.";
   if (status === 401) return "Sign in again to check test access.";
   if (status === 403) return "Your current role or session cannot send tests.";
   if (status === 404) return "This project or destination is unavailable for live tests.";

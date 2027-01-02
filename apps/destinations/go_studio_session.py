@@ -19,7 +19,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
-from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
+from rest_framework.exceptions import APIException, AuthenticationFailed, PermissionDenied
 from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, require_role
@@ -242,17 +242,32 @@ def _require_dashboard_session(request, *, locked=False):
         raise PermissionDenied("Sign in to the dashboard to send a test.")
 
 
+class ProjectDeliveryPending(APIException):
+    status_code = 503
+
+    def __init__(self):
+        super().__init__({
+            "code": "PROJECT_DELIVERY_PENDING",
+            "detail": "Production delivery setup is pending. No test was sent.",
+        })
+
+
 def _destination(project, destination_id, *, lock=False):
-    if project.environment != project.Environment.PRODUCTION or not project.django_admission_epoch:
+    if project.environment != project.Environment.PRODUCTION:
         raise Http404
     objects = Endpoint.objects.select_for_update() if lock else Endpoint.objects
-    return get_object_or_404(
+    destination = get_object_or_404(
         objects,
         pk=destination_id,
         project=project,
         is_active=True,
         transport=Endpoint.Transport.HTTP,
     )
+    # Only disclose readiness after the caller's project membership and the
+    # destination's exact project scope have been verified.
+    if not project.django_admission_epoch:
+        raise ProjectDeliveryPending()
+    return destination
 
 
 class GoQuickTestInput(serializers.Serializer):

@@ -30,7 +30,7 @@ export function SignedDestinationTest({ projectId, destinationId, destinationNam
         const value = await response.json().catch(() => null);
         if (!controller.signal.aborted) setReadiness(response.status === 200
           && matchesSessionTestCapability(value, projectId, destinationId, QUICK_TEST_WORKFLOW)
-          ? "ready" : testReadinessMessage(response.status));
+          ? "ready" : testReadinessMessage(response.status, value));
       } catch { if (!controller.signal.aborted) setReadiness(testReadinessMessage(503)); }
     }
     void check();
