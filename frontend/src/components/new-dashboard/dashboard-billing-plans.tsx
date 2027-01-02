@@ -3,8 +3,9 @@
 import { Check, CreditCard } from "lucide-react";
 import type { ReactNode } from "react";
 import { apiIntakeLabel, intakeScope } from "@/lib/billing-catalog";
-import { useDisplayCurrency } from "@/components/display-currency";
-import { formatMoney, usdLabel } from "@/lib/display-currency";
+import { DisplayPrice } from "@/components/display-currency";
+import { parseUsdCatalog } from "@/lib/public-billing-catalog";
+import { formatMoney } from "@/lib/display-currency";
 import type { BillingResponse } from "@/lib/console-entities";
 import { flexBalance, validUnits } from "@/lib/dashboard-allowance";
 import type { useSandboxCheckout } from "../usd-sandbox-checkout";
@@ -54,6 +55,7 @@ export function DashboardBillingPlans({
 }: Props) {
   const effectivePlan = snapshot.commercial_plan ?? allowance?.effective_plan ?? snapshot.subscription.plan_code;
   const managed = effectivePlan === "custom";
+  const catalog = parseUsdCatalog(snapshot.usd_list_catalog);
   const freeCount = validUnits(snapshot.free_monthly_event_quota) && snapshot.free_monthly_event_quota > 0
     ? snapshot.free_monthly_event_quota : null;
   const flex = snapshot.plans.flex;
@@ -94,8 +96,11 @@ export function DashboardBillingPlans({
           if (!featureEntries.includes(features.manual_replay) && snapshot.plan_feature_catalog?.free?.manual_replay !== false)
             featureEntries.push(features.manual_replay);
         }
-        const verifiedAmount = sandbox && code !== "free"
-          ? isFlex ? listOffer?.credits_per_purchase : listOffer?.monthly_event_quota : amount;
+        const displayOffer = isFlex ? catalog?.flex_packs[0] : catalog?.team;
+        const verifiedAmount = code === "free" ? catalog?.free.monthly_event_quota ?? freeCount
+          : sandbox ? isFlex ? listOffer?.credits_per_purchase : listOffer?.monthly_event_quota
+          : catalog ? isFlex ? catalog.flex_packs[0].credits_per_purchase : catalog.team.monthly_event_quota
+          : checkoutMode === "legacy" ? amount : null;
         return <article className={card + (current ? " border-indigo-500/60" : " border-zinc-800/90")} key={code}>
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -104,9 +109,10 @@ export function DashboardBillingPlans({
             </div>
             <div className="flex items-baseline flex-wrap gap-1">
               <span className="text-2xl font-bold font-mono text-zinc-100">
-                {code === "free" ? sandbox ? formatMoney("USD", 0) : <DisplayPrice amount={0} /> : checkoutMode === "sandbox"
+                {code === "free" ? sandbox || catalog ? formatMoney("USD", 0) : <DisplayPrice amount={0} /> : checkoutMode === "sandbox"
                   ? listOffer ? formatMoney("USD", listOffer.list_amount_minor / 100) : "—"
-                  : plan ? <DisplayPrice amount={isFlex ? Math.round(plan.amount_major * 100) * flexBundles / 100 : plan.amount_major} settlementCurrency={plan.currency} /> : "—"}
+                  : displayOffer ? formatMoney("USD", displayOffer.amount_minor / 100)
+                  : checkoutMode === "legacy" && plan ? <DisplayPrice amount={isFlex ? Math.round(plan.amount_major * 100) * flexBundles / 100 : plan.amount_major} settlementCurrency={plan.currency} /> : "—"}
               </span>
               <span className="text-xs text-zinc-400">
                 {isFlex ? "prepaid" : code === "free" ? "/ month" : "/ 30 days"}
@@ -118,7 +124,7 @@ export function DashboardBillingPlans({
                   + (isFlex ? " event credits" : code === "free" ? " events / month" : " events / period")
                 : "Allowance not reported"}
             </p>
-            {!sandbox && plan?.description && <p className="text-xs text-zinc-400">{plan.description}</p>}
+            {checkoutMode === "legacy" && !catalog && plan?.description && <p className="text-xs text-zinc-400">{plan.description}</p>}
             {featureEntries.length > 0 && <ul className="space-y-1.5 pt-2 text-xs text-zinc-400" aria-label={label + " plan features"}>
               {featureEntries.map(key => <li key={key} className="flex items-start gap-2">
                 <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" aria-hidden="true" /><span>{key}</span>

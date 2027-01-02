@@ -448,7 +448,7 @@ def test_sync_rolls_back_when_digest_belongs_to_another_project(staging_project,
 
 @pytest.mark.django_db(transaction=True)
 def test_payload_rollout_seals_v2_only_for_explicit_destination_contracts(
-    settings, staging_project,
+    settings, staging_project, monkeypatch,
 ):
     project = staging_project()
     settings.WEBHOOK_INGRESS_ENABLED = True
@@ -475,8 +475,15 @@ def test_payload_rollout_seals_v2_only_for_explicit_destination_contracts(
         aad = f"hookstride:go-destination:{version}:{project.id}:{endpoint.id}".encode()
         return json.loads(cipher.decrypt(blob[:12], blob[12:], aad))
 
+    project.django_admission_epoch = uuid4()
+    project.save(update_fields=["django_admission_epoch"])
+    stream = Endpoint.objects.create(
+        project=project, transport=Endpoint.Transport.POLLING, name="Polling stream", url="",
+        auto_replay_epoch=None, auto_replay_preference=False,
+    )
     config = read_configuration(project.id, key)
     assert config.disabled_reason is None
+    assert stream.pk not in dict(config.destinations)
     blobs = dict(config.delivery)
     assert decrypt(legacy, blobs[legacy.id], "v1") == {
         "url": legacy.url,
@@ -485,6 +492,17 @@ def test_payload_rollout_seals_v2_only_for_explicit_destination_contracts(
     assert decrypt(default, blobs[default.id], "v2")["payload_contract"] == {
         "payload_format": "envelope", "field_map": {},
     }
+    Endpoint.objects.filter(pk=mapped.pk).update(dispatch_rps=37)
+    monkeypatch.delenv("HOOKSTRIDE_DESTINATION_PACING", raising=False)
+    unchanged = dict(read_locked_configuration(project.id, key, None, fleet=True).delivery)
+    assert "dispatch_rps" not in decrypt(mapped, unchanged[mapped.id], "v2")
+    monkeypatch.setenv("HOOKSTRIDE_DESTINATION_PACING", "verified-v1")
+    pilot = dict(read_configuration(project.id, key).delivery)[mapped.id]
+    assert "dispatch_rps" not in decrypt(mapped, pilot, "v2")
+    paced = dict(read_locked_configuration(project.id, key, None, fleet=True).delivery)[mapped.id]
+    aad = f"paced:hookstride:go-destination:v2:{project.id}:{mapped.id}".encode()
+    assert json.loads(cipher.decrypt(paced[:12], paced[12:], aad))["dispatch_rps"] == 37
+    Endpoint.objects.filter(pk=mapped.pk).update(dispatch_rps=None)
     payload = decrypt(mapped, blobs[mapped.id], "v2")
     assert payload["payload_contract"] == {
         "payload_format": "mapped", "field_map": {"kind": "event.type"},

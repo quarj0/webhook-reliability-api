@@ -230,6 +230,7 @@ class Endpoint(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    dispatch_rps = models.IntegerField(null=True, editable=False)
     auto_replay_epoch = models.UUIDField(null=True, default=uuid.uuid4, editable=False)
     auto_replay_preference = models.BooleanField(null=True, default=None, editable=False)
     # Preserve the existing single-replay semantics for old rows and mixed
@@ -289,6 +290,14 @@ class Endpoint(models.Model):
         from .signing_secrets import encrypt_signing_secret
 
         pending = getattr(self, "_pending_signing_secret", None)
+        if self.transport == self.Transport.POLLING:
+            if (
+                pending is not None or self.signing_secret_legacy or self.signing_secret_ciphertext
+                or self.standard_signing_secret_ciphertext
+                or self.signing_protocol != self.SigningProtocol.HOOKSTRIDE_HMAC
+            ):
+                raise ValueError("Polling destinations do not use HTTP signing keys.")
+            return False
         if self._state.adding and pending is None:
             pending = generate_signing_secret()
         if pending is None:

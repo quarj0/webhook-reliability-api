@@ -10,6 +10,7 @@ export type UsdOffer = {
   monthly_event_quota: number | null;
 };
 export type UsdQuote = {
+  paymentMode?: "live" | "test";
   teamRenewalAvailable?: boolean;
   quote_id: string;
   amount_minor: number;
@@ -64,6 +65,7 @@ export function parseUsdOffers(value: unknown): UsdOffer[] | null {
 export function parseUsdQuote(value: unknown, selected: UsdOffer, now = Date.now()): UsdQuote | null {
   const o = object(value);
   const offer = parseOffer(o);
+  if (o?.payment_mode !== undefined && o.payment_mode !== "live" && o.payment_mode !== "test") return null;
   if (!o || !offer || offer.plan_code !== selected.plan_code ||
       offer.flex_bundles !== selected.flex_bundles || offer.list_amount_minor !== selected.list_amount_minor ||
       offer.credits_per_purchase !== selected.credits_per_purchase ||
@@ -74,7 +76,7 @@ export function parseUsdQuote(value: unknown, selected: UsdOffer, now = Date.now
       typeof o.expires_at !== "string") return null;
   const expiresAt = Date.parse(o.expires_at);
   if (!Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + 660_000) return null;
-  return { ...(offer.plan_code === "team" && o.team_renewal_available === true ? { teamRenewalAvailable: true } : {}), quote_id: o.quote_id, amount_minor: o.amount_minor, expires_at: o.expires_at };
+  return { paymentMode: o.payment_mode, ...(offer.plan_code === "team" && o.team_renewal_available === true ? { teamRenewalAvailable: true } : {}), quote_id: o.quote_id, amount_minor: o.amount_minor, expires_at: o.expires_at };
 }
 
 export function paystackDestination(value: unknown): string | null {

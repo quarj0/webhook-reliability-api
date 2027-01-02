@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { PlanUpgradeNotice, usePlanRestriction, usePlanRestrictionResolver } from './plan-upgrade';
 import { DestinationIdRow } from './destination-id-row';
 import { DestinationSecretStepupDialog } from './destination-secret-stepup-dialog';
+import { DestinationRate } from "./destination-rate";
 import { DestinationHealth } from "./destination-health";
 import { DestinationMTLS } from './destination-mtls';
 import { SignedDestinationTest } from './signed-destination-test';
@@ -259,12 +260,17 @@ export function DestinationsSection({
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
                               <span className="text-[10px] font-mono uppercase text-zinc-500 block">
-                                Rate & Concurrency
+                                {live && !canDestination("dispatchRate") ? "Dispatch concurrency" : "Rate & Concurrency"}
                               </span>
                               <span className="font-mono text-zinc-200 mt-0.5 block"
-                                title={recoveryMetricsLocked ? "Dispatch rate and concurrency are reported with Team recovery." : undefined}>
-                                {recoveryMetricsLocked ? "Requires Team" : `${ep.rateLimit} • ${ep.concurrency}`}
+                                title={live ? "Maximum simultaneous requests at the last observation. This does not set a requests-per-second limit." : undefined}>
+                                {recoveryMetricsLocked ? "Requires Team" : live ? ep.concurrency : `${ep.rateLimit} • ${ep.concurrency}`}
                               </span>
+                              {live && activeProjectId && ep.transport === "http" && ep.status === "Active" &&
+                                canDestination("dispatchRate") && (
+                                  <DestinationRate key={activeProjectId + ":" + ep.id}
+                                    project={activeProjectId} destination={ep.id} />
+                                )}
                             </div>
                             <div className="p-2.5 rounded-lg bg-[#09090b] border border-zinc-800">
                               <span className="text-[10px] font-mono uppercase text-zinc-500 block">

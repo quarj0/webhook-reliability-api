@@ -94,6 +94,14 @@ function rows<T>(value:unknown,convert:(v:unknown)=>T|null):T[]|null{
   return result as T[];
 }
 const pageSize=100;
+// Production reports a connection policy even when default forwarding is disabled.
+// Only older inventories without a policy may omit the project receipt.
+function scopedInventory(value:unknown,project:string,required:boolean){
+  return record(value)&&(value.project_id===project||(!required&&value.project_id===undefined));
+}
+function hasConnectionPolicy(value:unknown){
+  return record(value)&&Object.hasOwn(value,"connection_count_policy");
+}
 function defaultForwardingSupported(value:unknown){
   const policy=record(value)&&record(value.connection_count_policy)?value.connection_count_policy:null;
   return policy?.unlimited===true&&policy.commercial_limit===null&&policy.default_forwarding===true;
@@ -116,16 +124,25 @@ async function inventory(token:string,root:string,sourcePage:number,routePage:nu
   const rr=record(route.data)?rows(route.data.routes,routeRow):null;
   const defaultForwarding=defaultForwardingSupported(sources.data);
   const project=root.split("/")[4];
-  if(defaultForwarding&&(!record(sources.data)||sources.data.project_id!==project||
-    !Array.isArray(sources.data.sources)||!sources.data.sources.every(row=>record(row)&&typeof row.has_source_default==="boolean")||
-    !record(route.data)||route.data.project_id!==project))return {error:fail(502)};
+  const scoped=hasConnectionPolicy(sources.data);
+  if(!scopedInventory(sources.data,project,scoped)||!scopedInventory(route.data,project,scoped))return {error:fail(502)};
+  if(defaultForwarding&&(!record(sources.data)||!Array.isArray(sources.data.sources)||
+    !sources.data.sources.every(row=>record(row)&&typeof row.has_source_default==="boolean")))return {error:fail(502)};
   if(!ss||!rr||new Set(ss.map(x=>x.id)).size!==ss.length||new Set(rr.map(x=>x.id)).size!==rr.length||
      rr.some(x=>ss.some(source=>source.id===x.source&&source.routing!=="rules")))return {error:fail(502)};
   const sp=pageInfo(sources.data,ss.length,sourcePage);
-  const rp=pageInfo(route.data,rr.length,routePage,!defaultForwarding);
+  const rp=pageInfo(route.data,rr.length,routePage,!scoped);
   if(!sp||!rp)return {error:fail(502)};
   const defaults=rr.filter(route=>route.is_source_default);
-  if((defaults.length&&!defaultForwarding)||new Set(defaults.map(route=>route.source)).size!==defaults.length)return {error:fail(502)};
+  // Existing default routes remain readable when the project cannot create new ones.
+  // Only accept them from a scoped, paginated inventory with an explicit policy.
+  if(defaults.length && !defaultForwarding && (
+    !record(sources.data) || sources.data.project_id!==project ||
+    !record(sources.data.connection_count_policy) ||
+    sources.data.connection_count_policy.default_forwarding!==false ||
+    !record(route.data) || route.data.project_id!==project || route.data.count===undefined
+  ))return {error:fail(502)};
+  if(new Set(defaults.map(route=>route.source)).size!==defaults.length)return {error:fail(502)};
   return {sources:ss,routes:rr,defaultForwarding,sourcePage,routePage,
     sourceHasNext:sp.hasNext,sourceHasPrevious:sp.hasPrevious,routeHasNext:rp.hasNext,routeHasPrevious:rp.hasPrevious};
 }
@@ -135,21 +152,23 @@ async function exactSource(token:string,root:string,id:string){
   if(result.status!==200)return {error:fail(result.status)};
   const list=record(result.data)?rows(result.data.sources,sourceRow):null;
   const defaultForwarding=defaultForwardingSupported(result.data);
-  if(defaultForwarding&&(!record(result.data)||result.data.project_id!==root.split("/")[4]||
+  const scoped=hasConnectionPolicy(result.data);
+  if(!scopedInventory(result.data,root.split("/")[4],scoped))return {error:fail(502)};
+  if(defaultForwarding&&(!record(result.data)||
     !Array.isArray(result.data.sources)||!result.data.sources.every(row=>record(row)&&typeof row.has_source_default==="boolean")))return {error:fail(502)};
   if(!list||list.length>1)return {error:fail(502)};
   const source=list.find(item=>item.id===id);
   if(!source)return {error:fail(404)};
-  return {source,defaultForwarding};
+  return {source,defaultForwarding,scoped};
 }
 async function exactRoute(token:string,root:string,id:string){
   const result=await read(token,root+"incoming/route-lifecycle/?"+new URLSearchParams({route_id:id,limit:"1"}));
   if(result.status!==200)return {error:fail(result.status)};
   const list=record(result.data)?rows(result.data.routes,routeRow):null;
-  if(record(result.data)&&result.data.project_id!==undefined&&result.data.project_id!==root.split("/")[4])return {error:fail(502)};
+  if(!scopedInventory(result.data,root.split("/")[4],false))return {error:fail(502)};
   if(!list||list.length>pageSize)return {error:fail(502)};
   const matches=list.filter(item=>item.id===id);
-  return matches.length===1?{route:matches[0]}:{error:fail(matches.length?502:404)};
+  return matches.length===1?{route:matches[0],scoped:record(result.data)&&result.data.project_id!==undefined}:{error:fail(matches.length?502:404)};
 }
 function publication(value:unknown, sourceId:string){
   if(!record(value)||value.id!==sourceId||!revision(value.revision)||typeof value.is_active!=="boolean"||
@@ -229,6 +248,7 @@ export async function POST(request:NextRequest){
   const route=routeResult?.route;
   const sourceResult=await exactSource(token!,root!,route?.source??String(body.source_id));
   if(sourceResult.error||!sourceResult.source)return sourceResult.error??fail(404);
+  if(routeResult&&sourceResult.scoped&&!routeResult.scoped)return fail(502);
   const source=sourceResult.source;
   if(action.startsWith("source_")){
     const lifecycle=root!+"incoming/sources/"+source.id+"/lifecycle/";

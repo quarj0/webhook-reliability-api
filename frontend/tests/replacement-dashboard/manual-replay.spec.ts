@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createCipheriv,createHash,randomBytes } from "node:crypto";
-import {parseReplayCapabilities,parseReplayBatch,canonicalPendingReplay,replayStorageScope,storePendingReplay} from "../../src/lib/dashboard-manual-replay";
+import {replayReadinessMessage,parseReplayCapabilities,parseReplayBatch,canonicalPendingReplay,replayStorageScope,storePendingReplay} from "../../src/lib/dashboard-manual-replay";
 const project="11111111-1111-1111-1111-111111111111";
 const workspace="22222222-2222-2222-2222-222222222222";
 const destination="33333333-3333-3333-3333-333333333333";
@@ -18,6 +18,12 @@ function cookie(){
   return Buffer.concat([iv,cipher.getAuthTag(),data]).toString("base64url");
 }
 test("only canonical Go capabilities and exact per-item receipts authorize dashboard replay",()=>{
+  const legacy={...capabilities,runtime:"django",max_batch:100};
+  const disabled=parseReplayCapabilities(legacy);
+  expect(disabled).toEqual({...legacy,manual_available:false,available:false});
+  expect(parseReplayCapabilities(disabled)).toEqual(disabled);
+  expect(replayReadinessMessage(disabled,"owner",true)).toContain("individual replay receipts");
+  expect(parseReplayCapabilities({...legacy,included:false})).toBeNull();
   expect(parseReplayCapabilities(capabilities)).toEqual(capabilities);
   expect(parseReplayCapabilities({...capabilities,runtime:"django"})).toBeNull();
   expect(parseReplayCapabilities({...capabilities,manual_available:false})).toBeNull();

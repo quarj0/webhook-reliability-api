@@ -13,9 +13,11 @@ const source='44444444-4444-4444-4444-444444444444';
 const route='55555555-5555-5555-5555-555555555555';
 const token='whrctl_fixture_test_only_session_token';
 const root='/control/v2/projects/'+project+'/';
-const destination={id:endpoint,name:'Receiver',is_active:true};
+const destination={id:endpoint,name:'Receiver',url:'https://receiver.example.test/hook',is_active:true};
 const sourceRow={id:source,name:'Fixture source',provider:'custom',routing:'rules',is_active:true,advanced_conditions:true,runtime:'go'};
-let role='developer',version=1,current=null,ack=false,wrongScope=false,environment='production',sourceActive=true,sourceDeleted=false,largeInventory=false;
+let role='developer',version=1,current=null,ack=false,wrongScope=false,environment='production',sourceActive=true,sourceDeleted=false,largeInventory=false,limited=false,inventoryScope='valid',modernPolicy=false;
+let sourceScope='valid';
+const receipt=scope=>scope==='missing'?{}:{project_id:scope==='wrong'?account:project};
 const writes=[];
 const revision=()=>`2026-12-21T02:00:0${version}.123456+00:00`;
 const publication=()=>({id:source,is_active:sourceActive,revision:revision(),state:ack?(sourceActive?'active':'paused'):'pending',acknowledged:ack});
@@ -24,7 +26,7 @@ const fixture=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://127.0.0.1');
   const send=(status,data,headers={})=>{res.writeHead(status,{'Content-Type':'application/json',...headers});res.end(JSON.stringify(data));};
   if(url.pathname==='/control/v2/projects/')return url.searchParams.get('environment')==='production'?
-    send(200,[{id:project,account_id:account,environment,is_active:true,role}],{'X-Hookstride-Project-Environment':'v1:production'}):send(400,{environment:['Invalid']});
+    send(200,[{id:project,account_id:account,name:'Fixture',slug:'fixture',environment,is_active:true,role}],{'X-Hookstride-Project-Environment':'v1:production'}):send(400,{environment:['Invalid']});
   if(req.method==='OPTIONS')return send(200,{}, {Allow:'GET, POST, PATCH, DELETE, OPTIONS'});
   if(url.pathname===root+'incoming/sources/'){
     const limit=Number(url.searchParams.get('limit')),offset=Number(url.searchParams.get('offset')??0);
@@ -36,8 +38,13 @@ const fixture=createServer(async(req,res)=>{
       primary,
     ]:[primary];
     const matched=selected?all.filter(row=>row.id===selected):all;
-    return send(200,{project_id:project,sources:matched.slice(offset,offset+limit),count:matched.length,limit,offset,
-      ...(largeInventory?{connection_count_policy:{unlimited:true,commercial_limit:null,default_forwarding:true}}:{})});
+    return send(200,{...receipt(sourceScope),sources:matched.slice(offset,offset+limit),count:matched.length,limit,offset,
+      ...(modernPolicy?{connection_count_policy:{unlimited:true,commercial_limit:null,default_forwarding:false}}:limited?{connection_count_policy:{unlimited:false,commercial_limit:2,default_forwarding:false}}:largeInventory?{connection_count_policy:{unlimited:true,commercial_limit:null,default_forwarding:true}}:{})});
+  }
+  if(url.pathname===root+'incoming/routes/'&&req.method==='GET'){
+    const limit=Number(url.searchParams.get('limit')),offset=Number(url.searchParams.get('offset')??0);
+    return send(200,{...(inventoryScope==='missing'?{}:{project_id:inventoryScope==='wrong'?account:project}),
+      routes:[],count:0,limit,offset});
   }
   if(url.pathname===root+'destinations/')return send(200,{results:[destination],next:null,previous:null});
   if(url.pathname===root+'destinations/'+endpoint+'/')return send(200,destination);
@@ -47,7 +54,7 @@ const fixture=createServer(async(req,res)=>{
     assert.ok(limit>=1&&limit<=100,'route lookup must remain bounded');
     const selected=url.searchParams.get('route_id');
     const matched=current&&(!selected||current.id===selected)?[current]:[];
-    return send(200,{project_id:project,routes:matched.slice(offset,offset+limit),count:matched.length,limit,offset});
+    return send(200,{...receipt(inventoryScope),routes:matched.slice(offset,offset+limit),count:matched.length,limit,offset});
   }
   let raw='';for await(const c of req)raw+=c;
   const data=raw?JSON.parse(raw):{};writes.push({method:req.method,path:url.pathname,data});
@@ -93,6 +100,32 @@ try{
   const post=(body,h=headers)=>fetch(url,{method:'POST',headers:h,body:JSON.stringify(body)});
   assert.equal((await fetch(url+'?project='+project)).status,401);
   assert.equal((await fetch(url+'?project='+account,{headers})).status,404);
+  // A modern source inventory advertises connection_count_policy. Its matching
+  // route page must carry the same project receipt, even when there are no rows.
+  modernPolicy=true;
+  const liveUrl=origin+'/api/dashboard/live?'+new URLSearchParams({
+    section:'sources',project,sourcePage:'1',sourceLimit:'12',sourceSort:'volume',
+  });
+  let live=await fetch(liveUrl,{headers});assert.equal(live.status,200,await live.clone().text());
+  assert.equal((await live.json()).sources[0].id,source);
+  inventoryScope='wrong';assert.equal((await fetch(liveUrl,{headers})).status,503);
+  inventoryScope='missing';assert.equal((await fetch(liveUrl,{headers})).status,503);
+  const routingStatus=async()=> (await fetch(url+'?project='+project,{headers})).status;
+  for(const scope of ['missing','wrong']){
+    inventoryScope=scope;
+    assert.equal(await routingStatus(),503);
+    inventoryScope='valid';
+    sourceScope=scope;
+    assert.equal(await routingStatus(),503);
+    assert.equal((await post(create)).status,503);
+    sourceScope='valid';
+  }
+  assert.equal(await routingStatus(),200);
+  modernPolicy=false;
+  inventoryScope=sourceScope='missing';
+  assert.equal(await routingStatus(),200);
+  inventoryScope=sourceScope='valid';
+
   environment='testing';assert.equal((await fetch(url+'?project='+project,{headers})).status,503);environment='production';
   role='viewer';assert.equal((await post(create)).status,403);role='developer';
   assert.equal((await post(create,{...headers,Origin:'https://outside.example'})).status,403);
@@ -106,6 +139,14 @@ try{
   assert.equal((await (await post(status)).json()).acknowledged,false);
   ack=true;assert.equal((await (await post(status)).json()).acknowledged,true);ack=false;
   const edit={action:'edit',project_id:project,route_id:route,expected_revision:revision(),event_pattern:'invoice.*',conditions:{},is_active:true};
+  modernPolicy=true;
+  const beforeEdit=writes.length;
+  for(const scope of ['missing','wrong']){
+    inventoryScope=scope;
+    assert.equal((await post(edit)).status,503);
+  }
+  assert.equal(writes.length,beforeEdit);
+  inventoryScope='valid';modernPolicy=false;
   res=await post(edit);assert.equal(res.status,202);data=await res.json();assert.equal(data.route.event_pattern,'invoice.*');
   assert.equal((await post(edit)).status,409);
   assert.equal((await (await post(status)).json()).superseded,true);
@@ -141,6 +182,14 @@ try{
   assert.equal(data.publication.state,'paused');
   assert.equal(sourceActive,false);
   assert.equal((await post(baseline)).status,400);assert.equal(writes.length,before+1);
+  limited=true;
+  const persisted=await fetch(url+'?project='+project+'&sourcePage=11',{headers});
+  assert.equal(persisted.status,200);
+  const limitedInventory=await persisted.json();
+  assert.equal(limitedInventory.defaultForwarding,false);
+  assert.equal(limitedInventory.routes[0].is_source_default,true);
+  assert.equal((await post(baseline)).status,400);
+  assert.equal(writes.length,before+1);
   console.log('Routing adapter fixture passed: exact scope, revision, public/private, raw sample, mutations and bounded 1025-source lookup.');
 }finally{
   server.kill('SIGTERM');fixture.close();await Promise.race([once(server,'exit'),wait(5000)]);

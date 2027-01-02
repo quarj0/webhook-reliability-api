@@ -100,10 +100,12 @@ function BillingManagerContent({
   allowance,
   reference,
   onRefresh,
-  usdCheckout,
+  usdCheckout: checkoutCapability,
 }: BillingManagerProps) {
-  const { rates } = useDisplayCurrency();
-  const price = (currency: string, major: number) => usdLabel(major, currency, rates);
+  // A missing quote endpoint cannot switch a USD workspace back to a
+  // historical settlement price or enable a mismatched checkout.
+  const usdCheckout = initial.usd_list_catalog !== undefined && checkoutCapability.state === "legacy"
+    ? { state: "unavailable" as const } : checkoutCapability;
   const [busy, setBusy] = useState(false);
   const [quoteStale, setQuoteStale] = useState(false);
   const quoteVerified = initial.plan_quote_verification === true;

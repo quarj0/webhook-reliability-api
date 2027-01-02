@@ -185,9 +185,20 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 			// v1 workers fail closed on v2 instead of signing a legacy envelope.
 			aad = []byte("hookstride:go-destination:v2:" + project + ":" + job.destination)
 			raw, err = aead.Open(nil, nonce, ciphertext, aad)
-			if err != nil { return deliveryTarget{}, unavailable }
+		}
+		paced := err != nil
+		if paced {
+			aad = []byte("paced:hookstride:go-destination:v1:" + project + ":" + job.destination)
+			raw, err = aead.Open(nil, nonce, ciphertext, aad)
+			v2 = err != nil
+			if v2 {
+				aad = []byte("paced:hookstride:go-destination:v2:" + project + ":" + job.destination)
+				raw, err = aead.Open(nil, nonce, ciphertext, aad)
+				if err != nil { return deliveryTarget{}, unavailable }
+			}
 		}
 		var config struct {
+			DispatchRPS int `json:"dispatch_rps"`
 			URL    string `json:"url"`
 			Secret string `json:"secret"`
 			Contract *deliveryPayloadContract `json:"payload_contract"`
@@ -196,6 +207,8 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 			AutoReplayPolicy string `json:"auto_replay_policy"`
 		}
 		if err := json.Unmarshal(raw, &config); err != nil || !validReceiverURL(config.URL) || config.Secret == "" ||
+			(paced && (config.DispatchRPS < 1 || config.DispatchRPS > 200)) ||
+			(!paced && config.DispatchRPS != 0) ||
 			(v2 && (config.Contract == nil || !config.Contract.valid() || !validDeliveryAuth(config.AuthMode, config.Credential))) ||
 			(!v2 && (config.Contract != nil || config.AuthMode != "" || config.Credential != "")) {
 			return deliveryTarget{}, unavailable
@@ -206,6 +219,7 @@ func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (
 		}
 		return deliveryTarget{
 			scope: destinationScope{project: project, destination: job.destination},
+			dispatchRPS: config.DispatchRPS,
 			url: config.URL, secret: []byte(config.Secret), payloadContract: config.Contract,
 			authMode: config.AuthMode, credential: config.Credential, autoReplayPolicy: policy,
 		}, nil

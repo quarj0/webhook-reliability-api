@@ -382,13 +382,20 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
   exportParams.delete("section");
   exportParams.delete("project");
   exportParams.set("export_type","json");
-  const searchKey = JSON.stringify([resourceIdentity,searchParams.toString(),logSearchScope]);
+  const [logPageSize,setStoredLogPageSize]=useState(20);
+  const searchKey = JSON.stringify([resourceIdentity,searchParams.toString(),logSearchScope,logPageSize]);
   const [savedLogPage,setSavedLogPage]=useState({key:"",page:1});
   const logPage=savedLogPage.key===searchKey?savedLogPage.page:1;
+  const setLogPageSize=(size:number)=>{
+    if(![5,10,20,50,100].includes(size))return;
+    setSavedLogPage({key:"",page:1});
+    setStoredLogPageSize(size);
+  };
   const setLogPage=(value:number)=>setSavedLogPage({key:searchKey,page:Math.max(1,value)});
-  const useServerHistory=Boolean(live && activeNav==="logs" && resourceIdentity && activeProjectId && (searchParams.size>2 || logPage>1));
+  const useServerHistory=Boolean(live && activeNav==="logs" && resourceIdentity && activeProjectId);
   const historyKey=searchKey+":"+logPage;
   searchParams.set("page",String(logPage));
+  searchParams.set("page_size",String(logPageSize));
   const searchURL="/api/dashboard/live?"+searchParams.toString();
   const [retainedSearch,setRetainedSearch]=useState(null);
   const discardHistory = liveResources.discardHistory;
@@ -432,7 +439,7 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
   const liveSearchState=live&&activeNav==="logs"?{
     exportURL:"/api/projects/"+encodeURIComponent(activeProjectId)+"/events/export?"+exportParams,
     loading:!useServerHistory && liveResources.historyPhase==="loading",
-    page:logPage, count:useServerHistory?matchedHistory?.count??null:liveResources.eventCount,
+    page:logPage, pageSize:logPageSize, count:useServerHistory?matchedHistory?.count??null:liveResources.eventCount,
     hasNext:useServerHistory?matchedHistory?.hasNext===true:(liveResources.eventCount??0)>liveResources.events.length,
     hasPrevious:useServerHistory&&matchedHistory?.hasPrevious===true,
     notice:liveResources.historyDenied?"Live access expired or unavailable.":unsupportedSearch?(incompatibleHTTP?"The exact status conflicts with the HTTP filter. Adjust the filter.":responseScope?"Enter an exact HTTP status between 100 and 599.":"This content scope is not available in live history. Choose metadata or exact HTTP status."):
@@ -823,6 +830,8 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
     clearEvents,
     events,
     selectedEventId,
+    followReplay: (source, id) => setSelectedDelivery(prev =>
+      prev?.scope === detailScope && prev.id === source ? {scope:detailScope,id} : prev),
     setSelectedEventId,
     liveEventDetail,
     sourceQuery,
@@ -850,6 +859,7 @@ export function useDashboardState({ inventory, resourceCache, activeEnvironment,
     SOURCES_PER_PAGE,
     liveSearchState,
     setLogPage,
+    setLogPageSize,
     logQuery,
     setLogQuery,
     logSearchScope,

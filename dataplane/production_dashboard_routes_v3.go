@@ -62,8 +62,15 @@ func privateDashboardV3Route(mux *http.ServeMux, path string, slots int, next ht
 }
 
 func (a api) registerProductionDashboardV3(mux *http.ServeMux) {
+	if a.dashboardV3 != nil || a.reads != nil {
+		privateDashboardV3Route(mux, "delivery-history-revision", 2, a.observationRoute("delivery-history-revision"))
+	}
 	if a.dashboardV3 == nil {
 		return
+	}
+	privateDashboardV3Route(mux, "inbound-sources/{id}/state", 2, a.observationRoute("source-state"))
+	for _, path := range []string{"delivery-throughput", "destinations/observability"} {
+		privateDashboardV3Route(mux, path, 2, a.observationRoute(path))
 	}
 	privateDashboardV3Route(mux, "events/dead-letter", 2, a.productionDashboardDLQV3)
 	privateDashboardV3Route(mux, "delivery-metrics", 2, a.productionDashboardMetricsV3)

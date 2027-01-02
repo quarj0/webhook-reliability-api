@@ -12,7 +12,8 @@ from apps.billing.workspace_entitlements import require_plan_feature
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.events import go_history
-from apps.webhooks.models import Endpoint
+from apps.events.dashboard_v3_scope import revalidate_scope
+from apps.webhooks.models import Endpoint, Project
 
 _STATES = frozenset({
     "not_observed", "closed", "degraded", "open", "half_open_ready", "probe_in_progress",
@@ -75,12 +76,23 @@ class DestinationRecoveryHealthView(ControlPlaneAuthenticatedView):
 
     @extend_schema(responses={200: dict, 404: dict, 503: dict})
     def get(self, request, project_id, destination_id):
-        project, _ = get_project_membership(request.user, project_id)
-        endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        project, member = get_project_membership(request.user, project_id)
+        if project.environment != Project.Environment.PRODUCTION:
+            raise Http404
+
+        def http_destination(scope):
+            return get_object_or_404(
+                Endpoint, pk=destination_id, project=scope, transport=Endpoint.Transport.HTTP,
+            )
+
+        endpoint = http_destination(project)
         if not go_history.uses_go_history(project):
             raise Http404
         require_plan_feature(project, "advanced_recovery")
         value = go_history._read(project, f"destinations/{endpoint.pk}/health/", event=True)
+        project, _ = revalidate_scope(request, project, member)
+        require_plan_feature(project, "advanced_recovery")
+        endpoint = http_destination(project)
         snapshot = validate_snapshot(value, project.pk, endpoint.pk)
         # The authoritative control-plane pause takes precedence over an
         # asynchronously refreshed worker snapshot.

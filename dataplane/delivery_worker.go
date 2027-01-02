@@ -20,6 +20,7 @@ const (
 )
 
 type deliveryWorker struct {
+	wakePaced     func(time.Duration)
 	store         postgresStore
 	target        deliveryTarget
 	client        *http.Client
@@ -202,6 +203,18 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		return result, err
 	}
 
+	if target.dispatchRPS != 0 {
+		gate, cancel := context.WithTimeout(ctx, deliveryDBTimeout)
+		wait, err := w.store.paceDestination(gate, target.scope, job, target.dispatchRPS)
+		cancel()
+		if err != nil { return result, err }
+		if wait == 0 && w.wakePaced != nil {
+			w.wakePaced(destinationSpacing(target.dispatchRPS))
+		}
+		if wait > 0 {
+			return deliveryResult{outcome: "deferred", failureType: "destination_rate", retryDelay: wait}, nil
+		}
+	}
 	sentAt := time.Now()
 	result.internalPreDispatchUS = sentAt.Sub(started).Microseconds()
 	var trace *deliveryHTTPTrace

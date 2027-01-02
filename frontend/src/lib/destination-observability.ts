@@ -95,7 +95,6 @@ export function destinationObservationDisplay(
   return {
     successRate: o?.terminal_success_rate ?? "—",
     avgLatency: o?.mean_receiver_response_ms == null ? "—" : Math.round(o.mean_receiver_response_ms * 100) / 100,
-    rateLimit: "—",
     concurrency: o?.dispatch_concurrency == null ? "—" : `${o.dispatch_concurrency} permits`,
     circuitState: o?.circuit_state ? circuitLabels[o.circuit_state] ?? "—" : "—",
     queueDepth: o?.queued_count == null ? "—" : o.queued_count_capped ? "10,000+" : o.queued_count,

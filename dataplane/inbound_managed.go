@@ -111,23 +111,27 @@ func newManagedInbound(db *pgxpool.Pool, project, encodedKey string, commissione
 }
 
 func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSource, bool, error) {
+	return s.getForProject(ctx, id, "")
+}
+
+func (s *managedInboundSources) getForProject(ctx context.Context, id, expectedProject string) (inboundSource, bool, error) {
 	var source inboundSource
 	var snapshot []byte
 	project := s.project
 	var activation string
 	var err error
 	if s.commissioned && (postgresStore{s.db}).productionAPI() {
-		err = s.db.QueryRow(ctx, `SELECT project,activation,config FROM hookstride_data.api_inbound_source($1::text::uuid)`, id).Scan(&project, &activation, &snapshot)
+		err = s.db.QueryRow(ctx, `SELECT project,activation,config FROM hookstride_data.api_inbound_source($1::text::uuid) WHERE ($2::text = '' OR project::text = $2)`, id, expectedProject).Scan(&project, &activation, &snapshot)
 	} else if s.commissioned {
 		err = s.db.QueryRow(ctx, `
 			SELECT c.project_id::text, a.activation_id::text, c.config
 			FROM hookstride_data.inbound_source_configs c
 			JOIN hookstride_data.projects p ON p.id = c.project_id
 			JOIN hookstride_data.managed_inbound_authority a ON a.project_id = p.id
-			WHERE c.id = $1 AND p.active AND a.prepared_allocation_id IS NULL
+			WHERE c.id = $1 AND ($2::text = '' OR c.project_id::text = $2) AND p.active AND a.prepared_allocation_id IS NULL
 			  AND c.expires_at > statement_timestamp()
 			  AND p.config_expires_at > statement_timestamp()
-			  AND a.expires_at > statement_timestamp()`, id).Scan(&project, &activation, &snapshot)
+			  AND a.expires_at > statement_timestamp()`, id, expectedProject).Scan(&project, &activation, &snapshot)
 	} else {
 		err = s.db.QueryRow(ctx, `
 		SELECT c.config FROM hookstride_data.inbound_source_configs c
@@ -141,6 +145,9 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	}
 	if err != nil {
 		return source, false, err
+	}
+	if expectedProject != "" && project != expectedProject {
+		return source, false, nil
 	}
 	invalid := errors.New("invalid managed inbound configuration")
 	nonceSize := s.cipher.NonceSize()

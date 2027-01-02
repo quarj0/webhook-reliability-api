@@ -117,9 +117,20 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
         return None if remaining is None else remaining + credits
 
 
+@extend_schema_field({
+    "type": "string",
+    "enum": [*Endpoint.SigningProtocol.values, None],
+    "nullable": True,
+}, component_name="DestinationSigningProtocol")
+class DestinationSigningProtocolField(serializers.Field):
+    def to_representation(self, endpoint):
+        return endpoint.signing_protocol if endpoint.transport == Endpoint.Transport.HTTP else None
+
+
 class EndpointSerializer(serializers.ModelSerializer):
     auto_replay_enabled = serializers.BooleanField(required=False)
     auto_replay_available = serializers.SerializerMethodField()
+    signing_protocol = DestinationSigningProtocolField(source="*", read_only=True)
 
     class Meta:
         model = Endpoint
@@ -128,15 +139,17 @@ class EndpointSerializer(serializers.ModelSerializer):
             "name",
             "url",
             "is_active",
+            "transport",
+            "signing_protocol",
             "auto_replay_enabled",
             "auto_replay_available",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "transport", "signing_protocol", "created_at", "updated_at"]
 
     def get_auto_replay_available(self, obj: Endpoint) -> bool:
-        return self._auto_replay_available(obj.project)
+        return obj.transport == Endpoint.Transport.HTTP and self._auto_replay_available(obj.project)
 
     @staticmethod
     def _auto_replay_available(project):

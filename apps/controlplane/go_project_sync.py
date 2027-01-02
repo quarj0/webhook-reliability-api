@@ -13,6 +13,7 @@ from apps.controlplane.go_history_key import sync_history_key
 from apps.controlplane.go_inbound_sync import seal_managed_sources, sync_inbound_sources
 from apps.controlplane.models import ProjectSubscription
 from apps.destinations.capabilities import go_destination_payload_available
+from apps.destinations.pacing import destination_pacing_available
 from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
@@ -78,7 +79,7 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
     """Read within the caller's source transaction; a fleet grant supplies its own quota."""
     project = (
         Project.objects.filter(id=project_id, is_active=True, account__is_active=True)
-        .only("account_id", "environment")
+        .only("account_id", "environment", "django_admission_epoch")
         .first()
     )
     if not project:
@@ -104,7 +105,11 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         .order_by("key_hash")
         .values_list("key_hash", "expires_at", "scopes")
     )
-    destinations = Endpoint.objects.filter(project_id=project_id, is_active=True).order_by("id")
+    # This publisher only seals HTTPS receivers. Polling uses the separately
+    # authenticated polling projection and has no URL or signing secret.
+    destinations = Endpoint.objects.filter(
+        project_id=project_id, is_active=True, transport=Endpoint.Transport.HTTP,
+    ).order_by("id")
     invalid_digest = "The Django project has an invalid API key digest."
     try:
         rows = tuple((bytes.fromhex(digest), expiry, scopes) for digest, expiry, scopes in keys)
@@ -148,6 +153,11 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
         else eligible_for_auto_replay(project, pilot_allowed=True)
     )
     selected = replay_epochs(destinations, available=available)
+    rates = None
+    if fleet and destination_pacing_available(project):
+        rates = dict(destinations.filter(dispatch_rps__isnull=False).values_list(
+            "id", "dispatch_rps",
+        ))
     try:
         delivery, replay_policies = seal_destinations(
             project_id,
@@ -155,6 +165,7 @@ def read_locked_configuration(project_id, delivery_key, inbound_key, *, fleet=Fa
             delivery_key,
             contracts=contracts,
             auto_replay=selected,
+            rates=rates,
         )
     except ValidationError as exc:
         return IntakeConfiguration(disabled_reason=exc.messages[0])
@@ -272,11 +283,13 @@ def sync_destinations(cursor, project_id, destinations):
         """INSERT INTO hookstride_data.destinations (project_id, id, name, active)
            SELECT %s, id, name, true FROM unnest(%s::uuid[], %s::text[]) AS d(id, name)
            ON CONFLICT (project_id, id) DO UPDATE SET active = true, name = EXCLUDED.name
-           WHERE NOT destinations.active OR destinations.name IS DISTINCT FROM EXCLUDED.name""",
+           WHERE destinations.transport = 'http'
+             AND (NOT destinations.active OR destinations.name IS DISTINCT FROM EXCLUDED.name)""",
         (project_id, ids, names),
     )
     cursor.execute(
         """UPDATE hookstride_data.destinations SET active = false
-           WHERE project_id = %s AND active AND NOT (id = ANY(%s::uuid[]))""",
+           WHERE project_id = %s AND transport = 'http' AND active
+             AND NOT (id = ANY(%s::uuid[]))""",
         (project_id, ids),
     )

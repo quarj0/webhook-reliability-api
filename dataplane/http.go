@@ -31,6 +31,7 @@ type api struct {
 	reads                   ingressStore
 	metrics                 deliveryMetricsStore
 	dashboardV3             productionDashboardV3Reader
+	replays                 dashboardReplayStore
 	destinationHealthReader destinationHealthStore
 	recoveryNoticeReader    recoveryNoticeStore
 	admission               *projectAdmission
@@ -71,11 +72,19 @@ func (a api) routes() http.Handler {
 	}
 	// Private dashboard route: never add a /go public alias.
 	if a.previewAuthorization != nil {
+		if a.managedSources != nil && a.managedSources.commissioned {
+			previewRoutes := bounded(make(chan struct{}, 2), a.inboundRoutingPreview)
+			mux.HandleFunc("POST /internal/v2/inbound-sources/{source}/routing-preview/{$}", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Hookstride-Private-Routing-Preview-V2", "1")
+				previewRoutes(w, r)
+			})
+		}
 		preview := bounded(make(chan struct{}, 2), a.deliveryPayloadPreview)
 		mux.HandleFunc("GET /api/v1/delivery-preview/{$}", preview)
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
 	}
 	a.registerProductionDashboardV3(mux)
+	a.registerDashboardReplayRoutes(mux)
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
 	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)

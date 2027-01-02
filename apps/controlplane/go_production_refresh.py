@@ -17,6 +17,7 @@ from apps.billing.go_escrow import (
 )
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.workspace_entitlements import active_paid_subscriptions
+from apps.controlplane.go_fleet_commission import _record_publication
 from apps.controlplane.go_production_config import (
     publish_staged_configuration,
     stage_commissioned_configuration,
@@ -125,9 +126,13 @@ def refresh_commissioned_workspace(
     # A current-month reservation might already exist after a failed commit.
     if allocation.workspace_id != workspace_id or allocation.target_id != expected_target_id:
         raise GoEscrowConflict("The renewed source grant does not match the workspace.")
+    # Staging checks the allocation's exact project set against the frozen
+    # workspace. Never attribute this snapshot to projects added afterwards.
+    snapshot_at = timezone.now()
     stage = stage_commissioned_configuration(
         allocation_id=allocation.pk, delivery_key=delivery_key, inbound_key=inbound_key, **context,
     )
     publish_staged_configuration(target, allocation_id=allocation.pk, stage_id=stage, **context)
     reconcile_commissioned_usage(target, allocation_id=allocation.pk, **context)
+    _record_publication(workspace_id, allocation.project_ids, handoff_epoch, snapshot_at)
     return "activated" if initial else "refreshed"

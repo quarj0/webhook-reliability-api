@@ -18,6 +18,7 @@ on:
       - scripts/ci/rehearse-production-api-history.sql
       - scripts/ci/rehearse-production-api-acceptance.sql
       - scripts/ci/rehearse-production-api-image.sql
+      - tests/sql/verify_observation_profile.sql
       - scripts/ci/rehearse-production-dashboard-v3.sql
       - scripts/ci/rehearse_production_dashboard_v3_source.py
       - scripts/ci/production-go-images.sh
@@ -548,6 +549,17 @@ jobs:
           uv run --frozen python manage.py shell -c 'exec(open("scripts/ci/rehearse_production_dashboard_v3_source.py").read())'
           # The prior dormant test-only grants are now completed into the exact V3 profile.
           sql -c 'REVOKE EXECUTE ON FUNCTION hookstride_data.api_event_details_v2(bytea,uuid[]), hookstride_data.api_event_list_v2(bytea,text,text,text,text,text,text,integer,timestamptz,timestamptz,bigint,bigint,boolean,text,text) FROM hookstride_prod_go_api'
+          # Rehearse the expanded profile without changing the baseline fixture.
+          test "$(sql -Atc "SELECT current_database(), session_user")" = 'hookstride_production_fixture|ci'
+          python3 tests/sql/render_source_publisher.py > "$RUNNER_TEMP/source-publisher.sql"
+          python3 dataplane/render_observation_contract.py > "$RUNNER_TEMP/observations.sql"
+          {
+            echo 'BEGIN;'
+            cat dataplane/dashboard_revision_counters_draft.sql \
+                dataplane/dashboard_observability_v3_draft.sql \
+                "$RUNNER_TEMP/source-publisher.sql" \
+                "$RUNNER_TEMP/observations.sql" tests/sql/verify_observation_profile.sql
+          } | sql
           sql < dataplane/production_dashboard_reads_v3_activation.sql
           export HOOKSTRIDE_DASHBOARD_V3_TEST_DSN="postgresql://hookstride_prod_go_api:disposable-timing-adapter-fixture@127.0.0.1:$PG_PORT/hookstride_production_fixture?sslmode=disable"
           (cd dataplane && go test -race -count=1 -run '^TestDashboardReadV3RestrictedPG$' -json .) | tee "$RUNNER_TEMP/dashboard-v3.jsonl"

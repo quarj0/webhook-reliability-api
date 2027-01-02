@@ -31,7 +31,7 @@ const PILLARS = [
   {
     tag: "INBOUND",
     title: "Verified fan-out",
-    copy: "Authenticate supported provider webhooks, including Shopify, and custom HMAC senders before routing.",
+    copy: "Authenticate supported provider webhooks, across supported categories and custom HMAC senders before routing.",
   },
   {
     tag: "RECOVERY",
@@ -187,7 +187,7 @@ const FAQ_ITEMS = [
   },
   {
     q: "What can Hookstride do?",
-    a: "Hookstride handles bidirectional webhook delivery: signed outbound events with retries, searchable logs, idempotency, and replay, plus inbound verification and routing for Stripe, Paystack, GitHub, Shopify, and compatible Custom HMAC senders.",
+    a: "Hookstride handles bidirectional webhook delivery: signed outbound events with retries, searchable logs, idempotency, and replay, plus inbound verification and routing for catalog sources across payments, commerce, developer tools, messaging and more, including Standard Webhooks and custom HMAC.",
   },
   {
     q: "Can Hookstride deliver notification events from a chat app?",
@@ -214,7 +214,7 @@ const FAQ_ITEMS = [
     a: "Yes. The canonical v2 reference describes POST /api/v2/events/ for one destination; POST /api/v2/events/fanout/ with an Idempotency-Key dispatches independently signed, retried deliveries per destination (1 allowance unit per destination). Inbound routes can also fan out to multiple destinations.",
   },
   {
-    q: "Should I paste my Stripe or Paystack secret API key into Hookstride?",
+    q: "Should I paste a provider’s secret API key into Hookstride?",
     a: "Prefer dedicated webhook signing secrets. Keep full-access provider keys on your backend; some legacy Paystack compatibility modes need a full-access key, so assess the risk before enabling those modes. Never paste secrets into support tickets.",
   },
   {

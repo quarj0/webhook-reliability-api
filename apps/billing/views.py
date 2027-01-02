@@ -227,6 +227,8 @@ def paystack_checkout(request, project_id):
         return HttpResponseForbidden("Enable MFA before changing billing.")
     project = _project_for_owner(request.user, project_id)
     plan_code = request.POST.get("plan_code", "")
+    if plan_code in ("flex", "team") and production_quote_scope():
+        return HttpResponseForbidden("Review a current USD quote in workspace billing.")
     plan = _plan_catalog().get(plan_code)
     if not plan:
         return HttpResponseForbidden("Plan not available.")
@@ -686,3 +688,28 @@ def paystack_webhook(request):
             return JsonResponse({"ok": True})
         return HttpResponse(status=409)
     return HttpResponse(status=400)
+
+
+PRODUCTION_CHECKOUT_ORIGIN = "https://hookstride.com"
+
+
+def production_quote_scope():
+    """Keep explicit operator offers and non-production deployments isolated."""
+    hosts = settings.ALLOWED_HOSTS
+    if (
+        not isinstance(hosts, (tuple, list))
+        or "api.hookstride.com" not in hosts
+        or any(host in {"*", ".hookstride.com", "api-dev.hookstride.com"} for host in hosts)
+        or os.getenv("BILLING_PLANS_JSON", "").strip()
+    ):
+        return False
+    if settings.HOOKSTRIDE_FRONTEND_ORIGIN:
+        return settings.HOOKSTRIDE_FRONTEND_ORIGIN == PRODUCTION_CHECKOUT_ORIGIN
+    # The production env template historically left the frontend origin empty.
+    # Never infer a payment callback from Host, Origin or forwarded headers.
+    # List pricing is independent of provider availability. The quote and
+    # payment endpoints still enforce transport, host and live credentials.
+    return (
+        not settings.DEBUG
+        and set(hosts) <= {"api.hookstride.com", "localhost", "127.0.0.1", "[::1]"}
+    )

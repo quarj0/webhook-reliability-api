@@ -50,6 +50,8 @@ export function DestinationHealth({ project, destination }: { project: string; d
               Queued: snapshot.queued,
               "Consecutive failures": snapshot.failures ?? "—",
               "Dispatch concurrency": snapshot.concurrency ?? "—",
+              "Receiver cooldown at observation": snapshot.cooldownSeconds
+                ? `${snapshot.cooldownSeconds} s remaining` : "No active cooldown",
               ...Object.fromEntries(Object.entries(snapshot.times).map(([label, time]) =>
                 [label, <DashboardDate key={label} value={time}/>])),
             }).map(([label, value]) => (

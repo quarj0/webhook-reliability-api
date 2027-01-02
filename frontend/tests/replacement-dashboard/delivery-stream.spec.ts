@@ -99,6 +99,18 @@ test('mounted Production inspector and overview pause closes SSE and resume catc
   await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
   await emit(activeIndex,'ready');
   await expect(page.getByText('Live updates active',{exact:true})).toBeVisible();
+  await emit(activeIndex,'unavailable');
+  activeIndex++;
+  await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
+  const priorReads=logs;
+  await emit(activeIndex,'unavailable');
+  await expect(page.getByText('Live stream unavailable · checking deliveries every 30s',{exact:true})).toBeVisible();
+  expect(logs).toBeGreaterThan(priorReads);
+  await page.getByRole('button',{name:'Pause',exact:true}).click();
+  await page.getByRole('button',{name:'Resume',exact:true}).click();
+  activeIndex++;
+  await expect.poll(async()=>(await streams()).length).toBe(activeIndex+1);
+  await emit(activeIndex,'ready');
   await page.getByText(event,{exact:true}).click();
   await expect(page.getByTestId("inspector-payload")).toHaveText('{ "fixture": "private" }');
   await expect(page.locator('time[datetime="2026-12-21T10:00:01.123Z"]')).toHaveText('21 Dec 2026, 10:00:01 UTC');

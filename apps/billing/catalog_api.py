@@ -5,8 +5,24 @@ from django.http import JsonResponse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 
+from apps.billing.continuity_pricing import FLEX_PACKAGES, TEAM_BASE_CENTS, TEAM_INCLUDED_UNITS
 from apps.billing.team_periods import TEAM_DURATION
-from apps.billing.views import _plan_catalog
+from apps.billing.views import _plan_catalog, production_quote_scope
+
+
+def usd_list_catalog(free_quota):
+    return {
+        "schema_version": 2, "currency": "USD", "settlement_currency": "GHS",
+        "free": {"monthly_event_quota": free_quota},
+        "team": {
+            "amount_minor": TEAM_BASE_CENTS, "monthly_event_quota": TEAM_INCLUDED_UNITS,
+            "period_days": TEAM_DURATION.days,
+        },
+        "flex_packs": [
+            {"amount_minor": cents, "credits_per_purchase": units}
+            for units, cents in FLEX_PACKAGES
+        ],
+    }
 
 
 @never_cache
@@ -31,6 +47,8 @@ def public_billing_catalog(request):
         return JsonResponse(
             {"detail": "Pricing is temporarily unavailable."}, status=503
         )
+    if production_quote_scope() and request.path.startswith("/control/v2/"):
+        return JsonResponse(usd_list_catalog(free_quota))
     return JsonResponse(
         {
             "schema_version": 1,

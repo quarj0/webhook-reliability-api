@@ -17,6 +17,7 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import ProjectSubscriptionSecurityEpoch
 from apps.events import go_history
 from apps.events.dashboard_v3_scope import current_scope, revalidate_scope
+from apps.events.local_analytics import local_analytics
 
 WINDOWS = {
     "1h": (600, 6),
@@ -292,13 +293,19 @@ class ProjectAdvancedAnalyticsView(ControlPlaneAuthenticatedView):
             raise ValidationError({"window": "Choose 1h, 24h or 7–360 days."})
         if window.endswith("d") and int(window[:-1]) > retention:
             raise PermissionDenied("Range exceeds retained history.")
-        # No local/shadow fallback: only actual commissioned Go scope may
-        # claim the complete canonical Team aggregate.
-        if not project.django_admission_epoch:
+        uses_go = go_history.uses_go_history(project)
+        if project.django_admission_epoch:
+            raw = go_history.advanced_analytics(project, window)
+        elif uses_go:
+            # A pilot without commissioned authority cannot use this report.
             raise go_history.GoHistoryUnavailable
-        data = validate_snapshot(go_history.advanced_analytics(project, window), project, window)
+        else:
+            seconds, buckets = WINDOWS[window]
+            raw = local_analytics(project, window, retention, seconds=seconds, buckets=buckets)
+        data = validate_snapshot(raw, project, window)
         current, _ = revalidate_scope(request, project, member)
-        if team_basis(current) != original or data["coverage"]["retention_days"] != retention:
+        if (go_history.uses_go_history(current) != uses_go or team_basis(current) != original
+                or data["coverage"]["retention_days"] != retention):
             raise go_history.GoHistoryUnavailable
         if (len(json.dumps(data, separators=(",", ":")).encode())
                 > go_history.ANALYTICS_MAX_RESPONSE_BYTES):

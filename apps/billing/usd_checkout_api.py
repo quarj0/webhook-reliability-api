@@ -1,4 +1,4 @@
-"""A test-mode-only quote and checkout API, separate from legacy purchases."""
+"""Scoped USD checkout with explicit separation of live and sandbox quotes."""
 
 import os
 import secrets
@@ -18,17 +18,18 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import BillingRecord, ProjectSubscription
 from config.billing_catalog import preserves_staging_legacy_settlement
 
+from .continuity_pricing import FLEX_PACKAGES, TEAM_BASE_CENTS, TEAM_INCLUDED_UNITS
 from .control_api import _owner
 from .models import UsdCheckoutQuote
-from .purchase_terms import FLEX_MAX_BUNDLES_PER_CHECKOUT, snapshot_plan
+from .purchase_terms import snapshot_plan
 from .renewal import (
     checkout_integration_identity,
     note_unissued_checkout,
     reserve_checkout,
 )
 from .usd_fx import FX_ATTRIBUTION_URL, FX_NAME, observed_rate
-from .usd_pricing import quote_offer, usd_offers
-from .views import _paystack, _plan_catalog
+from .usd_pricing import UsdOffer, preview_settlement
+from .views import PRODUCTION_CHECKOUT_ORIGIN, _paystack, _plan_catalog, production_quote_scope
 from .workspace_entitlements import lock_workspace
 
 QUOTE_VALIDITY = timedelta(minutes=10)
@@ -37,15 +38,24 @@ QUOTE_VALIDITY = timedelta(minutes=10)
 class QuoteSerializer(serializers.Serializer):
     plan_code = serializers.ChoiceField(choices=("flex", "team"))
     flex_bundles = serializers.IntegerField(
-        min_value=1, max_value=FLEX_MAX_BUNDLES_PER_CHECKOUT, default=1,
+        min_value=1, max_value=FLEX_PACKAGES[-1][0] // FLEX_PACKAGES[0][0], default=1,
     )
 
 
 class ConfirmSerializer(serializers.Serializer):
     quote_id = serializers.UUIDField()
+    payment_mode = serializers.ChoiceField(choices=("test", "live"), default="test")
 
 
-def _guard():
+def _guard(request):
+    if production_quote_scope():
+        key = settings.PAYSTACK_SECRET_KEY
+        if (
+            request.get_host() != "api.hookstride.com" or not request.is_secure()
+            or not key.startswith("sk_live_") or not key[8:].strip()
+        ):
+            raise PermissionDenied("Live checkout is unavailable.")
+        return "live"
     if not preserves_staging_legacy_settlement(
         allowed_hosts=settings.ALLOWED_HOSTS,
         frontend_origin=settings.HOOKSTRIDE_FRONTEND_ORIGIN,
@@ -53,11 +63,27 @@ def _guard():
         override=bool(os.getenv("BILLING_PLANS_JSON", "").strip()),
     ):
         raise NotFound()
+    return "test"
 
 
 def _catalog():
     plans = _plan_catalog()
-    return plans, usd_offers(plans["flex"], plans["team"])
+    if production_quote_scope():
+        # Only the quoted settlement may supply the price. Historical GHS
+        # references continue to resolve through the original plan catalog.
+        plans["flex"]["credits_per_purchase"] = FLEX_PACKAGES[0][0]
+        plans["team"]["monthly_event_quota"] = TEAM_INCLUDED_UNITS
+    flex, team = plans["flex"], plans["team"]
+    unit = FLEX_PACKAGES[0][0]
+    if (
+        flex["billing_kind"] != "credits" or flex["credits_per_purchase"] != unit
+        or team["billing_kind"] != "period" or team["monthly_event_quota"] != TEAM_INCLUDED_UNITS
+    ):
+        raise NotFound()
+    return plans, (
+        *(UsdOffer("flex", units // unit, cents, units, None) for units, cents in FLEX_PACKAGES),
+        UsdOffer("team", 1, TEAM_BASE_CENTS, 0, TEAM_INCLUDED_UNITS),
+    )
 
 
 def _terms(plans, offer, amount_minor):
@@ -105,10 +131,11 @@ class SandboxBillingView(ControlPlaneAuthenticatedView):
 class UsdQuoteView(SandboxBillingView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
-        _guard()
+        mode = _guard(request)
         _owner(request.user, project_id)
         _, offers = _catalog()
         return Response({
+            "payment_mode": mode,
             "offers": [_shape(offer) for offer in offers],
             "settlement_currency": "GHS",
             "rates_attribution_url": FX_ATTRIBUTION_URL,
@@ -117,7 +144,7 @@ class UsdQuoteView(SandboxBillingView):
 
     @extend_schema(request=QuoteSerializer, responses={201: dict, 503: dict})
     def post(self, request, project_id):
-        _guard()
+        mode = _guard(request)
         project = _owner(request.user, project_id)
         serializer = QuoteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -132,7 +159,12 @@ class UsdQuoteView(SandboxBillingView):
         try:
             observation = observed_rate()
             now = timezone.now()
-            settlement = quote_offer(offer, observation, now=now)
+            settlement = preview_settlement(
+                offer.plan_code, offer.credits_per_purchase or offer.monthly_event_quota,
+                observation, now=now,
+            )
+            if settlement.list_amount_minor != offer.list_amount_minor:
+                return _changed()
         except ValueError:
             return Response({"detail": "A fresh exchange rate is unavailable."}, status=503)
         # An available observation near the freshness limit does not extend that limit.
@@ -140,6 +172,7 @@ class UsdQuoteView(SandboxBillingView):
         if expiry <= now or settlement.amount_minor < 100:
             return Response({"detail": "A fresh exchange rate is unavailable."}, status=503)
         quote = UsdCheckoutQuote.objects.create(
+            integration_identity=checkout_integration_identity(),
             project=project, owner=request.user, plan_code=offer.plan_code,
             bundles=offer.bundles, expires_at=expiry,
             list_amount_minor=settlement.list_amount_minor,
@@ -148,6 +181,7 @@ class UsdQuoteView(SandboxBillingView):
             fx_observed_at=observation.observed_at,
         )
         return Response({
+            "payment_mode": mode,
             **_shape(offer),
             "quote_id": str(quote.pk),
             "amount_minor": settlement.amount_minor,
@@ -160,10 +194,12 @@ class UsdQuoteView(SandboxBillingView):
 class UsdCheckoutView(SandboxBillingView):
     @extend_schema(request=ConfirmSerializer, responses={200: dict, 201: dict, 409: dict})
     def post(self, request, project_id):
-        _guard()
+        mode = _guard(request)
         project = _owner(request.user, project_id)
         serializer = ConfirmSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        if serializer.validated_data["payment_mode"] != mode:
+            return _changed()
         quote_id = serializer.validated_data["quote_id"]
         identity = checkout_integration_identity()
         with transaction.atomic():
@@ -173,6 +209,8 @@ class UsdCheckoutView(SandboxBillingView):
                 UsdCheckoutQuote.objects.select_for_update(), pk=quote_id,
                 project=project, owner=request.user,
             )
+            if not quote.record_id and quote.integration_identity != identity:
+                return _changed()
             if quote.record_id:
                 if quote.integration_identity != identity:
                     return _pending()
@@ -224,13 +262,17 @@ class UsdCheckoutView(SandboxBillingView):
             quote.integration_identity = identity
             quote.save(update_fields=["record", "integration_identity"])
         try:
+            origin = (
+                PRODUCTION_CHECKOUT_ORIGIN if mode == "live"
+                else settings.HOOKSTRIDE_FRONTEND_ORIGIN
+            )
             reply = _paystack("/transaction/initialize", payload={
                 "email": request.user.email,
                 "amount": str(record.amount_minor),
                 "currency": record.currency,
                 "reference": record.external_id,
                 "callback_url": (
-                    f"{settings.HOOKSTRIDE_FRONTEND_ORIGIN}/dashboard/projects/{project.pk}/billing"
+                    f"{origin}/dashboard/projects/{project.pk}/billing"
                 ),
             })
             url = reply["authorization_url"]

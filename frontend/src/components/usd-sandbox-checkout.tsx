@@ -124,6 +124,7 @@ export function useSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           quote_id: quote.details.quote_id,
+          ...(quote.details.paymentMode ? {payment_mode: quote.details.paymentMode} : {}),
           ...(quote.details.teamRenewalAvailable && consentQuote === quote.details.quote_id ? {renew_team:true} : {}),
         }),
       });
@@ -161,15 +162,18 @@ export function useSandboxCheckout({ base, offers, activeTeam, flexCreditsRemain
         <h3 className="font-semibold text-zinc-100">Review checkout quote</h3>
         <p>{quote.offer.plan_code === "team" ? "Team · 30 days" : "Flex · " + quote.offer.credits_per_purchase.toLocaleString() + " credits"}</p>
         <p>USD price: <strong>{dollars(quote.offer)}</strong></p>
-        <p className="text-zinc-400">Paystack test mode. No real charge.</p>
+        <p className="text-zinc-400">{quote.details.paymentMode === "test"
+          ? "Paystack test mode. No real charge."
+          : "Review the final amount on Paystack before paying."}</p>
         {quote.details.teamRenewalAvailable ? (
           <label className="flex items-start gap-2 rounded-lg border border-zinc-800 p-3">
             <input type="checkbox" className="mt-1" disabled={disabled}
               checked={consentQuote === quote.details.quote_id}
               onChange={e => setConsentQuote(e.target.checked ? quote.details.quote_id : null)} />
             <span>Automatically renew Team every 30 days using my verified reusable card.
-              {" "}I authorize {dollars(quote.offer)} each period until I cancel.
-              If the plan price or payment amount changes, I must confirm a new checkout before renewal.</span>
+              {" "}I authorize {dollars(quote.offer)} per renewal until cancelled.
+              {" "}We recalculate the settlement amount each period.
+              If either price changes, automatic renewal stops and I must confirm a new checkout.</span>
           </label>
         ) : quote.offer.plan_code === "team" && (
           <p className="text-zinc-400">This checkout does not enable automatic renewal.</p>

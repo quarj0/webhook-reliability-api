@@ -94,7 +94,7 @@ def stage_fixture():
         connection.vendor = "postgresql"
         cursor = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
-        cursor.fetchone.side_effect = [(STAGE,), None]
+        cursor.fetchone.side_effect = [(False,), (STAGE,), None]
         yield allocation, atomic, scope, configuration, cursor
 
 
@@ -186,3 +186,15 @@ def test_publish_refuses_invalid_binding_before_target_write(publisher_fixture, 
         publish(target, **kwargs)
     cursor.execute.assert_not_called()
     target.transaction.assert_not_called()
+
+@override_settings(WEBHOOK_INGRESS_ENCRYPTION_KEY="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+def test_stage_replay_digest_matches_scoped_request_without_exposing_token(stage_fixture):
+    from apps.controlplane.go_dashboard_replay_key import replay_credential
+
+    cursor = stage_fixture[-1]
+    cursor.fetchone.side_effect = [(True,), (STAGE,), None]
+    assert stage() == STAGE
+    encoded = cursor.execute.call_args.args[1][4]
+    token, digest = replay_credential(PROJECT, WORKSPACE, ALLOCATION)
+    assert token not in encoded
+    assert json.loads(encoded)["projects"][0]["dashboard_replay_digest"] == digest.hex()

@@ -30,6 +30,7 @@ async function read(token: string, path: string, signal?: AbortSignal, headers?:
     const timeout = AbortSignal.timeout(5000);
     const response = await djangoFetch(path, { headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, token);
     return { status: response.status, data: await response.json().catch(() => null) as unknown, environmentReceipt: response.headers.get("X-Hookstride-Project-Environment"), retryAfter: response.headers.get("Retry-After"), keyEdit: response.headers.get("X-Hookstride-API-Key-Edit") === "1", destinationTest: response.headers.get("X-Hookstride-Go-Destination-Test") === "1", studioTest: response.headers.get("X-Hookstride-Test-Studio") === "v1", standardWebhooks: response.headers.get("X-Hookstride-Standard-Webhooks") === "1",
+      destinationPacing: response.headers.get("X-Hookstride-Destination-Pacing") === "v1",
       pollingGroupLimit: [1,3,10].includes(Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")))
         ? Number(response.headers.get("X-Hookstride-Polling-Consumer-Group-Limit")) : 0 };
   } catch { return { status: 503, data: null }; }
@@ -354,7 +355,8 @@ export async function GET(request: NextRequest) {
       ...destinationMetadata(destination), observation: observations?.get(destination.id) ?? null,
     })), count: payload.count,
       hasNext: payload.next !== null, hasPrevious: payload.previous !== null, page: Number(page ?? "1"),
-      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, reveal: !!reveal, test: canManage, testStudio: canManage, standardWebhooks: !!create && result.standardWebhooks === true, pollingCreate: !!create && !!result.pollingGroupLimit, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data)}, pollingGroupLimit: result.pollingGroupLimit ?? 0 });
+      capabilities: {create: !!create, edit: !!edit, remove: !!remove, rotate: !!rotate, reveal: !!reveal, test: canManage, testStudio: canManage, standardWebhooks: !!create && result.standardWebhooks === true, pollingCreate: !!create && !!result.pollingGroupLimit, mtls: mtls?.status === 200 && !!parseDestinationMTLS(mtls.data),
+        dispatchRate: !!edit && result.destinationPacing === true}, pollingGroupLimit: result.pollingGroupLimit ?? 0 });
   }
   const path = section === "billing" ? "usage/" : "events/?page_size=25";
   const result = await read(token, root + path);
@@ -1187,10 +1189,12 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
       hasNext:data.next!==null,hasPrevious:data.previous!==null});
   }
   const permitted=["section","project","page","q","status","origin","event_type","http_status","http_class","endpoint","from_date","to_date"];
-  if([...query.keys()].some(k=>!permitted.includes(k)||query.getAll(k).length!==1))return failure(400);
+  if([...query.keys()].some(k=>(!permitted.includes(k)&&k!=="page_size")||query.getAll(k).length!==1))return failure(400);
   const page=query.get("page")??"1";
   if(!/^[1-9]\d{0,5}$/.test(page))return failure(400);
-  const params=new URLSearchParams({page,page_size:"25"});
+  const pageSize=query.get("page_size")??"25";
+  if(!["5","10","20","25","50","100"].includes(pageSize))return failure(400);
+  const params=new URLSearchParams({page,page_size:pageSize});
   for(const key of permitted.slice(3)){
     const value=query.get(key);
     if(!value)continue;
@@ -1209,6 +1213,7 @@ async function inspectorRead(token:string,projectId:string,section:string,query:
   if(!record(data)||!Array.isArray(data.results)||typeof data.count!=="number"||
     !Number.isSafeInteger(data.count)||data.count<0||!(data.next===null||typeof data.next==="string")||
     !(data.previous===null||typeof data.previous==="string"))return failure(502);
+  if(data.results.length>Number(pageSize))return failure(502);
   const items=data.results.map(eventSummary);
   if(items.some(item=>item===null))return failure(502);
   return reply({results:items,count:data.count,page:Number(page),hasNext:data.next!==null,hasPrevious:data.previous!==null});
