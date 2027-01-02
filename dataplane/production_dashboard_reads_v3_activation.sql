@@ -23,7 +23,10 @@ WITH required(signature) AS (VALUES
     ('hookstride_data.api_dashboard_metrics_v3(bytea,uuid,integer)'),
     ('hookstride_data.api_dashboard_read_receipt_v3(bytea,uuid,integer,jsonb)'),
     ('hookstride_data.api_dashboard_security_posture_v3(bytea,uuid,uuid)'),
-    ('hookstride_data.api_workspace_allowance_v3(bytea,uuid,uuid,uuid,bigint,uuid,uuid)')), functions AS (SELECT to_regprocedure(signature)::oid AS oid FROM required)
+    ('hookstride_data.api_workspace_allowance_v3(bytea,uuid,uuid,uuid,bigint,uuid,uuid)')
+    UNION ALL SELECT 'hookstride_data.api_dashboard_replay(bytea,uuid,uuid,uuid,boolean,uuid,uuid)'
+    WHERE to_regprocedure('hookstride_data.api_dashboard_replay(bytea,uuid,uuid,uuid,boolean,uuid,uuid)') IS NOT NULL
+), functions AS (SELECT to_regprocedure(signature)::oid AS oid FROM required)
 SELECT session_user='hookstride_prod_go_api' AND current_user=session_user
 
     AND EXISTS (
@@ -90,6 +93,7 @@ SELECT session_user='hookstride_prod_go_api' AND current_user=session_user
         SELECT FROM pg_roles r CROSS JOIN pg_proc p
         WHERE r.rolname IN ('hookstride_prod_go_worker','hookstride_prod_go_publisher','hookstride_prod_go_legacy')
           AND p.oid IN (
+            to_regprocedure('hookstride_data.api_dashboard_replay(bytea,uuid,uuid,uuid,boolean,uuid,uuid)'),
             to_regprocedure('hookstride_data.api_actionable_dead_letters_v3(bytea,uuid,integer,bigint)'),
             to_regprocedure('hookstride_data.api_advanced_analytics_v3(bytea,uuid,text)'),
             to_regprocedure('hookstride_data.api_dashboard_metrics_v3(bytea,uuid,integer)'),

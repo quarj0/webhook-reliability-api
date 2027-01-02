@@ -40,7 +40,8 @@ WHERE r.project_id = target AND EXISTS (
     WHERE e.id = ANY(ids) AND e.project_id = r.project_id
       AND e.idempotency_key = r.idempotency_key
       AND (r.scope = e.destination_id::text OR r.scope = 'fanout'
-           OR r.scope = 'replay:' || e.replayed_from::text)
+           OR r.scope = 'replay:' || e.replayed_from::text
+           OR r.scope = 'dashboard-replay:' || e.replayed_from::text)
 );
 
 DELETE FROM hookstride_data.delivery_attempts WHERE event_id = ANY(ids);

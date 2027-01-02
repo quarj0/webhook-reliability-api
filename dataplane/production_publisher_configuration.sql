@@ -182,7 +182,7 @@ BEGIN
     FOR project_config IN SELECT value FROM jsonb_array_elements(configuration->'projects') LOOP
         scoped_project := (project_config->>'project_id')::uuid;
         IF jsonb_typeof(project_config) <> 'object'
-           OR project_config - ARRAY['project_id','retention_days','history_digest',
+           OR project_config - ARRAY['project_id','retention_days','history_digest','dashboard_replay_digest',
                                      'keys','destinations','inbound'] <> '{}'::jsonb
            OR NOT (project_config ?& ARRAY['project_id','retention_days','history_digest',
                                            'keys','destinations','inbound'])
@@ -192,6 +192,9 @@ BEGIN
            OR (project_config->'history_digest' <> 'null'::jsonb
              AND (jsonb_typeof(project_config->'history_digest') <> 'string'
                OR project_config->>'history_digest' !~ '^[0-9a-f]{64}$'))
+           OR (project_config ? 'dashboard_replay_digest' AND
+               (jsonb_typeof(project_config->'dashboard_replay_digest') <> 'string'
+                OR project_config->>'dashboard_replay_digest' !~ '^[0-9a-f]{64}$'))
            OR jsonb_typeof(project_config->'keys') <> 'array'
            OR jsonb_typeof(project_config->'destinations') <> 'array'
            OR jsonb_typeof(project_config->'inbound') <> 'array' THEN
@@ -431,6 +434,20 @@ BEGIN
             RAISE insufficient_privilege USING MESSAGE = 'Configuration inbound authority unavailable';
         END IF;
 
+        -- A missing digest leaves any previous generation unusable.
+        -- Derive bulk eligibility from the locked allocation, never the caller.
+        IF project_config ? 'dashboard_replay_digest' THEN
+            INSERT INTO hookstride_data.dashboard_replay_keys
+                (project_id,workspace_id,handoff_epoch,generation,digest,bulk_allowed,expires_at)
+            SELECT p.id,target_workspace,expected_handoff,p.config_generation,
+                decode(project_config->>'dashboard_replay_digest','hex'),
+                source.source IN ('flex','team'),lease_until
+            FROM hookstride_data.projects p WHERE p.id=scoped_project
+            ON CONFLICT(project_id) DO UPDATE SET
+                workspace_id=EXCLUDED.workspace_id,handoff_epoch=EXCLUDED.handoff_epoch,
+                generation=EXCLUDED.generation,digest=EXCLUDED.digest,
+                bulk_allowed=EXCLUDED.bulk_allowed,expires_at=EXCLUDED.expires_at;
+        END IF;
         IF project_config->>'history_digest' IS NULL THEN
             DELETE FROM hookstride_data.dashboard_read_keys WHERE project_id = scoped_project;
         ELSE

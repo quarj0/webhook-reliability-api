@@ -14,6 +14,7 @@ from apps.billing.go_escrow import (
     _target_identity,
     allocation_plan_current,
 )
+from apps.controlplane.go_dashboard_replay_key import replay_credential
 from apps.controlplane.go_fleet_commission import (
     _active_scope,
     _configuration,
@@ -141,6 +142,20 @@ def stage_commissioned_configuration(
                 retention, inbound_key=inbound_key,
             ) for project in scope
         ]}
+        # Only send this optional field once the restricted replay contract
+        # is installed. Older publishers reject unknown configuration keys.
+        cursor.execute(
+            "SELECT to_regprocedure('hookstride_data.api_dashboard_replay("
+            "bytea,uuid,uuid,uuid,boolean,uuid,uuid)') IS NOT NULL"
+        )
+        if cursor.fetchone()[0]:
+            for row in payload["projects"]:
+                try:
+                    _, digest = replay_credential(row["project_id"], workspace_id, handoff_epoch)
+                except ValueError:
+                    # Leave the grant absent without interrupting normal delivery.
+                    continue
+                row["dashboard_replay_digest"] = _digest_hex(digest)
         encoded = json.dumps(payload, separators=(",", ":"))
         if len(encoded.encode("utf-8")) > MAX_CONFIGURATION_BYTES:
             raise GoEscrowConflict("The encrypted workspace configuration exceeds the stage limit.")

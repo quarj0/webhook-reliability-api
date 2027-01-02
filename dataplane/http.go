@@ -31,6 +31,7 @@ type api struct {
 	reads                   ingressStore
 	metrics                 deliveryMetricsStore
 	dashboardV3             productionDashboardV3Reader
+	replays                 dashboardReplayStore
 	destinationHealthReader destinationHealthStore
 	recoveryNoticeReader    recoveryNoticeStore
 	admission               *projectAdmission
@@ -83,6 +84,7 @@ func (a api) routes() http.Handler {
 		mux.HandleFunc("POST /api/v1/delivery-preview/{$}", preview)
 	}
 	a.registerProductionDashboardV3(mux)
+	a.registerDashboardReplayRoutes(mux)
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
 	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)

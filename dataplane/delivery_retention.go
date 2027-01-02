@@ -76,7 +76,8 @@ WHERE r.project_id = $1::uuid AND EXISTS (
     WHERE e.id = ANY($2::text[]::uuid[]) AND e.project_id = r.project_id
       AND e.idempotency_key = r.idempotency_key
       AND (r.scope = e.destination_id::text OR r.scope = 'fanout'
-           OR r.scope = 'replay:' || e.replayed_from::text)
+           OR r.scope = 'replay:' || e.replayed_from::text
+           OR r.scope = 'dashboard-replay:' || e.replayed_from::text)
 )`, project, ids); err != nil {
 		return 0, 0, err
 	}
