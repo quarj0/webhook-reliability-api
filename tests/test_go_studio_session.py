@@ -129,6 +129,26 @@ class GoStudioSessionTests(TestCase):
             side_effect=lambda: httpx.AsyncClient(transport=httpx.MockTransport(self.go)),
         )
 
+    def test_unprovisioned_project_reports_pending_only_for_its_active_destination(self):
+        project = Project.objects.create(
+            account=self.workspace, name="Pending", slug="pending",
+        )
+        destination = Endpoint.objects.create(
+            project=project, name="Pending HTTP", url="https://receiver.example.invalid/",
+        )
+        root = f"/control/v2/projects/{project.pk}/destinations/{destination.pk}/go-test/"
+        with self.mock_go():
+            for path in (root + "session/", root + "studio/session/"):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.data["code"], "PROJECT_DELIVERY_PENDING")
+            crossed = root.replace(str(destination.pk), str(self.destination.pk))
+            self.assertEqual(self.client.get(crossed + "session/").status_code, 404)
+            self.member.role = "viewer"
+            self.member.save(update_fields=["role"])
+            self.assertEqual(self.client.get(root + "session/").status_code, 403)
+        self.assertEqual(self.calls, [])
+
     def test_private_deadline_denies_slow_headers_and_trickled_dispatch_body(self):
         # Real localhost socket with input fragments faster than the HTTPX
         # per-read timeout. Only a total cancellation deadline can stop this.

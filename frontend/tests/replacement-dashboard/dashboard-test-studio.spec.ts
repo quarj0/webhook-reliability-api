@@ -145,6 +145,39 @@ test("Production viewers see a reason and never receive enabled dispatch", async
   await expect(page.locator('input[name="delivery_key"]')).toHaveCount(0);
 });
 
+test("pending Production setup is explained without sending a test", async ({page, context}) => {
+  await session(context);
+  await mockStudio(page, "developer");
+  const methods:string[]=[];
+  await page.route(`**/api/projects/${project}/destinations/${primary}/go-test*`, route=>{
+    methods.push(route.request().method());
+    return route.fulfill({status:503,json:{code:"PROJECT_DELIVERY_PENDING",
+      detail:"Production delivery setup is pending for this project. No test was sent."}});
+  });
+  await page.goto("/dashboard?mode=production&section=test-studio");
+  await page.getByRole("combobox",{name:"Target Destination"}).selectOption(primary);
+  await expect(page.getByText("Production delivery setup is pending for this project. No test was sent.")).toBeVisible();
+  await expect(page.getByRole("button",{name:"Dispatch Signed Test Event"})).toBeDisabled();
+  expect(methods.every(method=>method==="GET")).toBe(true);
+});
+
+test("the test relay preserves only the scoped provisioning-pending reason", async ({browser}) => {
+  const tls = "https://127.0.0.1:3215";
+  const context = await browser.newContext({ignoreHTTPSErrors:true});
+  try {
+    await session(context,tls,"whrctl_studio_pending_fixture_only");
+    const path = `${tls}/api/projects/${project}/destinations/${secondary}/go-test`;
+    for (const workflow of ["test_studio_v1","destination_quick_test_v1"]) {
+      const response = await context.request.get(path+"?workflow="+workflow);
+      expect(response.status()).toBe(503);
+      expect(await response.json()).toEqual({code:"PROJECT_DELIVERY_PENDING",
+        detail:"Production delivery setup is pending for this project. No test was sent."});
+    }
+    const foreign = await context.request.get(path.replace(secondary,primary)+"?workflow=test_studio_v1");
+    expect(foreign.status()).not.toBe(200);
+  } finally { await context.close(); }
+});
+
 test("Production Overview opens live Studio and Sources never display preview creation controls", async ({page, context}) => {
   await session(context);
   await mockStudio(page, "developer");

@@ -34,6 +34,12 @@ const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }
   response.setHeader("Cache-Control", "private, no-store");
   if (await studioDraftFixture(request,response)) return;
   if (await testingStudioDraftFixture(request,response)) return;
+  if (request.headers.authorization === "Bearer whrctl_studio_pending_fixture_only" &&
+      request.method === "GET" && /^\/control\/v2\/projects\/11111111-1111-1111-1111-111111111111\/destinations\/44444444-4444-4444-4444-444444444444\/go-test\/(?:studio\/)?session\/$/.test(request.url ?? "")) {
+    response.statusCode=503;
+    response.end(JSON.stringify({code:"PROJECT_DELIVERY_PENDING",detail:"Production delivery setup is pending. No test was sent."}));
+    return;
+  }
   // Only synthetic signed session credentials may exercise canonical test routes.
   if (request.headers.authorization === "Bearer whrctl_studio_session_fixture_only") {
     const project = "11111111-1111-1111-1111-111111111111";

@@ -51,7 +51,7 @@ export function LiveTestStudio({
         const body = await response.json().catch(() => null);
         if (!controller.signal.aborted) setCapability({target:scopeKey,
           phase:response.status === 200 && matchesSessionTestCapability(body, project, selected, TEST_STUDIO_WORKFLOW)
-            ? "ready" : testReadinessMessage(response.status)});
+            ? "ready" : testReadinessMessage(response.status, body)});
       } catch {
         if (!controller.signal.aborted) setCapability({target:scopeKey,phase:testReadinessMessage(503)});
       }

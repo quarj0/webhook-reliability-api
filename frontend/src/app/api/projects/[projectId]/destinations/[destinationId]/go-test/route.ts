@@ -75,6 +75,13 @@ export async function GET(request: Request, context: RouteContext) {
     const response = await djangoFetch(sessionPath(projectId, destinationId, workflow), {
       method: "GET", signal: AbortSignal.timeout(8000),
     }, token);
+    if (response.status === 503) {
+      const detail = await readResponse(response);
+      if (detail && typeof detail === "object" &&
+          (detail as Record<string, unknown>).code === "PROJECT_DELIVERY_PENDING")
+        return reply({ code: "PROJECT_DELIVERY_PENDING",
+          detail: "Production delivery setup is pending for this project. No test was sent." }, 503);
+    }
     if (response.status >= 500) return fail("Dashboard session tests are not ready for this destination.", 503);
     if (response.status !== 200) return denied(response.status);
     const result = await readResponse(response);
