@@ -97,12 +97,15 @@ def test_route_inventory_scope_and_legacy_response(fixture):
     result=client.get(path(fixture,"routes/?limit=1"))
     assert result.status_code==200,result.data
     assert result.json()["count"]==1
+    assert result.json()["project_id"]==str(fixture[0].pk)
     assert result.json()["routes"][0]["id"]==str(fixture[10].pk)
     foreign=client.get(path(fixture,f"routes/?source_id={fixture[7].pk}"))
     assert foreign.status_code==200 and foreign.json()["routes"]==[]
+    assert foreign.json()["project_id"]==str(fixture[0].pk)
     assert client.get(path(fixture,"routes/?offset=1")).status_code==400
     legacy=client.get(path(fixture,"routes/","v1"))
     assert legacy.status_code==200 and "count" not in legacy.json()
+    assert "project_id" not in legacy.json()
     assert "is_source_default" not in legacy.json()["routes"][0]
 
 
