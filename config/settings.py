@@ -9,7 +9,11 @@ from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
-from .billing_catalog import catalog_defaults, production_catalog_enabled, verify_revised_staging_catalog
+from .billing_catalog import (
+    catalog_defaults,
+    production_catalog_enabled,
+    verify_revised_staging_catalog,
+)
 from .db_url import parse_postgres_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -470,7 +474,8 @@ HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = True
 HOOKSTRIDE_FREE_PLAN = {
     "code": "free",
     "monthly_event_quota": (
-        CONTROL_DEFAULT_EVENT_QUOTA if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG or _production_catalog else 1000
+        CONTROL_DEFAULT_EVENT_QUOTA
+        if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG or _production_catalog else 1000
     ),
     "currency": "GHS",
 }

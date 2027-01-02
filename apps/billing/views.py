@@ -46,7 +46,11 @@ from apps.controlplane.models import (
 from apps.security.mfa import has_mfa
 from apps.security.passwordless import require_secure_transport
 from apps.webhooks.models import Project
-from config.billing_catalog import catalog_defaults, preserves_staging_legacy_settlement, production_catalog_enabled
+from config.billing_catalog import (
+    catalog_defaults,
+    preserves_staging_legacy_settlement,
+    production_catalog_enabled,
+)
 
 logger = logging.getLogger(__name__)
 
