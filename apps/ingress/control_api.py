@@ -759,6 +759,9 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                 for route in routes
             ],
             **metadata,
+            # The dashboard validates this receipt against its selected project,
+            # including when the route page is empty. Keep v1 unchanged.
+            **({"project_id": str(project.pk)} if canonical else {}),
         }
         _fresh_resource_read(request,project)
         return Response(payload,headers={"Cache-Control":"private, no-store"})
