@@ -1,4 +1,4 @@
-"""Exact dormant additive Go schema. No route, runtime or new role grant."""
+"""Apply exact, reviewed Go schema profiles with pinned runtime privileges."""
 
 import hashlib
 from pathlib import Path
@@ -84,7 +84,21 @@ DASHBOARD_FILES = (
 )
 
 
+REPLAY_PROFILE = "restricted-dashboard-replay-v1"
+REPLAY_API = frozenset({
+    "hookstride_data.api_dashboard_replay(bytea,uuid,uuid,uuid,boolean,uuid,uuid)",
+})
+REPLAY_FILES = (
+    {
+        "path": "dataplane/production_dashboard_replay.sql",
+        "blob_sha": "66d0e0366eaa8b0858c8e88ffd462775665a1b27",
+        "source_sha256": "c0975e9b411bcbea49b6678d25af2ddbfa3346ecbef1128dc894a26184372b5a",
+    },
+)
+
+
 def profile_contract(profile=PROFILE):
+    before = LEGACY
     if profile == PROFILE:
         files = FILES
         after = LEGACY
@@ -93,11 +107,16 @@ def profile_contract(profile=PROFILE):
         files = DASHBOARD_FILES
         after = LEGACY | DASHBOARD_API
         behavior = "exact-new-read-only-definers-no-direct-data-grants"
+    elif profile == REPLAY_PROFILE:
+        files = REPLAY_FILES
+        before = LEGACY | DASHBOARD_API
+        after = before | REPLAY_API
+        behavior = "scoped-dashboard-replay-execute-only"
     else:
         raise ValueError("Unknown reviewed Go forward profile")
     return {
         "profile": profile, "role_profile": ROLE_PROFILE, "runtime_roles": ROLES,
-        "api_before": sorted(LEGACY), "api_after": sorted(after),
+        "api_before": sorted(before), "api_after": sorted(after),
         "files": list(files), "behavior": behavior,
     }
 
@@ -246,7 +265,7 @@ def catalog_digest(cursor):
 
 
 def verify_legacy_inventory(cursor, expected_api=LEGACY):
-    require(expected_api in (LEGACY, LEGACY | DASHBOARD_API),
+    require(expected_api in (LEGACY, LEGACY | DASHBOARD_API, LEGACY | DASHBOARD_API | REPLAY_API),
             "Unknown reviewed API authority inventory")
     # Metadata check uses the actual role, not the schema owner's authority.
     # Runtime controller separately requires live old API/worker health.
@@ -296,19 +315,20 @@ def verify_legacy_inventory(cursor, expected_api=LEGACY):
       AND has_column_privilege('hookstride_prod_go_api',
           'hookstride_data.workspace_escrow_authority','singleton','SELECT')""")
     require(cursor.fetchone() == (True,), "Go API direct table privilege drift")
-    for signature in (*NEW_DEFINERS, *DASHBOARD_INTERNAL, *(DASHBOARD_API - expected_api)):
+    dormant = (DASHBOARD_API | REPLAY_API) - expected_api
+    for signature in (*NEW_DEFINERS, *DASHBOARD_INTERNAL, *dormant):
         cursor.execute("""SELECT coalesce(bool_and(NOT has_function_privilege(r.oid,p.oid,'EXECUTE')
             AND NOT EXISTS(SELECT FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
               WHERE a.grantee=0 AND a.privilege_type='EXECUTE')),true)
             FROM pg_roles r CROSS JOIN pg_proc p WHERE r.rolname=ANY(%s)
             AND p.oid=to_regprocedure(%s)""", [list(ROLE_NAMES), signature])
         require(cursor.fetchone() == (True,), "Dormant new API authority is already granted")
-    if expected_api == LEGACY | DASHBOARD_API:
+    if expected_api >= DASHBOARD_API:
         cursor.execute("""SELECT count(*) FROM pg_roles r WHERE r.rolname=ANY(%s)
             AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil>statement_timestamp())""",
             [list(ROLE_NAMES)])
         require(cursor.fetchone() == (len(ROLE_NAMES),), "Expired runtime role")
-        for signature in DASHBOARD_API:
+        for signature in expected_api - LEGACY:
             cursor.execute("""SELECT NOT EXISTS(SELECT FROM pg_roles r CROSS JOIN pg_proc p
                 WHERE r.rolname=ANY(%s) AND p.oid=to_regprocedure(%s)
                   AND has_function_privilege(r.oid,p.oid,'EXECUTE'))""",
@@ -329,10 +349,9 @@ def inspect(cursor, manifest):
     current = catalog_digest(cursor)
     require(current in (manifest["pre_catalog_sha256"], manifest["post_catalog_sha256"]),
             "Go forward catalog is neither reviewed pre-state nor reviewed post-state")
-    expected = (LEGACY | DASHBOARD_API if manifest["profile"] == DASHBOARD_PROFILE
-                and current == manifest["post_catalog_sha256"] else LEGACY)
-    verify_legacy_inventory(cursor, expected)
-    if manifest["profile"] == DASHBOARD_PROFILE:
+    phase = "api_after" if current == manifest["post_catalog_sha256"] else "api_before"
+    verify_legacy_inventory(cursor, frozenset(manifest[phase]))
+    if manifest["profile"] in (DASHBOARD_PROFILE, REPLAY_PROFILE):
         cursor.execute("""SELECT count(*) FROM pg_roles r WHERE r.rolname=ANY(%s)
             AND (r.rolvaliduntil IS NULL OR r.rolvaliduntil>statement_timestamp())""",
             [list(ROLE_NAMES)])

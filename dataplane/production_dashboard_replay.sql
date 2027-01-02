@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS hookstride_data.dashboard_replay_keys (
+CREATE TABLE hookstride_data.dashboard_replay_keys (
     project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
     workspace_id uuid NOT NULL,
     handoff_epoch uuid NOT NULL,
@@ -94,3 +94,92 @@ REVOKE ALL ON FUNCTION hookstride_data.api_dashboard_replay(bytea,uuid,uuid,uuid
  FROM PUBLIC,hookstride_prod_go_worker,hookstride_prod_go_publisher,hookstride_prod_go_legacy;
 GRANT EXECUTE ON FUNCTION hookstride_data.api_dashboard_replay(bytea,uuid,uuid,uuid,boolean,uuid,uuid)
  TO hookstride_prod_go_api;
+
+-- Upgrade the installed definitions in the same transaction. Keep existing
+-- function ownership, ACLs, and any other commissioned publisher extensions.
+-- The release controller checks the exact pre/post catalogs under its lock.
+DO $upgrade$
+DECLARE
+    routine regprocedure;
+    definition text;
+    anchor text;
+    replacement text;
+BEGIN
+    routine := 'hookstride_data.stage_commissioned_workspace_config(uuid,uuid,uuid,uuid,jsonb)'::regprocedure;
+    SELECT pg_get_functiondef(oid) INTO STRICT definition FROM pg_proc
+      WHERE oid=routine AND proowner=current_user::regrole;
+    anchor := $old$project_config - ARRAY['project_id','retention_days','history_digest',$old$;
+    replacement := $new$project_config - ARRAY['project_id','retention_days','history_digest','dashboard_replay_digest',$new$;
+    IF array_length(string_to_array(definition, anchor), 1) IS DISTINCT FROM 2 THEN
+        RAISE EXCEPTION 'Unexpected definition for %', routine;
+    END IF;
+    definition := replace(definition, anchor, replacement);
+    anchor := $old$           OR jsonb_typeof(project_config->'keys') <> 'array'$old$;
+    replacement := $new$           OR (project_config ? 'dashboard_replay_digest' AND
+               (jsonb_typeof(project_config->'dashboard_replay_digest') <> 'string'
+                OR project_config->>'dashboard_replay_digest' !~ '^[0-9a-f]{64}$'))
+           OR jsonb_typeof(project_config->'keys') <> 'array'$new$;
+    IF array_length(string_to_array(definition, anchor), 1) IS DISTINCT FROM 2 THEN
+        RAISE EXCEPTION 'Unexpected definition for %', routine;
+    END IF;
+    definition := replace(definition, anchor, replacement);
+    EXECUTE definition;
+
+    routine := 'hookstride_data.publish_commissioned_workspace_config(uuid,uuid,uuid,uuid,uuid)'::regprocedure;
+    SELECT pg_get_functiondef(oid) INTO STRICT definition FROM pg_proc
+      WHERE oid=routine AND proowner=current_user::regrole;
+    anchor := $old$        IF project_config->>'history_digest' IS NULL THEN$old$;
+    replacement := $new$        -- A missing digest leaves any previous generation unusable.
+        -- Derive bulk eligibility from the locked allocation, never the caller.
+        IF project_config ? 'dashboard_replay_digest' THEN
+            INSERT INTO hookstride_data.dashboard_replay_keys
+                (project_id,workspace_id,handoff_epoch,generation,digest,bulk_allowed,expires_at)
+            SELECT p.id,target_workspace,expected_handoff,p.config_generation,
+                decode(project_config->>'dashboard_replay_digest','hex'),
+                source.source IN ('flex','team'),lease_until
+            FROM hookstride_data.projects p WHERE p.id=scoped_project
+            ON CONFLICT(project_id) DO UPDATE SET
+                workspace_id=EXCLUDED.workspace_id,handoff_epoch=EXCLUDED.handoff_epoch,
+                generation=EXCLUDED.generation,digest=EXCLUDED.digest,
+                bulk_allowed=EXCLUDED.bulk_allowed,expires_at=EXCLUDED.expires_at;
+        END IF;
+        IF project_config->>'history_digest' IS NULL THEN$new$;
+    IF array_length(string_to_array(definition, anchor), 1) IS DISTINCT FROM 2 THEN
+        RAISE EXCEPTION 'Unexpected definition for %', routine;
+    END IF;
+    definition := replace(definition, anchor, replacement);
+    EXECUTE definition;
+
+    routine := 'hookstride_data.prune_commissioned_history(uuid)'::regprocedure;
+    SELECT pg_get_functiondef(oid) INTO STRICT definition FROM pg_proc
+      WHERE oid=routine AND proowner=current_user::regrole;
+    anchor := $old$OR r.scope = 'replay:' || e.replayed_from::text)$old$;
+    replacement := $new$OR r.scope = 'replay:' || e.replayed_from::text
+           OR r.scope = 'dashboard-replay:' || e.replayed_from::text)$new$;
+    IF array_length(string_to_array(definition, anchor), 1) IS DISTINCT FROM 2 THEN
+        RAISE EXCEPTION 'Unexpected definition for %', routine;
+    END IF;
+    definition := replace(definition, anchor, replacement);
+    EXECUTE definition;
+
+    routine := 'hookstride_data.api_contract_ready_v3()'::regprocedure;
+    SELECT pg_get_functiondef(oid) INTO STRICT definition FROM pg_proc
+      WHERE oid=routine AND proowner=current_user::regrole;
+    anchor := $old$    ('hookstride_data.api_dashboard_metrics_v3(bytea,uuid,integer)'),$old$;
+    replacement := $new$    ('hookstride_data.api_dashboard_replay(bytea,uuid,uuid,uuid,boolean,uuid,uuid)'),
+    ('hookstride_data.api_dashboard_metrics_v3(bytea,uuid,integer)'),$new$;
+    IF array_length(string_to_array(definition, anchor), 1) IS DISTINCT FROM 2 THEN
+        RAISE EXCEPTION 'Unexpected definition for %', routine;
+    END IF;
+    definition := replace(definition, anchor, replacement);
+    anchor := $old$            to_regprocedure('hookstride_data.api_dashboard_metrics_v3(bytea,uuid,integer)'),$old$;
+    replacement := $new$            to_regprocedure('hookstride_data.api_dashboard_replay(bytea,uuid,uuid,uuid,boolean,uuid,uuid)'),
+            to_regprocedure('hookstride_data.api_dashboard_metrics_v3(bytea,uuid,integer)'),$new$;
+    IF array_length(string_to_array(definition, anchor), 1) IS DISTINCT FROM 2 THEN
+        RAISE EXCEPTION 'Unexpected definition for %', routine;
+    END IF;
+    definition := replace(definition, anchor, replacement);
+    EXECUTE definition;
+
+END;
+$upgrade$;
