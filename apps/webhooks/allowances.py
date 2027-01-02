@@ -44,6 +44,7 @@ def usage_snapshot(project, *, current=None, observation=None, observation_compl
             "workspace_go_usage_observed_at": None,
             **({"workspace_allowance_observation_version": 1,
                 "workspace_allowance_live": False,
+                "workspace_flex_credits_remaining": None,
                 "workspace_allowance_observation_basis": observation_basis}
                if observation_period is not None else {}),
             "workspace_monthly_events": used,

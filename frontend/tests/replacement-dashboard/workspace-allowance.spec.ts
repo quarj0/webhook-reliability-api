@@ -123,3 +123,32 @@ test("legacy identity never negotiates a fresh durable quota receipt",async({con
   await expect(page.getByTestId("account-usage")).toHaveText("12 used",{timeout:15000});
   expect(narrowReads).toBe(0);
 });
+
+test("billing keeps production list prices and live Flex balance when quotes are unavailable", async ({ context, page }) => {
+  await signIn(context, "flex");
+  const billing = "/api/control/projects/" + project + "/billing";
+  await page.route("**" + billing, route => route.fulfill({ json: {
+    subscription: { plan_code: "flex", status: "active", provider: "direct", flex_credits: 40 },
+    plans: {
+      flex: { currency: "GHS", amount_major: 30, credits_per_purchase: 10000, description: "Legacy Flex" },
+      team: { currency: "GHS", amount_major: 99, monthly_event_quota: 100000, description: "Legacy Team" },
+    },
+    records: [], plan_quote_verification: true,
+    usd_list_catalog: {
+      schema_version: 2, currency: "USD", settlement_currency: "GHS",
+      free: { monthly_event_quota: 50000 },
+      team: { amount_minor: 3500, monthly_event_quota: 250000, period_days: 30 },
+      flex_packs: [[25000, 500], [100000, 1250], [250000, 2450], [1000000, 6200]]
+        .map(([credits_per_purchase, amount_minor]) => ({ credits_per_purchase, amount_minor })),
+    },
+  } }));
+  await page.route("**" + billing + "/usd-quote", route => route.fulfill({ status: 503, json: {} }));
+  await page.goto("/dashboard?mode=production&section=billing");
+  const grid = page.getByTestId("billing-plan-grid");
+  await expect(grid).toContainText("25,000 event credits", { timeout: 15000 });
+  await expect(grid).toContainText("250,000 events / period");
+  await expect(grid).toContainText("USD 35.00");
+  await expect(grid).toContainText("USD 5.00");
+  await expect(grid).not.toContainText("Legacy");
+  await expect(page.getByText("82 credits", { exact: true }).first()).toBeVisible({ timeout: 15000 });
+});
