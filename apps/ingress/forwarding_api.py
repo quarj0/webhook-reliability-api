@@ -1,5 +1,6 @@
 """Authenticated local preview sessions; no public ingestion or history endpoint."""
 
+from contextlib import suppress
 from datetime import timedelta
 
 from django.conf import settings
@@ -9,7 +10,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, AuthenticationFailed
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
@@ -19,6 +20,7 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.webhooks.models import Project
 
+from .go_preview import PreviewUnavailable, preview_command
 from .local_forwarding import (
     BATCH_SIZE,
     IDLE_SECONDS,
@@ -144,10 +146,28 @@ def project_for(request, project_id):
     return project
 
 
+def recheck_project(request, project_id, *, user_id, token_id):
+    """Reauthenticate the original bearer after potentially blocking locks.
+
+    Do not touch token usage or lock unrelated identity rows while holding
+    project/source/session locks.
+    """
+    authenticated = ControlPlaneTokenAuthentication().authenticate(
+        request, touch_last_used=False,
+    )
+    if authenticated is None:
+        raise AuthenticationFailed("Invalid or expired control-plane token.")
+    user, token = authenticated
+    if (user.pk, token.pk) != (user_id, token_id):
+        raise AuthenticationFailed("Control-plane identity changed.")
+    request.user, request.auth = user, token
+    return project_for(request, project_id)
+
+
 def session_for(request, project_id, session_id, *, lock=False, allow_stopped=False):
     # Recheck token, MFA, role, source and project on every request.
-    request.user, request.auth = ControlPlaneTokenAuthentication().authenticate(request)
-    project = project_for(request, project_id)
+    user_id, token_id = request.user.pk, request.auth.pk
+    project = recheck_project(request, project_id, user_id=user_id, token_id=token_id)
     query = LocalForwardingSession.objects.select_related("source")
     if lock:
         query = query.select_for_update()
@@ -158,6 +178,11 @@ def session_for(request, project_id, session_id, *, lock=False, allow_stopped=Fa
         control_token=request.auth,
         source__is_active=True,
     )
+    project = recheck_project(request, project_id, user_id=user_id, token_id=token_id)
+    if session.source.project_id != project.pk or session.control_token_id != request.auth.pk:
+        raise Http404
+    if session.source.uses_go != session.go_preview and not allow_stopped:
+        raise Http404
     now = timezone.now()
     if not allow_stopped and (
         session.revoked_at
@@ -191,28 +216,35 @@ class LocalSessionListView(ForwardingView):
         description="Start a temporary source-scoped preview using the creating Control token.",
     )
     def post(self, request, project_id):
+        user_id, token_id = request.user.pk, request.auth.pk
         project = project_for(request, project_id)
         data = SessionInput(data=request.data)
         data.is_valid(raise_exception=True)
-        source = get_object_or_404(
-            IncomingSource, pk=data.validated_data["source_id"], project=project, is_active=True
-        )
-        if source.uses_go:
-            raise Http404
-        now = timezone.now()
         with transaction.atomic():
             # Serialize session creation across every source in this project.
             Project.objects.select_for_update().get(pk=project.pk)
+            source = get_object_or_404(
+                IncomingSource.objects.select_for_update(),
+                pk=data.validated_data["source_id"], project=project, is_active=True,
+            )
+            project = recheck_project(request, project_id, user_id=user_id, token_id=token_id)
+            if source.project_id != project.pk or (
+                source.uses_go and not project.django_admission_epoch
+            ):
+                raise Http404
+            now = timezone.now()
             if active_sessions(now).filter(source__project=project).count() >= MAX_SESSIONS:
                 raise SessionLimit()
             session = LocalForwardingSession.objects.create(
-                source=source,
+                source=source, go_preview=source.uses_go,
                 control_token=request.auth,
                 expires_at=min(
                     request.auth.expires_at,
                     now + timedelta(seconds=data.validated_data["ttl_seconds"]),
                 ),
             )
+            if session.go_preview:
+                preview_command(project, session, "start")
         return Response(
             {
                 "id": str(session.pk),
@@ -228,10 +260,14 @@ class LocalSessionListView(ForwardingView):
         description="List active sessions for this project and the current creating Control token.",
     )
     def get(self, request, project_id):
+        user_id, token_id = request.user.pk, request.auth.pk
         project = project_for(request, project_id)
-        sessions = active_sessions(timezone.now()).filter(
-            source__project=project, control_token=request.auth
-        )
+        sessions = list(active_sessions(timezone.now()).filter(
+            source__project=project, control_token=request.auth,
+            source__is_active=True,
+        ).select_related("source"))
+        sessions = [s for s in sessions if s.source.uses_go == s.go_preview]
+        recheck_project(request, project_id, user_id=user_id, token_id=token_id)
         return Response(
             {
                 "sessions": [
@@ -254,6 +290,9 @@ class LocalSessionRevokeView(ForwardingView):
             session.revoked_at = timezone.now()
             session.stop_reason = "revoked"
             session.save(update_fields=["revoked_at", "stop_reason"])
+        if session.go_preview:
+            with suppress(SessionStopped, PreviewUnavailable, SessionLimit):
+                preview_command(session.source.project, session, "revoke")
         return Response({"revoked": True})
 
 
@@ -283,6 +322,8 @@ class LocalSessionPollView(ForwardingView):
                 raise SessionLimit()
             session.last_seen_at = now
             session.save(update_fields=["last_seen_at"])
+            if session.go_preview:
+                return Response(preview_command(session.source.project, session, "poll"))
             pending = list(
                 session.deliveries.filter(
                     acknowledged_at__isnull=True, available_at__lte=now
@@ -328,6 +369,8 @@ class LocalSessionAckView(ForwardingView):
     def post(self, request, project_id, session_id, message_id):
         with transaction.atomic():
             session = session_for(request, project_id, session_id, lock=True)
+            if session.go_preview:
+                return Response(preview_command(session.source.project, session, "ack", message_id))
             delivery = get_object_or_404(session.deliveries, message_id=message_id, attempts__gt=0)
             if not delivery.acknowledged_at:
                 delivery.acknowledged_at = timezone.now()

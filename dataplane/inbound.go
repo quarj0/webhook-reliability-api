@@ -59,6 +59,7 @@ func standardWebhookIdentity(headers http.Header) (string, bool) {
 }
 
 func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	id := strings.ToLower(r.PathValue("source"))
 	src, ok := a.sources[id]
 	if a.managedSources != nil && uuidPattern.MatchString(id) {
@@ -145,6 +146,11 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 			writeStoreError(w, err)
 			return
 		}
+		if len(results) == len(messages) {
+			for i, result := range results {
+				a.previews.offer(src, messages[i], result, started)
+			}
+		}
 		writeJSON(w, 200, map[string]any{"events": results})
 		return
 	}
@@ -161,6 +167,7 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
+	a.previews.offer(src, msg, result, started)
 	if dropboxForm {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")

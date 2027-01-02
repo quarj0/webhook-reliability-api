@@ -12,7 +12,7 @@ from .models import AccountMembership, ControlToken, UserMFA
 class ControlPlaneTokenAuthentication(BaseAuthentication):
     keyword = "Bearer"
 
-    def authenticate(self, request):
+    def authenticate(self, request, *, touch_last_used=True):
         header = get_authorization_header(request).decode("utf-8").strip()
         if not header:
             return None
@@ -58,9 +58,9 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
             )
 
         now = timezone.now()
-        if token.last_used_at is None or token.last_used_at < now - timedelta(
+        if touch_last_used and (token.last_used_at is None or token.last_used_at < now - timedelta(
             minutes=5
-        ):
+        )):
             ControlToken.objects.filter(pk=token.pk).update(last_used_at=now)
             token.last_used_at = now
 

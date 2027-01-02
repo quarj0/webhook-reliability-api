@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from queue import Queue
 from unittest import skipUnless
 
 import httpx
@@ -185,6 +186,98 @@ class PostgreSQLLocalConcurrencyTests(TransactionTestCase):
         client = APIClient()
         client.credentials(HTTP_AUTHORIZATION="Bearer " + self.token)
         return client
+
+    def _request_during_lock(self, model, pk, path, body, invalidate):
+        """Prove the request actually waited on the protected database row."""
+        pids = Queue()
+
+        def request():
+            close_old_connections()
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_backend_pid()")
+                    pids.put(cursor.fetchone()[0])
+                return self.api_client().post(path, body, format="json").status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with transaction.atomic():
+                model.objects.select_for_update().get(pk=pk)
+                future = pool.submit(request)
+                pid = pids.get(timeout=5)
+                deadline = time.monotonic() + 5
+                while True:
+                    with connection.cursor() as cursor:
+                        cursor.execute("SELECT pg_stat_clear_snapshot()")
+                        cursor.execute(
+                            "SELECT wait_event_type FROM pg_stat_activity WHERE pid=%s", (pid,),
+                        )
+                        if cursor.fetchone() == ("Lock",):
+                            break
+                    self.assertLess(time.monotonic(), deadline, "request never reached row lock")
+                    time.sleep(0.01)
+                invalidate()
+            return future.result(timeout=5)
+
+    def test_create_rechecks_revoked_bearer_after_project_lock(self):
+        status = self._request_during_lock(
+            Project, self.project.pk, self.base, {"source_id": str(self.source.pk)},
+            self.control_token.revoke,
+        )
+        self.assertEqual(status, 401)
+        self.assertFalse(LocalForwardingSession.objects.exists())
+
+    def test_poll_rechecks_expired_bearer_after_session_lock(self):
+        session_id = self.api_client().post(
+            self.base, {"source_id": str(self.source.pk)}, format="json",
+        ).data["id"]
+        session = LocalForwardingSession.objects.get(pk=session_id)
+        original_seen = session.last_seen_at
+
+        def expire():
+            ControlToken.objects.filter(pk=self.control_token.pk).update(
+                expires_at=timezone.now() - timedelta(seconds=1),
+            )
+
+        status = self._request_during_lock(
+            LocalForwardingSession, session_id, f"{self.base}{session_id}/poll/",
+            {"wait_seconds": 0}, expire,
+        )
+        self.assertEqual(status, 401)
+        session.refresh_from_db()
+        self.assertEqual(session.last_seen_at, original_seen)
+
+    def test_ack_rechecks_membership_after_session_lock(self):
+        session_id = self.api_client().post(
+            self.base, {"source_id": str(self.source.pk)}, format="json",
+        ).data["id"]
+        with httpx.Client(
+            transport=httpx.WSGITransport(
+                app=__import__("config.wsgi", fromlist=["application"]).application,
+            ),
+            base_url="http://testserver",
+            trust_env=False,
+        ) as client:
+            self.assertEqual(signed_post(client, self.source, "stale-ack").status_code, 200)
+        offered = self.api_client().post(
+            f"{self.base}{session_id}/poll/", {"wait_seconds": 0}, format="json",
+        )
+        event_id = offered.data["events"][0]["event"]["id"]
+
+        def downgrade():
+            AccountMembership.objects.filter(
+                account_id=self.project.account_id, user_id=self.control_token.user_id,
+            ).update(role=AccountMembership.Role.VIEWER)
+
+        status = self._request_during_lock(
+            LocalForwardingSession, session_id,
+            f"{self.base}{session_id}/events/{event_id}/ack/", {}, downgrade,
+        )
+        self.assertEqual(status, 403)
+        self.assertIsNone(LocalForwardingDelivery.objects.get(
+            session_id=session_id, message_id=event_id,
+        ).acknowledged_at)
 
     def test_simultaneous_session_creation_enforces_project_cap(self):
         barrier = threading.Barrier(6)

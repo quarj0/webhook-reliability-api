@@ -55,7 +55,7 @@ def enqueue_verified_message(message):
     now = timezone.now()
     sessions = (
         active_sessions(now)
-        .filter(source=message.source, created_at__lte=message.created_at)
+        .filter(source=message.source, go_preview=False, created_at__lte=message.created_at)
         .select_for_update()
         .order_by("pk")
     )
