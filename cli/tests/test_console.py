@@ -642,13 +642,13 @@ def test_console_switching_preserves_selected_version_and_never_guesses(shell, m
     assert shell.session.api_version == "v2"
     shell.execute_line("status")
     shell.execute_line("set env production")
-    assert shell.session.api_version == "v1"
+    assert shell.session.api_version == "v2"
     shell.execute_line("status")
     shell.execute_line("set env dev")
     shell.execute_line("status")
-    assert [args[args.index("--api-version") + 1] for args in seen] == ["v2", "v1", "v2"]
-    special = shell_module.HookstrideConsole(cli.Session("production", None, None, False, True, "v2"))
+    assert [args[args.index("--api-version") + 1] for args in seen] == ["v2", "v2", "v2"]
+    special = shell_module.HookstrideConsole(cli.Session("production", None, None, False, True, "v1"))
     # Explicit migration override remains bound to the initial environment.
     special._set_environment("dev")
     special._set_environment("production")
-    assert special.session.api_version == "v2"
+    assert special.session.api_version == "v1"

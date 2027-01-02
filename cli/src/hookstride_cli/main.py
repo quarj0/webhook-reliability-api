@@ -33,7 +33,7 @@ from . import __version__
 
 VERSION = __version__
 PAYLOAD_LIMITS = {"v1": 64 * 1024, "v2": 256 * 1024}
-DEFAULT_API_VERSIONS = {"production": "v1", "dev": "v2"}
+DEFAULT_API_VERSIONS = {"production": "v2", "dev": "v2"}
 PUBLIC_PROBE_PATHS = {"/health/", "/ready/", "/status/", "/api/v2/health/"}
 DELIVERY_STATUSES = frozenset({"pending", "delivering", "delivered", "failed"})
 CREDIT_HOLD_STATUSES = frozenset({"held_for_credits", "expired_for_credits"})
@@ -508,7 +508,7 @@ def root(
     ctx: typer.Context,
     env: str = typer.Option("production", "--env", help="production (default) or dev."),
     api_version: str | None = typer.Option(
-        None, "--api-version", help="v1 or v2; default v1 for production and v2 for dev."
+        None, "--api-version", help="v1 or v2; default v2 for production and dev."
     ),
     api_url: str | None = typer.Option(
         None, "--api-url", help="Override the API origin."
@@ -545,6 +545,16 @@ def root(
         )
 
 
+def _v2_health_ready(receipt: object, origin: str) -> bool:
+    """Accept legacy and sanitized public shapes without trusting a custom origin's weaker shape."""
+    if not isinstance(receipt, dict):
+        return False
+    if receipt == {"status": "ok", "runtime": "go", "api_version": "v2"}:
+        return True
+    canonical = {value for host in ORIGINS.values() for value in (host, host + ":443")}
+    return origin.lower() in canonical and receipt == {"status": "ok", "api_version": "v2"}
+
+
 @app.command("status")
 def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline", help="Also check delivery-worker readiness.")) -> None:
     """Check service readiness; also verify v2 health when v2 is selected."""
@@ -563,12 +573,7 @@ def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline"
             and health.get("status") in {"ok", "healthy"}
             and isinstance(readiness, dict)
             and readiness.get("status") == "ready"
-            and (session.api_version == "v1" or (
-                isinstance(checks["api_v2"], dict)
-                and checks["api_v2"].get("status") == "ok"
-                and checks["api_v2"].get("runtime") == "go"
-                and checks["api_v2"].get("api_version") == "v2"
-            ))
+            and (session.api_version == "v1" or _v2_health_ready(checks["api_v2"], session.origin))
             and (not pipeline or isinstance(checks.get("pipeline"), dict)
                  and checks["pipeline"].get("status") == "operational")
             and (
