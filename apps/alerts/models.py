@@ -14,8 +14,8 @@ class FailureAlertPreference(models.Model):
     )
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     enabled = models.BooleanField(default=False)
-    go_last_sequence = models.PositiveBigIntegerField(default=0)
-    go_history_gap = models.BooleanField(default=False)
+    go_last_sequence = models.PositiveBigIntegerField(default=0, db_default=0)
+    go_history_gap = models.BooleanField(default=False, db_default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -24,9 +24,9 @@ class FailureAlertRateWindow(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
     window_start = models.DateTimeField()
     reserved_count = models.PositiveSmallIntegerField(default=0)
-    test_reserved = models.BooleanField(default=False)
+    test_reserved = models.BooleanField(default=False, db_default=False)
     test_email_count = models.PositiveSmallIntegerField(default=0, db_default=0)
-    paid_reserved_count = models.PositiveIntegerField(default=0)
+    paid_reserved_count = models.PositiveIntegerField(default=0, db_default=0)
 
     class Meta:
         constraints = [
