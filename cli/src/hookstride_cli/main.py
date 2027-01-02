@@ -33,7 +33,7 @@ from . import __version__
 
 VERSION = __version__
 PAYLOAD_LIMITS = {"v1": 64 * 1024, "v2": 256 * 1024}
-DEFAULT_API_VERSIONS = {"production": "v1", "dev": "v2"}
+DEFAULT_API_VERSIONS = {"production": "v2", "dev": "v2"}
 PUBLIC_PROBE_PATHS = {"/health/", "/ready/", "/status/", "/api/v2/health/"}
 DELIVERY_STATUSES = frozenset({"pending", "delivering", "delivered", "failed"})
 CREDIT_HOLD_STATUSES = frozenset({"held_for_credits", "expired_for_credits"})
@@ -201,14 +201,23 @@ def _project(ctx: typer.Context) -> str:
     return _uuid(selected)
 
 
-def _token() -> str:
+def _token(session: Session | None = None) -> str:
     token = os.environ.get("HOOKSTRIDE_CONTROL_TOKEN", "").strip()
-    if not token.startswith("whrctl_"):
-        raise CLIError(
-            "Control token missing. Set HOOKSTRIDE_CONTROL_TOKEN to an MFA-verified "
-            "management token from the Hookstride dashboard."
-        )
-    return token
+    if token:
+        if token.startswith("whrctl_"):
+            return token
+        raise CLIError("Invalid managed Control API token.")
+    if session is not None:
+        from .device_auth import DeviceAuthError, load_credential
+        try:
+            saved = load_credential(session)
+        except DeviceAuthError as exc:
+            raise CLIError(str(exc)) from None
+        if saved is not None:
+            if saved.usable:
+                return saved.token
+            raise CLIError("Your CLI session expired. Run 'hookstride auth login'.")
+    raise CLIError("Sign in with 'hookstride auth login' or provide a managed Control API token securely.")
 
 
 def _hold_deadline(value: Any) -> datetime | None:
@@ -288,7 +297,7 @@ def _request(
         if session.api_version == "v2":
             headers["X-Hookstride-Accept-Held-Events"] = "1"
     if authenticate:
-        headers["Authorization"] = "Bearer " + (auth_token if auth_token is not None else _token())
+        headers["Authorization"] = "Bearer " + (auth_token if auth_token is not None else _token(session))
     try:
         with httpx.Client(
             base_url=session.origin,
@@ -508,7 +517,7 @@ def root(
     ctx: typer.Context,
     env: str = typer.Option("production", "--env", help="production (default) or dev."),
     api_version: str | None = typer.Option(
-        None, "--api-version", help="v1 or v2; default v1 for production and v2 for dev."
+        None, "--api-version", help="v1 or v2; default v2 for production and dev."
     ),
     api_url: str | None = typer.Option(
         None, "--api-url", help="Override the API origin."
@@ -545,6 +554,16 @@ def root(
         )
 
 
+def _v2_health_ready(receipt: object, origin: str) -> bool:
+    """Accept legacy and sanitized public shapes without trusting a custom origin's weaker shape."""
+    if not isinstance(receipt, dict):
+        return False
+    if receipt == {"status": "ok", "runtime": "go", "api_version": "v2"}:
+        return True
+    canonical = {value for host in ORIGINS.values() for value in (host, host + ":443")}
+    return origin.lower() in canonical and receipt == {"status": "ok", "api_version": "v2"}
+
+
 @app.command("status")
 def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline", help="Also check delivery-worker readiness.")) -> None:
     """Check service readiness; also verify v2 health when v2 is selected."""
@@ -563,12 +582,7 @@ def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline"
             and health.get("status") in {"ok", "healthy"}
             and isinstance(readiness, dict)
             and readiness.get("status") == "ready"
-            and (session.api_version == "v1" or (
-                isinstance(checks["api_v2"], dict)
-                and checks["api_v2"].get("status") == "ok"
-                and checks["api_v2"].get("runtime") == "go"
-                and checks["api_v2"].get("api_version") == "v2"
-            ))
+            and (session.api_version == "v1" or _v2_health_ready(checks["api_v2"], session.origin))
             and (not pipeline or isinstance(checks.get("pipeline"), dict)
                  and checks["pipeline"].get("status") == "operational")
             and (
@@ -594,6 +608,45 @@ def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline"
     )
     if not online:
         raise typer.Exit(code=1)
+
+
+def _browser_login(session: Session, *, no_browser=False) -> None:
+    from .device_auth import DeviceAuthError, login
+    if (os.environ.get("HOOKSTRIDE_CONTROL_TOKEN", "").strip()
+            or os.environ.get(f"HOOKSTRIDE_{session.environment.upper()}_CONTROL_TOKEN", "").strip()):
+        raise CLIError("Unset the environment-managed Control token before browser sign-in.")
+    try:
+        login(session, lambda message: session.console.print(_escaped(message)), no_browser=no_browser)
+    except DeviceAuthError as exc:
+        raise CLIError(str(exc)) from None
+
+
+def _browser_logout(session: Session) -> bool:
+    from .device_auth import DeviceAuthError, logout
+    try:
+        return logout(session)
+    except DeviceAuthError as exc:
+        raise CLIError(str(exc)) from None
+
+
+@auth_app.command("login")
+def auth_login(ctx: typer.Context, no_browser: bool = typer.Option(False, "--no-browser")) -> None:
+    """Sign in through a secure browser approval without entering a Control token."""
+    session = _session(ctx)
+    if session.json_output:
+        raise CLIError("Browser sign-in is interactive; omit --json.")
+    _browser_login(session, no_browser=no_browser)
+
+
+@auth_app.command("logout")
+def auth_logout(ctx: typer.Context) -> None:
+    """Revoke and clear your saved browser CLI session; leave automation tokens alone."""
+    session = _session(ctx)
+    removed = _browser_logout(session)
+    if session.json_output:
+        _print(ctx, {"logged_out": removed})
+    else:
+        session.console.print("Signed out." if removed else "No saved CLI session. Environment-managed tokens are unchanged.")
 
 
 @auth_app.command("status")
@@ -1489,19 +1542,19 @@ def config_show(ctx: typer.Context) -> None:
     selected = session.project or (
         saved.get(session.environment) if isinstance(saved, dict) else None
     )
+    from .device_auth import DeviceAuthError, load_credential
+    managed = os.environ.get("HOOKSTRIDE_CONTROL_TOKEN", "").startswith("whrctl_")
+    try:
+        saved_auth = None if managed else load_credential(session)
+    except DeviceAuthError as exc:
+        raise CLIError(str(exc)) from None
     data = {
         "environment": session.environment,
         "api_url": session.origin,
         "api_version": session.api_version,
         "project": selected,
-        "token_configured": bool(
-            os.environ.get("HOOKSTRIDE_CONTROL_TOKEN", "").startswith("whrctl_")
-        ),
-        "token_source": (
-            "environment"
-            if os.environ.get("HOOKSTRIDE_CONTROL_TOKEN", "").startswith("whrctl_")
-            else None
-        ),
+        "token_configured": bool(managed or (saved_auth and saved_auth.usable)),
+        "token_source": "environment" if managed else ("browser" if saved_auth and saved_auth.usable else None),
     }
     if session.json_output:
         _print(ctx, data)
@@ -1530,7 +1583,7 @@ def listen(
     if session.json_output:
         raise CLIError("listen uses interactive status output; omit --json.")
     project = _project(ctx)
-    token = _token()
+    token = _token(session)
     try:
         target = local_url(port, path)
         if not source:
