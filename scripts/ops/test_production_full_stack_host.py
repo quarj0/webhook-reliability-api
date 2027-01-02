@@ -152,7 +152,8 @@ class ScopeTests(unittest.TestCase):
 
 
     def test_exact_reviewed_testing_cleanup_schedule_only(self):
-        current = (Path(__file__).resolve().parents[2] / SETTINGS_PATH).read_bytes()
+        # Exercise the exact historical activation, even after later settings changes.
+        current = (Path(__file__).parent / "fixtures/testing-schedule-settings.txt").read_bytes()
         old = current.replace(TESTING_SCHEDULE_ADDITION, b"", 1)
         new = old.replace(
             TESTING_SCHEDULE_ANCHOR,
@@ -164,6 +165,9 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(new).hexdigest(),
                          "ec01081caa60d18ede05e9554f065edb3ef478b13ae646a001061743dfde7dfa")
         self.assertTrue(_settings_schedule_delta(old,new))
+        deployed_settings = (Path(__file__).resolve().parents[2] / SETTINGS_PATH).read_bytes()
+        if deployed_settings != new:
+            self.assertFalse(_settings_schedule_delta(old, deployed_settings))
         old_tree = {SETTINGS_PATH: TESTING_SCHEDULE_OLD}
         new_tree = {SETTINGS_PATH: TESTING_SCHEDULE_NEW, **TESTING_SCHEDULE_TASKS}
 

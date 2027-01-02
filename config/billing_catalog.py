@@ -96,3 +96,27 @@ def staging_catalog_preview(*, allowed_hosts, frontend_origin, paystack_key, ove
         "default_event_quota": free,
         "offers": offers,
     }
+
+
+PRODUCTION_CHECKOUT_ORIGIN = "https://hookstride.com"
+
+
+def production_catalog_enabled(hosts, origin, debug, override):
+    """Keep explicit operator offers and non-production deployments isolated."""
+    if (
+        not isinstance(hosts, (tuple, list))
+        or "api.hookstride.com" not in hosts
+        or any(host in {"*", ".hookstride.com", "api-dev.hookstride.com"} for host in hosts)
+        or override
+    ):
+        return False
+    if origin:
+        return origin == PRODUCTION_CHECKOUT_ORIGIN
+    # The production env template historically left the frontend origin empty.
+    # Never infer a payment callback from Host, Origin or forwarded headers.
+    # List pricing is independent of provider availability. The quote and
+    # payment endpoints still enforce transport, host and live credentials.
+    return (
+        not debug
+        and set(hosts) <= {"api.hookstride.com", "localhost", "127.0.0.1", "[::1]"}
+    )

@@ -80,6 +80,7 @@ test("Production replay retries exact IDs across reload, displays partial receip
       ]}});
     }
     if(section==="replay-capabilities")return route.fulfill({json:{project,capabilities}});
+    if(section==="dead-letter")return route.fulfill({json:{queue:"dead-letter",project,page:1,count:2,hasNext:false,hasPrevious:false,results:rows.slice(0,2)}});
     if(section==="logs")return route.fulfill({json:{results:rows,count:rows.length,hasNext:false}});
     if(section==="destinations")return route.fulfill({json:{results:[{id:destination,name:"Replay receiver",url:"https://receiver.example.invalid",is_active:true}],count:1,hasNext:false,capabilities:{}}});
     if(section==="sources")return route.fulfill({json:{sources:[],routes:[],capabilities:{}}});
@@ -123,7 +124,7 @@ test("Production replay retries exact IDs across reload, displays partial receip
     return route.fulfill({status:503,json:{detail:"Testing unavailable."}});
   });
   await page.goto("/dashboard?mode=testing&section=logs");
-  await expect(page.getByText("Testing is unavailable for this workspace.",{exact:true})).toBeVisible();
-  await expect(page.getByRole("button",{name:"Replay",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("note").filter({hasText:"Testing is a local simulation"})).toBeVisible();
+  await page.getByRole("button",{name:"Replay",exact:true}).first().click();
   expect(writes).toHaveLength(4);
 });

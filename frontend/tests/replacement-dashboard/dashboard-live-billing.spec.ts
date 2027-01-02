@@ -232,7 +232,7 @@ for (const viewport of [{width: 1366, height: 768}, {width: 390, height: 844}, {
       expect(boxes[0].y).toBeLessThan(boxes[2].y);
     }
     await expect(page.getByRole("navigation", {name: "Billing sections"})).toHaveCount(0);
-    await expect(page.getByRole("region", {name: "Purchase Prepaid Credits of Choice"})).toHaveCount(0);
+    await expect(page.getByRole("region", {name: "Purchase Prepaid Credits of Choice"})).toBeVisible();
     await expect(page.getByRole("region", {name: "Workspace allowance"})).toHaveCount(0);
     const history = page.getByRole("region", {name: "Payment history table"});
     await expect(history.getByText(receipt, {exact:true})).toBeVisible();
@@ -265,10 +265,11 @@ test("signed HTTPS Billing uses the real BFF and scoped TLS upstream for a fixtu
       return route.fulfill({contentType:"text/html", body:"<h1>Signed BFF checkout fixture only</h1>"});
     });
     await page.goto(tlsSite + "/dashboard?mode=production&section=billing");
-    await expect(page.getByText("Billing BFF fixture project", {exact:false}).last()).toBeVisible();
+    await expect(page.getByRole("option", {name:"Billing BFF fixture project", selected:true})).toHaveCount(1);
+    await page.getByLabel("Credits to buy").selectOption("2");
     const plans = page.getByRole("region", {name: "Billing plans"});
     page.once("dialog", dialog => {
-      expect(dialog.message()).toMatch(/59|118/);
+      expect(dialog.message()).toMatch(/118/);
       void dialog.accept();
     });
     const receipt = page.waitForResponse(res =>

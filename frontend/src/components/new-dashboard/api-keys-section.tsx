@@ -339,7 +339,7 @@ function ScopePicker({
           >
             {readOnly && (
               <p className="px-2.5 py-1 text-xs text-zinc-500">
-                Individual permissions — not available for live issuance
+                Only full project access is available for this project.
               </p>
             )}
             {filtered.map((scope) => (
@@ -365,17 +365,10 @@ function ScopePicker({
                   }}
                 />
                 <span className="min-w-0 text-xs">
-                  <span className="block font-medium text-zinc-100">
-                    {scopeTitle(scope.id, options)}
+                  <span className="block font-mono text-zinc-100">{scope.id}</span>
+                  <span className="block text-zinc-400">
+                    {scope.desc || scopeTitle(scope.id, options)}
                   </span>
-                  <span className="block font-mono text-[10px] text-zinc-500">
-                    {scope.id}
-                    {scopeGroup(scope) ? ` · ${scopeGroup(scope)}` : ""}
-                    {readOnly || scope.available === false
-                      ? " · Unavailable"
-                      : ""}
-                  </span>
-                  <span className="text-zinc-400">{scope.desc}</span>
                 </span>
               </label>
             ))}
@@ -884,11 +877,9 @@ export function ApiKeysSection({
               readOnly={!!live && !canSelectScopes}
               options={live ? (live.scopeOptions ?? []) : undefined}
             />
-            {live && (
+            {live && canSelectScopes && (
               <p className="text-xs text-zinc-400">
-                {canSelectScopes
-                  ? "Only advertised event permissions are available for scoped issuance. Scoped keys become usable after the target configuration sync; revocation or rotation can take up to the short two-minute projection lease."
-                  : "This creates a full-access project key. Restricted permissions are not available for live issuance yet."}
+                Scoped keys take effect after configuration sync. Rotation or revocation can take up to two minutes.
               </p>
             )}
             <label className="block space-y-1 text-xs text-zinc-400">

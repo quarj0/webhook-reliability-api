@@ -9,7 +9,11 @@ from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
-from .billing_catalog import catalog_defaults, verify_revised_staging_catalog
+from .billing_catalog import (
+    catalog_defaults,
+    production_catalog_enabled,
+    verify_revised_staging_catalog,
+)
 from .db_url import parse_postgres_url
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -440,6 +444,12 @@ if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG:
 _catalog_default_quota, HOOKSTRIDE_DIRECT_PLANS = catalog_defaults(
     revised=HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG,
 )
+# USD offers use the revised Free tier without enabling sandbox GHS checkout.
+_production_catalog = production_catalog_enabled(
+    ALLOWED_HOSTS, HOOKSTRIDE_FRONTEND_ORIGIN, DEBUG, os.getenv("BILLING_PLANS_JSON", "").strip(),
+)
+if _production_catalog:
+    _catalog_default_quota = catalog_defaults(revised=True)[0]
 CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int(
     "CONTROL_DEFAULT_EVENT_QUOTA", _catalog_default_quota,
 )
@@ -460,11 +470,12 @@ HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR = env_optional_int(
 
 HOOKSTRIDE_COMMERCIAL_ENTITLEMENTS_ENABLED = True
 
-# Preserve the legacy Free offer independently of custom workspace quotas.
+# Keep the Free offer independent of custom workspace quotas.
 HOOKSTRIDE_FREE_PLAN = {
     "code": "free",
     "monthly_event_quota": (
-        CONTROL_DEFAULT_EVENT_QUOTA if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG else 1000
+        CONTROL_DEFAULT_EVENT_QUOTA
+        if HOOKSTRIDE_BILLING_DEV_SANDBOX_CATALOG or _production_catalog else 1000
     ),
     "currency": "GHS",
 }
